@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 import getpass
 import hashlib
 import io
@@ -18,16 +20,16 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
-from compat import (AGH, TS, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
+from compat import (AGH, TS, checked_profiles, INSTALL_PROFILES, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
                     choose_ports, lan, port, source, validate_lans)
 from profile_import import load_profile, merge, enabled_ids
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.5"
+VERSION = "1.4.6"
 generated_password = None
-COMPONENTS = ("both", "adguard", "tailscale")
+COMPONENTS = tuple(checked_profiles())
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
     (1, "AdGuard DNS filter"),
@@ -52,11 +54,40 @@ def verified(file, pin):
         raise ValueError(f"No coincide el SHA-256 de {file.name}. No se ejecutará.")
 
 
+_shown = ContextVar('shown', default=None)
+
+
+@contextmanager
+def interactive():
+    """Only fold repeated informational lines inside one interactive session."""
+    token = _shown.set({})
+    try:
+        yield
+    finally:
+        _shown.reset(token)
+
+
+def report(key, *parts, force=False):
+    """Always show new or changed details and all error messages."""
+    last = _shown.get()
+    if force or last is None or last.get(key) != parts:
+        print(*parts, flush=True)
+    if last is not None:
+        last[key] = parts
+
+
 def selected_sources(arch, apps):
     if apps not in COMPONENTS:
         raise ValueError("Selección de servicios incorrecta")
-    return {k:v for k,v in sources_for(arch).items()
-            if apps=="both" or ("AdGuardHome" in v[2]) == (apps=="adguard")}
+    owners = {'AdGuardHome':'adguard', 'tailscale':'tailscale', 'tailscaled':'tailscale'}
+    selected = {}
+    for key, artifact in sources_for(arch).items():
+        app = {owners.get(binary) for binary in artifact[2]}
+        if None in app or len(app) != 1:
+            raise ValueError('Paquete de aplicación sin identificar')
+        if app.pop() in INSTALL_PROFILES[apps]:
+            selected[key] = artifact
+    return selected
 
 
 def fetch(arch="arm64", apps="both"):
@@ -72,7 +103,7 @@ def fetch(arch="arm64", apps="both"):
                 verified(temp, pin)
                 temp.replace(path)
         verified(path, pin)
-        print(f"SHA-256 OK · {name}", flush=True)
+        report(('checksum',name),f"SHA-256 OK · {name}")
 
 
 def linux_bcrypt(password):
@@ -293,7 +324,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         for file in files:
             add(file, (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
         add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
-        for file in ('router.py','instalar.py','compat.py','profile_import.py','ucg.py',
+        for file in ('router.py','instalar.py','selector.py','compat.py','profile_import.py','ucg.py',
                      'gateway/manage','gateway/__init__.py','gateway/lan.py'):
             add('ui/'+file,(ROOT/file).read_bytes())
         add("architecture", (arch + "\n").encode())
@@ -368,15 +399,27 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
         proc = sp.run(transport(ssh,cmd), input=data, stdout=sp.PIPE)
         output = proc.stdout.decode(errors="replace")
         for line in output.splitlines():
+            failed = bool(proc.returncode)
             if line.startswith("UCG_LAN="):
-                print("LAN disponible ·", line[8:])
-            elif not line.startswith("UCG_"):
+                report(('lan',line[8:]),"LAN disponible ·",line[8:],force=failed)
+            elif line.startswith("UCG_"):
+                continue
+            elif (line in ("· Instalación existente. Usa status, update o repair.",
+                           "· Recuperación adicional disponible con UniFi Common",
+                           "· Tras actualizar el firmware comprueba status antes de recuperar los servicios")
+                  or re.fullmatch(r"· .+ · Linux \w+ · UniFi OS [0-9.]+ · Network [0-9.]+",line)):
+                report(('platform',line),line,force=failed)
+            elif re.fullmatch(r"· Disponibles \d+ MiB en /data y \d+ MiB RAM",line):
+                # The preflight still checks memory on each run and reports low resources separately.
+                if failed or _shown.get() is None or 'memory' not in _shown.get():
+                    report('memory',line,force=failed)
+            else:
                 print(line)
         if proc.returncode:
             raise ValueError("Diagnóstico interrumpido. No se ha cargado ningún archivo")
         facts = Facts.parse(output)
         if facts.link:
-            print("Site Manager · conexión TCP 8883", "detectada" if facts.link[0]=='yes' else "sin confirmar",
+            report('site',"Site Manager · conexión TCP 8883", "detectada" if facts.link[0]=='yes' else "sin confirmar",
                   "· HTTPS", "correcto" if facts.link[1]=='yes' else "sin confirmar")
         if facts.custom:
             print("Este equipo utiliza reglas personalizadas. La actualización automática está bloqueada.")
@@ -456,7 +499,7 @@ def main(argv=None, connection=None):
         inst.add_argument("--upstream", action="append", default=[], help="DNS de salida IPv4 o https://IP/dns-query")
         filtering = inst.add_mutually_exclusive_group()
         filtering.add_argument("--four-lists", action="store_true", help="AdGuard, 1Hosts Lite, OISD Small y Steven Black")
-        filtering.add_argument("--import-adguard", type=Path, help="copiar ajustes de filtrado desde AdGuardHome.yaml (esquema 35)")
+        filtering.add_argument("--import-adguard", type=Path, help="copiar solo listas, reescrituras y filtros personalizados (esquema 35)")
         inst.add_argument("--panel-from", help="IP o subred autorizada a usar el panel HTTPS")
         inst.add_argument("--local-dns", action="store_true", help="mantener el DNS en localhost con panel LAN")
         inst.add_argument("--dns-port", type=port, help="puerto UDP/TCP de AdGuard (automático desde 1053)")
@@ -578,18 +621,17 @@ def main(argv=None, connection=None):
                 return merge(base, profile) if profile else base
             build_config("preview")
             listeners = ["127.0.0.1"] + ([str(address.ip)] if address else []) + [str(x.ip) for x in extra]
-            print(f"DNS UDP y TCP · {', '.join(listeners)} · puerto {ports[0]}")
+            report('listeners',f"DNS UDP y TCP · {', '.join(listeners)} · puerto {ports[0]}")
             access = opts.dns_from or [str(a.network) for a in ([address] if address else []) + extra]
-            print("Clientes DNS · " + (", ".join(access) if access else "solo el router"))
-            print(f"Listas activas · {len(expected)}" + (" · Tailscale sin vincular" if apps=="both" else ""))
+            report('clients',"Clientes DNS · " + (", ".join(access) if access else "solo el router"))
+            report('filters',f"Listas activas · {len(expected)}" + (" · Tailscale sin vincular" if apps=="both" else ""))
             if profile:
-                print("Se importarán reglas, clientes, reescrituras y ajustes de registro y caché.")
-                print("Las cuentas, el DHCP, las interfaces y el DNS de salida se definen en el instalador.")
-                if profile.get("querylog", {}).get("file_enabled"):
-                    print("Atención · el perfil escribe el registro de consultas en el disco del gateway.")
-            print(f"Panel interno · 127.0.0.1:{ports[1]}")
+                print("Solo se importarán listas, reescrituras y filtros personalizados.")
+                print(f"Reescrituras · {len(profile['filtering']['rewrites'])} · Reglas personales · {len(profile['user_rules'])}")
+                print("Los clientes, la red, los límites y los demás ajustes se definen en la instalación nueva.")
+            report('local-panel',f"Panel interno · 127.0.0.1:{ports[1]}")
             if panel:
-                print(f"Panel HTTPS · https://{host}:{ports[2]} · origen {allow}")
+                report('panel',f"Panel HTTPS · https://{host}:{ports[2]} · origen {allow}")
             if action == "plan":
                 if facts.existing:
                     print("Ya existe estado previo. No se puede instalar encima.")
@@ -664,4 +706,3 @@ if __name__ == "__main__":
         sys.exit(1)
     except KeyboardInterrupt:
         sys.exit(130)
-

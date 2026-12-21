@@ -44,26 +44,57 @@ class Profile(unittest.TestCase):
         cfg = json.loads(raw)
         self.assertEqual(cfg["dns"]["port"],1060)
         self.assertEqual(cfg["dns"]["bind_hosts"],["127.0.0.1","10.20.1.1"])
-        self.assertEqual(cfg["dns"]["cache_size"],50000000)
+        self.assertEqual(cfg["dns"]["cache_size"],4194304)
+        self.assertEqual(cfg["dns"]["ratelimit_subnet_len_ipv4"],32)
+        self.assertFalse(cfg["querylog"]["file_enabled"])
+        self.assertEqual(cfg["statistics"]["interval"],"24h")
         self.assertEqual(cfg["http"]["address"],"127.0.0.1:13002")
         self.assertFalse(cfg["dhcp"]["enabled"])
         self.assertNotIn("10.20.1.1",cfg["dns"]["upstream_dns"])
         for secret in (b"old-admin",b"old-key",b"/tmp/old",b"do-not-copy"):
             self.assertNotIn(secret,raw)
-        self.assertEqual(cfg["clients"]["persistent"],obj["clients"]["persistent"])
+        self.assertNotIn("clients",cfg)
+        self.assertEqual(set(obj),{"filters","whitelist_filters","filtering","user_rules"})
+        self.assertNotIn(b"10.20.1.14",raw)
         self.assertEqual(cfg["filtering"]["rewrites"],obj["filtering"]["rewrites"])
         self.assertEqual(cfg["user_rules"],["||ad.example^","||ucg-block.test^"])
 
     def test_reject_incompatible_profile(self):
-        for key, value in [("schema_version",34),("filters",None),("dns","bad"),
-                           ("filtering",{"blocking_mode":"nxdomain"}),
-                           ("filtering",{"protection_enabled":False}),
-                           ("clients",{"persistent":[{"upstreams":["10.20.1.1"]}]}),
+        for key, value in [("schema_version",34),("filters",None),("filtering","bad"),
+                           ("filtering",{"rewrites":[{"domain":"x.test"}]}),
+                           ("filtering",{"rewrites":[{"domain":"ucg-block.test","answer":"192.0.2.9"}]}),
+                           ("filtering",{"rewrites_enabled":"yes"}),
+                           ("filtering",{"rewrites":[{"domain":"a","answer":"b","enabled":1}]}),
                            ("user_rules",["@@||ucg-block.test^"])]:
             obj=example()
             obj[key]=value
             with self.subTest(key=key),self.assertRaises(ValueError):
                 self.load(obj)
+
+    def test_no_settings_outside_filter_selection(self):
+        old=example()
+        old['dns'].update(ratelimit=6,ratelimit_subnet_len_ipv4=18,enable_dnssec=True)
+        old['clients']['persistent'][0]['upstreams']=['192.0.2.80']
+        old['filtering'].update(blocking_mode='nxdomain',protection_enabled=False,rewrites_enabled=False)
+        old['filtering']['rewrites'][0].update(enabled=False,local_private_note='discard')
+        old['whitelist_filters']=[dict(id=700,enabled=False,name='allow',url='https://example.test/ok',note='discard')]
+        simple=self.load(old)
+        self.assertEqual(set(simple),{'filtering','filters','user_rules','whitelist_filters'})
+        self.assertNotIn('discard',json.dumps(simple))
+        self.assertEqual(set(simple['filtering']),{'rewrites','rewrites_enabled'})
+        base=dict(users=[dict(name='new')],dns=dict(ratelimit=0,ratelimit_subnet_len_ipv4=32),
+                  filtering=dict(blocking_mode='default',protection_enabled=True),user_rules=['||ucg-block.test^'])
+        for source in (old,simple):
+            result=json.loads(merge(json.dumps(base),source))
+            self.assertEqual(result['users'],base['users'])
+            self.assertEqual(result['dns'],base['dns'])
+            self.assertNotIn('clients',result)
+            self.assertNotIn('querylog',result)
+            self.assertFalse(result['filtering']['rewrites_enabled'])
+            self.assertFalse(result['filtering']['rewrites'][0]['enabled'])
+            self.assertEqual(result['filtering']['blocking_mode'],'default')
+            self.assertTrue(result['filtering']['protection_enabled'])
+            self.assertEqual(result['whitelist_filters'][0]['id'],700)
 
     def test_duplicate_or_local_filters(self):
         for url in ("file:///tmp/foo","https://user:pw@example.org/list","http://example.org/list","javascript:void(0)"):
@@ -109,4 +140,3 @@ class Profile(unittest.TestCase):
             ucg.main(["purge","--confirm","BORRAR"])
         self.assertIn("bash -s -- purge",run.call_args.args[0][-1])
         self.assertIn(b"check_units",run.call_args.kwargs["input"])
-

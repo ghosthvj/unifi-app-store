@@ -65,15 +65,15 @@ def panel_details(new_password=None):
     address,src=(D/'panel.conf').read_text().split()
     port=ucg.port((D/'ports.conf').read_text().split()[2])
     url=f'https://{ucg.lan(address).ip}:{port}/'
-    print('\nAdGuard Home')
+    w.heading('AdGuard Home','ACCESO AL PANEL')
     print('  Panel · '+url)
     print('  Acceso permitido desde '+src)
     if new_password is not None:
         print('  Usuario · admin')
         print('  Contraseña · '+new_password)
-        print('  Guárdala ahora en un gestor de contraseñas. No grabes ni compartas esta pantalla.')
+        w.note('Guárdala ahora en un gestor de contraseñas. No grabes ni compartas esta pantalla.',tone='gold')
     else:
-        print('  Se conservan el usuario y la contraseña de esta instalación.')
+        w.note('Se conservan el usuario y la contraseña de esta instalación.')
     try:
         der=ssl.PEM_cert_to_DER_cert((D/'tls/cert.pem').read_text(encoding='ascii'))
         if not der:raise ValueError()
@@ -103,7 +103,7 @@ def apply_dns(scopes,before,run):
         if '=' not in entry:continue
         gateway,origin=entry.split('=')
         print(f'  {origin} → {gateway.split("/")[0]}')
-    print('DHCP se mantiene. Si solo elegiste este ordenador, el resto de clientes conserva el DNS nativo.')
+    w.note('DHCP se mantiene. Si solo elegiste este ordenador, el resto de clientes conserva el DNS nativo.')
 
 def reenable(facts,run):
     endpoints=[ucg.lan((D/'address').read_text().strip())]
@@ -131,14 +131,16 @@ def maintenance(run,facts,host,installed):
     w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
     if (D/'enabled').is_file() and (D/'current/abrir').is_file():
         if facts.apps!='tailscale':panel_details()
-        print('Para volver al menú ejecuta '+str(OFFLINE))
+        print('  Para volver al menú ejecuta '+str(OFFLINE))
 
+@ucg.interactive()
 def wizard(installed=False):
     exists=D.exists() or D.is_symlink()
     if installed and not exists:raise ValueError('Falta la instalación guardada.')
     apps='both'
     if not exists:
-        apps=list(w.LABELS)[w.choice('¿Qué quieres instalar?',list(w.LABELS.values()))-1]
+        apps=w.catalog()
+        if apps is None:return
     facts=ucg.execute([],'doctor',(apps,),data=(ucg.GATEWAY/'manage').read_bytes())
     if exists!=facts.existing:raise ValueError('El estado local ha cambiado. Repite el diagnóstico.')
     if facts.existing:apps=facts.apps
@@ -150,30 +152,31 @@ def wizard(installed=False):
     opts,scopes=([],[]) if apps=='tailscale' else w.adguard_settings(facts,host)
     run('plan',*opts)
     verb='Se instalarán ' if apps=='both' else 'Se instalará '
-    print('\n'+verb+w.LABELS[apps]+'.')
-    print('Primero se comprobarán los archivos y se realizará una prueba aislada.')
-    if scopes:print('Las consultas al puerto 53 de las redes elegidas pasarán por AdGuard.')
-    print('Se mantienen la WAN, el DNS del gateway y la configuración de DHCP.')
-    print('Actualizaciones estables automáticas cada 24 h. Puedes cambiarlas a manuales en el menú.')
-    if apps!='tailscale':print('Se generará una contraseña para admin. Se mostrará una sola vez. Evita grabar la pantalla.')
+    w.heading(verb+w.LABELS[apps]+'.','ANTES DE INSTALAR')
+    w.note('Primero se comprobarán los archivos y se realizará una prueba aislada.')
+    if scopes:w.note('Las consultas al puerto 53 de las redes elegidas pasarán por AdGuard.',tone='title')
+    w.note('Se mantienen la WAN, el DNS del gateway y la configuración de DHCP.')
+    w.note('Actualizaciones estables automáticas cada 24 h. Puedes cambiarlas a manuales en el menú.')
+    if apps!='tailscale':w.note('Se generará una contraseña para admin. Se mostrará una sola vez. Evita grabar la pantalla.',tone='gold')
+    print()
     if w.ask('Escribe INSTALAR para continuar')!='INSTALAR':
         print('Cancelado antes de instalar.')
         return
-    print('\n1 de 3 · Descarga, verificación y prueba aislada',flush=True)
+    w.stage(1,'Descarga, verificación y prueba aislada')
     if apps!='adguard':
         print('El aviso «netfilter=off» es normal. UniFi gestiona el cortafuegos.',flush=True)
     run('trial')
     password=secrets.token_urlsafe(21) if apps!='tailscale' else None
     installed_here=False
     try:
-        print('\n2 de 3 · Instalación y comprobación de los servicios',flush=True)
+        w.stage(2,'Instalación y comprobación de los servicios')
         if password:ucg.generated_password=password
         run('install',*opts)
         installed_here=True
         ucg.generated_password=None
         w.wizard_status([],preparing=True)
         w.ensure_link(facts,run('doctor'))
-        print('\n3 de 3 · Actualizaciones y opciones de red',flush=True)
+        w.stage(3,'Actualizaciones y opciones de red')
         run('updates-on')
         if scopes:apply_dns(scopes,facts,run)
         if apps!='adguard':
@@ -183,12 +186,13 @@ def wizard(installed=False):
             except (OSError,ValueError,sp.SubprocessError):
                 print('Estado de Tailscale sin confirmar. Revísalo en Estado y diagnóstico.')
             else:w.ts_summary(info)
-        print('\nInstalación finalizada en el gateway.')
+        print()
+        w.note('Instalación finalizada en el gateway.',tone='green')
     finally:
         ucg.generated_password=None
         if (D/'enabled').is_file():
             if password:panel_details(password if installed_here else None)
-            print('Para volver al menú ejecuta '+str(OFFLINE))
+            print('  Para volver al menú ejecuta '+str(OFFLINE))
 
 def installed_paths():
     # Rollback removes the release that launched this menu. Stay in the
@@ -207,10 +211,7 @@ def main():
     warnings.simplefilter('error',getpass.GetPassWarning)
     for sig in (signal.SIGHUP,signal.SIGTERM):
         signal.signal(sig,lambda *args:(_ for _ in ()).throw(KeyboardInterrupt()))
-    print('UniFi App Store · '+ucg.VERSION+' · instalación desde el gateway')
-    print('Guarda una copia de UniFi. La instalación por consola puede afectar a la garantía.')
-    print('No compartas en vídeo contraseñas, huellas privadas ni enlaces de autenticación.')
-    print('Pulsa Intro para aceptar el valor entre corchetes.')
+    w.brand('EN EL GATEWAY',args.installed)
     with tempfile.TemporaryDirectory(prefix='.unifi-app-',dir='/data') as tmp:
         tempfile.tempdir=tmp
         ucg.CACHE=Path(tmp)/'downloads'
@@ -223,4 +224,3 @@ if __name__=='__main__':
         sys.exit('Operación interrumpida. Revisa el último mensaje. Si quedó una instalación, comprueba Estado o Reparar.')
     except (ValueError,OSError,RuntimeError,sp.SubprocessError,ucg.tarfile.TarError,getpass.GetPassWarning) as err:
         sys.exit('Asistente detenido · '+str(err))
-

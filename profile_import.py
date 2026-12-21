@@ -1,7 +1,6 @@
 """Importar una copia local de confianza. Nunca trasladar el acceso al sistema."""
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 import shutil
@@ -40,7 +39,7 @@ def load_profile(path):
     obj = decode(path.read_bytes())
     if not isinstance(obj, dict) or obj.get("schema_version") != 35:
         raise ValueError("Solo se admite el esquema 35 de AdGuard Home")
-    for section in ("dns", "filtering", "clients", "statistics", "querylog"):
+    for section in ("filtering",):
         if not isinstance(obj.get(section, {}), dict):
             raise ValueError(f"Sección de AdGuard incorrecta · {section}")
     if not isinstance(obj.get("filters"), list) or not isinstance(obj.get("whitelist_filters", []), list):
@@ -55,6 +54,8 @@ def load_profile(path):
         all_ids.add(fid)
         if type(entry.get("enabled")) is not bool or not isinstance(entry.get("url"), str):
             raise ValueError("Lista incompleta")
+        if not isinstance(entry.get("name", ""), str):
+            raise ValueError("Nombre de lista incorrecto")
         link = urlsplit(entry["url"])
         if link.scheme != "https" or not link.hostname or link.username is not None or link.password is not None:
             raise ValueError("Solo se admiten listas HTTPS sin credenciales en la dirección")
@@ -63,13 +64,34 @@ def load_profile(path):
         raise ValueError("Reglas personales incorrectas")
     if any("ucg-block.test" in r and r != "||ucg-block.test^" for r in rules):
         raise ValueError("Ya existe una regla para el dominio de comprobación")
-    f = obj.get("filtering", {})
-    if not f.get("protection_enabled", True) or not f.get("filtering_enabled", True) or f.get("blocking_mode","default") not in ("default","null_ip"):
-        raise ValueError("Se necesita filtrado activo con respuesta de bloqueo predeterminada o IP nula")
-    persistent = obj.get("clients", {}).get("persistent", [])
-    if not isinstance(persistent, list) or any(not isinstance(c, dict) or c.get("upstreams") for c in persistent):
-        raise ValueError("Los clientes con DNS de salida propio requieren revisión manual")
-    return obj
+    # Retain only the three categories requested by the administrator. Drop
+    # credentials and network/client settings as soon as the source is read.
+    return imported_values(obj)
+
+
+def imported_values(obj):
+    selected = {}
+    for key in ("filters", "whitelist_filters"):
+        selected[key] = [{k: f[k] for k in ("enabled", "url", "name", "id") if k in f}
+                         for f in obj.get(key, [])]
+    selected["user_rules"] = list(obj.get("user_rules", []))
+    src = obj.get("filtering", {})
+    rewrites = src.get("rewrites", [])
+    if not isinstance(rewrites, list) or type(src.get("rewrites_enabled", True)) is not bool:
+        raise ValueError("Sección de reescrituras incorrecta")
+    clean = []
+    for rewrite in rewrites:
+        if (not isinstance(rewrite, dict) or type(rewrite.get("enabled", True)) is not bool or
+                not all(isinstance(rewrite.get(k), str) and rewrite[k].strip() and
+                        not any(ord(ch) < 32 for ch in rewrite[k]) for k in ("domain", "answer"))):
+            raise ValueError("Reescritura incompleta o incorrecta")
+        if rewrite["domain"].lower().rstrip(".") == "ucg-block.test":
+            raise ValueError("Una reescritura interfiere con la prueba de bloqueo")
+        clean.append({k: rewrite[k] for k in ("domain", "answer", "enabled") if k in rewrite})
+    selected["filtering"] = {"rewrites": clean}
+    if "rewrites_enabled" in src:
+        selected["filtering"]["rewrites_enabled"] = src["rewrites_enabled"]
+    return selected
 
 
 def enabled_ids(profile):
@@ -77,27 +99,15 @@ def enabled_ids(profile):
 
 
 def merge(base, profile):
-    """Preserve LAN, management, active port numbers, DNS upstreams and limits from the installer."""
+    """Copy only lists, rewrites and custom rules into a fresh installation."""
     cfg = decode(base)
-    for section, allowed in (
-        ("dns", ("cache_size", "cache_ttl_min", "cache_ttl_max", "cache_optimistic","cache_enabled",
-                  "cache_optimistic_answer_ttl","cache_optimistic_max_age","enable_dnssec","anonymize_client_ip",
-                  "aaaa_disabled", "refuse_any", "ratelimit", "ratelimit_subnet_len_ipv4", "ratelimit_subnet_len_ipv6")),
-        ("statistics", ("enabled","interval","ignored","ignored_enabled")),
-        ("querylog", ("enabled","interval","ignored","ignored_enabled","file_enabled","size_memory","anonymize_client_ip")),
-        ("filtering", ("rewrites","rewrites_enabled","blocked_services","filters_update_interval",
-                       "safe_search","safebrowsing_enabled","parental_enabled","blocking_mode","blocked_response_ttl")),
-        ("clients", ("persistent",)),
-    ):
-        for key in allowed:
-            if key in profile.get(section, {}):
-                cfg.setdefault(section, {})[key] = copy.deepcopy(profile[section][key])
+    profile = imported_values(profile)
+    cfg.setdefault("filtering", {}).update(profile["filtering"])
     for key in ("filters","whitelist_filters"):
-        cfg[key] = [{k: f[k] for k in ("enabled","url","name","id") if k in f} for f in profile.get(key, [])]
+        cfg[key] = profile[key]
     rules = list(profile.get("user_rules", []))
     for rule in cfg["user_rules"]:
         if rule not in rules:
             rules.append(rule)
     cfg["user_rules"] = rules
     return json.dumps(cfg, ensure_ascii=False, allow_nan=False).encode()
-

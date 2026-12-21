@@ -66,7 +66,7 @@ El modo **solo este ordenador** del asistente también limita el acceso en AdGua
 | `--four-lists` | Añadir 1Hosts Lite, OISD Small y Steven Black a AdGuard DNS filter. |
 | `--import-adguard RUTA` | Usar un archivo propio de esquema 35 en YAML o JSON. Alternativa a `--four-lists`. |
 
-**Importación.** Las listas HTTPS de un perfil importado se descargarán desde el propio router. El lector local de YAML necesita PyYAML o Ruby. Se copian ajustes admitidos de filtrado, reescrituras, reglas personales, clientes, caché y retención. El administrador, el DNS de salida, la red y los permisos de escucha se definen en la instalación nueva. No se transfieren contraseñas de la copia, historial, certificados, rutas de archivos ni servidores DHCP. El importador rechaza ajustes incompatibles. Revisa las escrituras en disco si el perfil incluye registro persistente.
+**Importación.** Las listas HTTPS de un perfil importado se descargarán desde el propio router. El lector local de YAML necesita PyYAML o Ruby. Se importan **las listas de bloqueo y permitidos, las reescrituras DNS y las reglas de filtrado personalizadas**. Se conserva el estado de activación de cada lista y reescritura. La red, los clientes, los límites, los servidores de salida, el registro y la caché se definen en la instalación nueva. Las cuentas, el DHCP, las claves y los certificados de la copia quedan fuera. El archivo debe ser de confianza. Revisa las direcciones HTTPS y las reglas antes de importarlo. Una actualización del gestor conserva la configuración existente.
 
 ## Escucha compartida entre redes
 
@@ -135,3 +135,15 @@ La acción `exercise` es exclusiva de equipos sin instalación previa. Requiere 
 ```sh
 python3 ucg.py --host 192.168.1.1 exercise --lists listas --lan 192.168.1.1/24 --panel-from 192.168.1.20
 ```
+
+## Cómo añadir una aplicación al catálogo
+
+La pantalla es común a todas las aplicaciones. El asistente empieza con todas las casillas vacías. Usa el identificador de cada aplicación para recordar su marca al buscar o pasar de página. Los números corresponden al orden del catálogo de esa versión.
+
+1. Añade una entrada en `APPLICATIONS` en [compat.py](compat.py). Dale un identificador permanente, un nombre, una categoría, la versión y una descripción corta. El catálogo contiene datos de presentación. No ejecuta comandos ni acepta scripts de terceros.
+2. Implementa el instalador, la comprobación de salud, el arranque, la copia de seguridad, la actualización, la recuperación y la retirada del servicio. Define los binarios por arquitectura, las huellas, los puertos y sus restricciones. Comprueba qué redes se ven afectadas.
+3. Declara los perfiles compatibles en `INSTALL_PROFILES` y los grupos que se pueden instalar juntos en `BUNDLES`. Conserva los identificadores antiguos. En particular, `both` sigue significando AdGuard Home y Tailscale. El gestor del gateway, el empaquetador y el actualizador deben reconocer los mismos perfiles.
+4. Prueba el instalador individual y cada combinación permitida en una máquina aislada. Incluye puertos ocupados, corte de conexión, arranque en frío, vuelta atrás y lectura de una instalación anterior. Actualiza la lista de archivos permitidos en [la herramienta de empaquetado](tools/crear_paquete.py).
+5. Ejecuta `python3 -EB -m unittest discover -s tests`. [Las pruebas del selector](tests/test_catalog.py) incluyen un catálogo simulado con veinte aplicaciones. Ese ensayo comprueba la navegación y la selección. Los servicios disponibles en esta versión son AdGuard Home y Tailscale.
+
+Si faltan perfiles o se mezclan aplicaciones incompatibles, el asistente detiene la operación antes de descargar o activar servicios. Una nueva aplicación requiere integración y pruebas en el gateway.

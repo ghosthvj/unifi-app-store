@@ -167,7 +167,7 @@ def menu_only(installed,target):
     if candidate >= (1,4,2) and set(versions(after))=={'adguard','tailscale'} and not optional<=new:
         return False
     management={'abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
-                'ui/ucg.py','ui/instalar.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
+                'ui/ucg.py','ui/instalar.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
     required={'architecture','components','manage','versions','updates.service','on-boot','abrir'}
     for app in versions(before):
         required.update(NAMES[app])
@@ -307,4 +307,3 @@ if __name__=='__main__':
         if isinstance(err,ValueError) and not isinstance(err,json.JSONDecodeError):
             sys.exit('Actualización detenida · '+str(err))
         sys.exit('Actualización detenida. Revisa la conectividad, el espacio y el estado del servicio.')
-

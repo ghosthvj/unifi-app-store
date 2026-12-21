@@ -13,6 +13,85 @@ PRIVATE = tuple(map(ipaddress.ip_network, ["10.0.0.0/8", "172.16.0.0/12", "192.1
 
 
 @dataclass(frozen=True)
+class App:
+    """Static app metadata. An entry cannot provide a URL, a command or a hook."""
+    key: str
+    name: str
+    category: str
+    version: str
+    description: str
+
+
+# The wizard starts with no selection. Profile names are stable CLI aliases.
+# Adding a checkbox must never silently expand an installed profile.
+APPLICATIONS = (
+    App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Filtra anuncios y gestiona los nombres de tu red.'),
+    App('tailscale', 'Tailscale', 'VPN', TS, 'Entra en tu red desde fuera con tu cuenta de Tailscale.'),
+)
+BUNDLES = {'both': ('adguard', 'tailscale')}
+DEFAULT_PROFILE = 'both'
+
+
+def profiles(catalog=APPLICATIONS, bundles=BUNDLES):
+    """Build the public profile labels, keeping old CLI aliases stable."""
+    entries = {item.key: item for item in catalog}
+    if not entries or len(entries) != len(catalog) or set(bundles) & set(entries):
+        raise ValueError('Catálogo vacío o con claves repetidas.')
+    keys = [*bundles, *entries]
+    if not all(re.fullmatch(r'[a-z][a-z0-9_-]{0,40}', name) for name in keys):
+        raise ValueError('Nombre interno de aplicación no válido.')
+    if len({item.name.casefold() for item in catalog}) != len(catalog):
+        raise ValueError('Hay dos aplicaciones con el mismo nombre.')
+    output, grouped = {}, set()
+    for key, members in bundles.items():
+        group = frozenset(members)
+        if (len(group) < 2 or len(group) != len(members) or
+                group in grouped or not group.issubset(entries)):
+            raise ValueError('Selección de aplicaciones incompatible.')
+        grouped.add(group)
+        titles = [entries[member].name for member in members]
+        output[key] = ', '.join(titles[:-1]) + ' y ' + titles[-1]
+    output.update((app.key, app.name) for app in catalog)
+    # Resolve each CLI key, name and number to exactly one profile. Pager keys
+    # are reserved even when the catalog fits in a single screen.
+    aliases = {key: key for key in keys}
+    if any(app.name.isdecimal() for app in catalog):
+        raise ValueError('Nombre de aplicación reservado.')
+    for app in catalog:
+        for field in (app.name, app.version, app.category, app.description):
+            if (not isinstance(field, str) or not field or field.strip()!=field
+                    or not field.isprintable()):
+                raise ValueError('Texto de aplicación no válido.')
+        if ',' in app.name or app.name.startswith('/'):
+            raise ValueError('Nombre de aplicación reservado.')
+    for key, label in output.items():
+        name = label.casefold()
+        if (aliases.setdefault(name, key) != key or
+                {key, name} & {'n', 'p', 'q', 'salir', '*'}):
+            raise ValueError('Alias del catálogo repetido o reservado.')
+    return output
+
+
+# Every deployable selection has to be implemented on the gateway too.
+# A new card or a new group must not inherit another application's installer.
+INSTALL_PROFILES = {
+    'both': ('adguard', 'tailscale'),
+    'adguard': ('adguard',),
+    'tailscale': ('tailscale',),
+}
+
+
+def checked_profiles(catalog=APPLICATIONS, bundles=BUNDLES):
+    labels = profiles(catalog,bundles)
+    for key in labels:
+        if INSTALL_PROFILES.get(key) != bundles.get(key, (key,)):
+            raise ValueError('Falta el instalador de la selección '+key+'.')
+    if DEFAULT_PROFILE not in labels:
+        raise ValueError('Falta la opción predeterminada del catálogo.')
+    return labels
+
+
+@dataclass(frozen=True)
 class Platform:
     agh_arch: str
     bits: int
@@ -162,7 +241,7 @@ class Facts:
         if any(not p.isascii() or not p.isdecimal() or not 1 <= int(p) <= 65535 for p in busy):
             raise ValueError("Inventario de puertos incorrecto")
         apps=values("APPS") or ["both"]
-        if len(apps)!=1 or apps[0] not in ("both","adguard","tailscale"):
+        if len(apps)!=1 or apps[0] not in INSTALL_PROFILES:
             raise ValueError("No se reconoce la selección del gateway")
         peer=(values("PEER") or [""])[0]
         if peer:
@@ -197,4 +276,3 @@ def validate_lans(addresses):
     for i, addr in enumerate(addresses):
         if any(addr.network.overlaps(other.network) for other in addresses[:i]):
             raise ValueError("Redes LAN duplicadas o solapadas")
-

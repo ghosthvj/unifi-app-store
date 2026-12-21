@@ -70,17 +70,21 @@ class RemoteDNS(unittest.TestCase):
             self.assertEqual((table,chain), ('nat','OUTPUT'))
             for field,value in {'-o':'lo','-s':'10.24.0.1/32','-d':'10.24.0.1/32','-p':proto,
                                 '--dport':'53','--uid-owner':'0','--gid-owner':str(m.GID),
-                                '--comment':m.TAG,'-j':'DNAT','--to-destination':'10.24.0.1:11053'}.items():
+                                '-j':'DNAT','--to-destination':'10.24.0.1:11053'}.items():
                 self.assertEqual(rule[rule.index(field)+1],value)
+            self.assertNotIn('--comment',rule)
+            self.assertRegex(m.lan.chain_id((table,chain,rule)),r'^UCGF_TS_[0-9a-f]{16}$')
         with self.assertRaises(ValueError):
             m.action(self.obj,'icmp')
 
     def test_nat_order_and_conflicts(self):
         self.assertEqual(m.validate_output(NAT),0)
         self.assertEqual(m.validate_output(NAT.replace('-j', '-m comment --comment "UniFi default" -j')),0)
-        own='-A OUTPUT -m comment --comment '+m.TAG+' -j DNAT\n'
+        own='-A OUTPUT -j '+m.lan.chain_id(m.action(self.obj,'udp'))+'\n'
         self.assertEqual(m.validate_output(NAT+own),1)
         for lines in ('',NAT+NAT,own+NAT,NAT+'-A OUTPUT -j REDIRECT\n',NAT+own*3,
+                      NAT+'-A OUTPUT -m comment --comment '+m.TAG+' -j DNAT\n',
+                      NAT+'-A OUTPUT -j UCGF_TS_ab12\n',NAT+'-A OUTPUT -j UCGF_LAN_0022334455667788\n',
                       NAT.replace('-j', '-p tcp -j'), NAT.replace('-j','-m comment --comment '+m.TAG+' -j')):
             with self.assertRaises(ValueError):
                 m.validate_output(lines)
@@ -91,7 +95,7 @@ class RemoteDNS(unittest.TestCase):
             ensure.assert_not_called()
 
     def test_no_extra_rule_when_repeated(self):
-        own='-A OUTPUT -m comment --comment '+m.TAG+' -j DNAT\n'
+        own='-A OUTPUT -j '+m.lan.chain_id(m.action(self.obj,'udp'))+'\n'
         with patch.object(m.lan,'ipt',return_value=NAT+own*2),patch.object(m.lan,'exists',return_value=True), \
              patch.object(m.lan,'ensure') as ensure:
             m.ensure(self.obj,True)
@@ -162,7 +166,7 @@ class RemoteDNS(unittest.TestCase):
     def test_no_state_when_owner_match_not_supported(self):
         with patch.object(m,'check_route'),patch.object(m,'group_free'),patch.object(m.os,'access',return_value=True), \
                 patch.object(m.lan,'command'),patch.object(m.lan,'ipt',return_value=NAT), \
-                patch.object(m.lan,'exists',side_effect=[False,RuntimeError('unsupported')]), \
+                patch.object(m.lan,'exact',side_effect=[False,RuntimeError('unsupported')]), \
                 patch.object(m,'healthy') as healthy:
             with self.assertRaises(RuntimeError):m.main('prepare')
             self.assertFalse(m.FILE.exists())

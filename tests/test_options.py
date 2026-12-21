@@ -191,6 +191,225 @@ class Settings(unittest.TestCase):
         w.tailscale(run,before,HOST,True)
         run.assert_not_called()
 
+class DNSRateReport(unittest.TestCase):
+    def test_shared_rate_safe_output(self):
+        y = 'users:\n  - password: do-not-show\ndns:\n  port: 11053\n  ratelimit: 50\n  ratelimit_subnet_len_ipv4: 24\n'
+        r = lan.rate_summary(y)
+        self.assertIn('comparte 50',r)
+        self.assertIn('/24',r)
+        self.assertNotIn('do-not-show',r)
+
+    def test_pretty_and_json(self):
+        obj = {"dns":{"ratelimit":50,"ratelimit_subnet_len_ipv4":32}}
+        r = lan.rate_summary(json.dumps(obj))
+        self.assertIn('para cada IPv4',r)
+        self.assertEqual(r,lan.rate_summary("dns:\n    ratelimit_subnet_len_ipv4: 32\n    ratelimit: 50\n"))
+        obj['dns']['ratelimit']=0
+        self.assertIn('desactivado',lan.rate_summary(json.dumps(obj)))
+
+    def test_refuse_unclear_or_invalid_layout(self):
+        for y in ('dns:\n  ratelimit: 2\n','{}','{not json',
+                  'dns:\n  ratelimit: 4\n  ratelimit_subnet_len_ipv4: 48',
+                  'dns:\n  ratelimit: 4\n  ratelimit_subnet_len_ipv4: 24\n  ratelimit: 5',
+                  'dns:\n  p:\n    ratelimit: 4\n    ratelimit_subnet_len_ipv4: 24',
+                  '{"dns":{"ratelimit":true,"ratelimit_subnet_len_ipv4":24}}'):
+            self.assertEqual(lan.rate_summary(y),'')
+
+    def test_ignore_unrelated_symlink(self):
+        with TemporaryDirectory() as tmp,patch.object(lan,"D",Path(tmp)),patch('builtins.print') as output:
+            other = Path(tmp)/"other"
+            other.write_text('dns:\n  ratelimit: 2\n  ratelimit_subnet_len_ipv4: 32\n')
+            (Path(tmp)/"agh").mkdir()
+            (Path(tmp)/"agh/AdGuardHome.yaml").symlink_to(other)
+            lan.show_rate()
+            output.assert_not_called()
+
+
+class DNSChains(unittest.TestCase):
+    """Run the actual ownership logic against an isolated in-memory rule table."""
+    def setUp(self):
+        self.row = dict(dev="br22", addr="172.21.9.33/27", src="172.21.9.32/27",
+                        zone="UBIOS_GUEST_LOCAL_USER", target="10.24.0.1")
+        self.rule = lan.actions(self.row,"udp",1053)[1]
+        self.name = lan.chain_id(self.rule)
+        self.rules = {"PREROUTING":[["-j","UBIOS_PREROUTING_JUMP"]],
+                      self.row["zone"]:[["-p","udp","-m","udp","--dport","53","-j","ACCEPT"],["-j","DROP"]]}
+        patcher = patch.object(lan,"ipt",side_effect=self.iptables)
+        self.ipt = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def iptables(self,table,op,chain=None,*fields,absent=False):
+        self.assertIn(table,("nat","filter"))
+        self.assertNotIn(op,("-F","-Z","-R","-P"))
+        if op=="-S":
+            if chain is not None and chain not in self.rules:
+                if absent:return None
+                raise RuntimeError("no chain")
+            names=list(self.rules) if chain is None else [chain]
+            return "\n".join(["-N "+name for name in names]+[
+                " ".join(["-A",name,*r]) for name in names for r in self.rules[name]])
+        if op=="-N":
+            self.assertNotIn(chain,self.rules)
+            self.rules[chain]=[]
+            return ""
+        if op=="-C":
+            if list(fields) not in self.rules.get(chain,[]):
+                if absent:return None
+                raise RuntimeError("missing rule")
+            return ""
+        if op=="-D":
+            self.rules[chain].remove(list(fields))
+        elif op=="-X":
+            self.assertFalse(self.rules[chain])
+            self.assertFalse(any(chain in r for rows in self.rules.values() for r in rows))
+            del self.rules[chain]
+        elif op=="-A":
+            self.rules[chain].append(list(fields))
+        elif op=="-I":
+            self.rules[chain].insert(int(fields[0])-1,list(fields[1:]))
+        else:
+            self.fail(op)
+        return ""
+
+    def test_scoped_hook_no_foreign_comments(self):
+        for proto in ("udp","tcp"):
+            for rule in lan.actions(self.row,proto,1053):
+                child=lan.chain_id(rule)
+                self.assertRegex(child,r"^UCGF_(LAN|ACL)_[0-9a-f]{16}$")
+                self.assertLessEqual(len(child),28)
+                hook=lan.link(rule)
+                self.assertEqual(hook[2][:-2],rule[2][:rule[2].index("-j")])
+                self.assertEqual(hook[2][-2:],["-j",child])
+                for spec in (rule,hook):
+                    self.assertNotIn("--comment",spec[2])
+                    self.assertIn(self.row["dev"],spec[2])
+                    self.assertIn(self.row["src"],spec[2])
+                self.assertIn("--ctorigdstport" if rule[0]=="filter" else "53",hook[2])
+
+    def test_labels_include_destination_network_and_port(self):
+        names={lan.chain_id(rule)
+               for item in (self.row,dict(self.row,src="172.21.9.41/32"),dict(self.row,target="10.24.0.2"))
+               for proto in ("udp","tcp") for port in (1053,9053) for rule in lan.actions(item,proto,port)}
+        self.assertEqual(len(names),24)
+
+    def test_repeated_application_and_cleanup(self):
+        for proto in ("udp","tcp"):
+            for rule in lan.actions(self.row,proto,1053):
+                lan.reserve(rule,lan.inventory(rule[0]))
+                for _ in range(2):
+                    lan.ensure(rule,2 if rule[0]=="filter" else None)
+                    self.assertTrue(lan.exists(rule))
+                self.assertEqual(self.rules[rule[1]][1],lan.link(rule)[2])
+                self.assertEqual(self.rules[lan.chain_id(rule)],[rule[2]])
+                lan.remove(rule)
+                lan.remove(rule)
+                self.assertFalse(lan.exists(rule))
+        self.assertEqual(self.rules['PREROUTING'],[['-j','UBIOS_PREROUTING_JUMP']])
+        self.assertEqual(self.rules[self.row["zone"]][-1],["-j","DROP"])
+
+    def test_many_networks_drop_all_redirects_first(self):
+        src=[dict(self.row,addr=f'172.22.{n}.1/24',src=f'172.22.{n}.0/24',dev='br'+str(n))
+             for n in range(16)]
+        for row in src:
+            for proto in lan.PROTOS:
+                for rule in lan.actions(row,proto,1053):
+                    lan.ensure(rule,2 if rule[0]=='filter' else None)
+        self.ipt.reset_mock()
+        lan.clean(src,1053)
+        calls=[c.args for c in self.ipt.call_args_list]
+        deletes=[(c[0],c[2]) for c in calls if c[1]=='-D']
+        self.assertEqual(deletes[:32],[('nat','PREROUTING')]*32)
+        self.assertEqual(deletes[32:64],[('filter',self.row['zone'])]*32)
+        self.assertEqual(sum(c[1]=='-S' for c in calls),4)
+        self.assertFalse(any(k.startswith('UCGF_') for k in self.rules))
+        lan.clean(src,1053)
+        self.assertEqual(self.rules['PREROUTING'],[['-j','UBIOS_PREROUTING_JUMP']])
+
+    def test_filter_must_follow_grant_for_its_protocol(self):
+        zone=self.row['zone']
+        rule=lan.actions(self.row,'udp',1053)[0]
+        self.rules[zone].insert(0,lan.link(rule)[2])
+        with self.assertRaisesRegex(ValueError,'precede'):lan.privilege(zone,'udp')
+        self.rules[zone].pop(0)
+        self.rules[zone].insert(1,lan.link(rule)[2])
+        self.assertEqual(lan.privilege(zone,'udp'),2)
+
+    def test_commented_native_rule_and_unrelated_lookalikes(self):
+        row={k:v for k,v in self.row.items() if k!='target'}
+        self.rules['PREROUTING']=[['-m','comment','--comment','"native"','-j','UBIOS_PREROUTING_JUMP']]
+        zone=row['zone']
+        self.rules[zone].insert(1,['-p','tcp','-m','tcp','--dport','53','-j','ACCEPT'])
+        self.rules[lan.HOOK]=[['-i',row['dev'],'-j',zone]]
+        with patch.object(lan,"available",return_value=[(row['dev'],row['addr'])]):
+            lan.check_policy([row],1053)
+            lan.check_policy([row],1053,apply=True)
+            lan.check_policy([row],1053,verify=True)
+            self.rules['PREROUTING'].append(['-j','UCGF_LAN_0000000000000000'])
+            with self.assertRaises(ValueError):lan.check_policy([row],1053,verify=True)
+            lan.clean([row],1053)
+            self.assertEqual(self.rules['PREROUTING'][-1],['-j','UCGF_LAN_0000000000000000'])
+            for unknown in ([['-j','UBIOS_PREROUTING_JUMP_other']],
+                            [['-m','comment','--comment','"-j UBIOS_PREROUTING_JUMP"','-j','RETURN']],
+                            [['-i','wan0','-j','UBIOS_PREROUTING_JUMP']]):
+                self.rules['PREROUTING']=unknown
+                with self.assertRaises(ValueError):lan.check_policy([row],1053,apply=True)
+
+    def test_existing_chain_blocks_preparation(self):
+        self.rules[self.name]=[]
+        with self.assertRaises(ValueError):
+            lan.reserve(self.rule,lan.inventory("nat"))
+        self.assertEqual(self.rules[self.name],[])
+
+    def test_conflicting_direct_rule_untouched(self):
+        self.rules["PREROUTING"].append(self.rule[2])
+        with self.assertRaises(ValueError):
+            lan.reserve(self.rule,lan.inventory("nat"))
+        lan.remove(self.rule)
+        self.assertIn(self.rule[2],self.rules["PREROUTING"])
+
+    def test_repair_interrupted_setup_at_each_boundary(self):
+        for body,attached in ((False,False),(True,False),(False,True)):
+            self.rules[self.name]=[self.rule[2]] if body else []
+            if attached:self.rules["PREROUTING"].append(lan.link(self.rule)[2])
+            self.assertFalse(lan.exists(self.rule))
+            lan.ensure(self.rule)
+            self.assertTrue(lan.exists(self.rule))
+            lan.remove(self.rule)
+
+    def test_detach_own_hook_on_foreign_rule(self):
+        lan.ensure(self.rule)
+        self.rules[self.name].append(["-j","RETURN"])
+        with self.assertRaises(ValueError):lan.ensure(self.rule)
+        with self.assertRaises(ValueError):lan.remove(self.rule)
+        self.assertEqual(self.rules["PREROUTING"],[["-j","UBIOS_PREROUTING_JUMP"]])
+        self.assertIn(["-j","RETURN"],self.rules[self.name])
+
+    def test_external_reference_does_not_get_removed(self):
+        for flag in ("-j","-g"):
+            lan.ensure(self.rule)
+            self.rules["OTHER"]=[[flag,self.name]]
+            with self.assertRaises(ValueError):lan.exists(self.rule)
+            with self.assertRaises(ValueError):lan.remove(self.rule)
+            self.assertEqual(self.rules["OTHER"],[[flag,self.name]])
+            self.assertIn(self.name,self.rules)
+            del self.rules["OTHER"]
+            lan.remove(self.rule)
+
+    def test_duplicate_links_fail_verification(self):
+        lan.ensure(self.rule)
+        self.rules["PREROUTING"].append(lan.link(self.rule)[2])
+        with self.assertRaises(ValueError):lan.exists(self.rule)
+        lan.remove(self.rule)
+        self.assertNotIn(self.name,self.rules)
+
+    def test_legacy_or_native_rule_order_mismatch_aborts(self):
+        for rules in ([["-m","comment","--comment",lan.OLD_TAG],["-j","UBIOS_PREROUTING_JUMP"]],
+                      [["-j",self.name],["-j","UBIOS_PREROUTING_JUMP"]],[]):
+            self.rules["PREROUTING"]=rules
+            with patch.object(lan,"available",return_value=[]),self.assertRaises(ValueError):
+                lan.check_policy([{k:v for k,v in self.row.items() if k!="target"}],1053,apply=True)
+            self.assertFalse(any(x.args[1] in ("-I","-D","-A","-N","-X") for x in self.ipt.call_args_list))
+
 class SharedDNS(unittest.TestCase):
     rows=[dict(dev='br0',addr='10.24.0.1/23',src='10.24.0.0/23',zone='UBIOS_LAN_LOCAL_USER',target=HOST),
           dict(dev='br4',addr='172.30.0.17/28',src='172.30.0.16/28',zone='UBIOS_GUEST_LOCAL_USER',target=HOST)]

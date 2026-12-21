@@ -6,6 +6,7 @@ import grp
 import ipaddress as ip
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess as sp
@@ -101,7 +102,7 @@ def action(obj, proto):
     return ('nat', CHAIN, ['-o', 'lo', '-s', addr + '/32', '-d', addr + '/32',
                            '-p', proto, '--dport', '53', '-m', 'owner',
                            '--uid-owner', '0', '--gid-owner', str(GID),
-                           '-m', 'comment', '--comment', TAG, '-j', 'DNAT',
+                           '-j', 'DNAT',
                            '--to-destination', f"{addr}:{obj['port']}"])
 
 
@@ -111,7 +112,9 @@ def validate_output(lines):
             rules[0][-2:] == ['-j', 'UBIOS_OUTPUT_JUMP'] and
             (len(rules[0]) == 4 or (len(rules[0]) == 8 and
              rules[0][2:5] == ['-m', 'comment', '--comment'] and rules[0][5] != TAG)) and
-            len(rules) <= 3 and all(TAG in r for r in rules[1:]),
+            len(rules) <= 3 and all(len(r) >= 4 and r[:2] == ['-A', CHAIN] and
+            r[-2] == '-j' and re.fullmatch(r'UCGF_TS_[0-9a-f]{16}', r[-1])
+            for r in rules[1:]),
             'No se reconoce la salida NAT de UniFi. Se mantienen sus reglas.')
     return len(rules) - 1
 
@@ -194,8 +197,9 @@ def prepare():
     lan.command(SETPRIV, '--regid', str(GID), '--clear-groups', '--bounding-set=-all', '/usr/bin/true')
     require(validate_output(lan.ipt('nat', '-S', CHAIN)) == 0,
             'Ya existen reglas con la etiqueta de DNS remoto.')
+    state = lan.inventory('nat')
     for proto in PROTOS:
-        require(not lan.exists(action(obj, proto)), 'La regla de DNS remoto ya existe.')
+        lan.reserve(action(obj, proto), state)
     healthy(obj, row)
     # Reserve the exact pair before starting the service so cleanup is always possible.
     with tempfile.NamedTemporaryFile(mode='w', dir=D, delete=False) as f:
@@ -288,4 +292,3 @@ if __name__ == '__main__':
     except ERRORS as exc:
         sys.exit('DNS por Tailscale · ' + (str(exc) if isinstance(exc, ValueError) and
                  not isinstance(exc, json.JSONDecodeError) else 'Comprueba el estado de los servicios.'))
-

@@ -1,5 +1,37 @@
 # Pruebas de UniFi App Store
 
+## Selección individual y compatibilidad del DNS en la 1.4.6
+
+**Alcance de la revisión** · Laboratorio con el gestor, AdGuard Home 1.0.3 y Tailscale 1.106.6. El equipo físico permanece en la versión 1.4.4. Las pruebas sobre el selector y las nuevas cadenas DNS no equivalen a una certificación de Ubiquiti.
+
+| Comprobación | Qué se verifica |
+| --- | --- |
+| Selector en una terminal interactiva | Arranca sin marcar. Permite moverse con flechas y cambiar una casilla con Espacio. Se instalaron AdGuard solo, Tailscale solo y ambos. El modo de texto acepta números y nombres. |
+| Catálogo grande simulado | Se usan 20 entradas para probar búsqueda, paginación, numeración estable, selección entre páginas y rechazo de combinaciones desconocidas. El catálogo real contiene dos aplicaciones. |
+| Importación nueva | Se comprobó una copia de esquema 35 con cuatro listas, cuatro reescrituras y 107 reglas personales. Se mantiene la regla de comprobación del gestor. El perfil de red, las cuentas, los límites y los servidores de salida proceden de la instalación nueva. |
+| Estado y mantenimiento | Repetir el instalador ofrece el menú de mantenimiento. Se compara la identidad de los servicios, las cuentas y el certificado antes y después de consultar el estado y repetir el mismo paquete. |
+| Arranque y recuperación | En una máquina virtual se pasó desde 1.4.4 a 1.4.6, se volvió a 1.4.4 y se aplicó otra vez 1.4.6. Se verificaron los puertos, el filtrado y los datos del panel a lo largo de cuatro arranques. |
+| Reglas de red | La prueba local de dieciséis redes comprueba el orden de retirada de las redirecciones. Las pruebas en Linux usan reglas reales en una red virtual cerrada, con redes de gestión e invitados y puertos alternativos. |
+
+### Recorridos de instalación y recuperación
+
+- **Uso desde una consola.** Se completaron 18 recorridos en texto y 14 en color en máquinas virtuales aisladas. Son 121 y 95 sesiones de terminal respectivamente, con repeticiones intencionales. Incluyen cancelar antes de instalar, corregir una red, detectar un puerto ocupado, perder la conexión, rechazar un paquete alterado, reparar y desinstalar. Los diálogos de color se probaron con teclas reales en una pseudoterminal.
+- **Pantallas pequeñas.** Se ensayaron el catálogo de dos aplicaciones y la vista de 20 fichas desde 30 columnas y 12 filas hasta 96 columnas y 30 filas. Se probó marcar en varias páginas, filtrar, desmarcar desde el resumen y volver a la lista sin perder el resto de la selección. Los dos modos de demostración terminan sin iniciar una sesión SSH.
+- **Servicios y firmware.** Tres secuencias de cuatro, siete y cuatro arranques probaron el cambio de versión, la recuperación de los servicios y la pérdida de archivos de inicio. Se simularon versiones de sistema y de Network incompatibles y una interfaz que aparece tarde. Se verificó el DNS de referencia por UDP y TCP desde dos redes cuando el filtro no podía arrancar.
+- **Tailscale y DNS simultáneos.** En dos máquinas aisladas con un servidor de coordinación local se actualizaron las reglas desde 1.4.4, se repitió el paquete y se reiniciaron ambas máquinas. En dos caídas provocadas de AdGuard, el DNS nativo local respondió por UDP y TCP tras 256 y 297 ms. El filtrado local y por Tailscale volvió a los 11,116 y 11,130 s. El cliente remoto alcanzó la LAN y el destino del nodo de salida durante la recuperación. El proceso de Tailscale se mantuvo activo. Los tiempos dependen del entorno. Las peticiones que atiende el DNS nativo durante la recuperación pueden pasar sin filtrar.
+- **Actualización de aplicaciones.** Con el servicio de actualización en ejecución se adelantó la antigüedad de su última revisión. Respetó el plazo de 24 horas y rechazó un archivo con huella incorrecta. Al cumplirse el plazo de reintento de una hora, actualizó AdGuard Home de 1.0.2 a 1.0.3 y Tailscale de 1.106.4 a 1.106.6. Reiniciar el actualizador no produjo una descarga duplicada. El ensayo usa binarios reales y un origen de descargas local controlado.
+- **Actualización de listas.** Con el panel real de AdGuard Home 1.0.3 se pasó de 1.002 a 1.003 reglas en una lista de prueba. Un equipo de la LAN virtual obtuvo la nueva respuesta por UDP y TCP. Se conservó tras repetir la instalación y reiniciar AdGuard. El cambio del propio ejecutable desde la web permanece deshabilitado. Lo realiza el gestor.
+
+### Cómo interpretar una pérdida por UDP
+
+Se reprodujo la misma carga de consultas sobre una copia aislada de AdGuard. Dos clientes consultaban un nombre cuyo bloqueo conocíamos. Un tercero envió 59 consultas por segundo durante 14 segundos a un nombre rechazado por control de acceso. El límite de 50 consultas por segundo compartido por la subred dejó pasar 43 de las 56 pruebas de los otros dos clientes. Al repartir la cuota por IPv4 o desactivarla pasaron las 56. Otra repetición con el límite compartido dio 42 de 56. Una entrada descartada antes del control de acceso puede consumir cuota sin aparecer en el historial.
+
+La prueba comprueba un mecanismo de AdGuard. Por sí sola no determina la causa de un fallo en otra instalación. Comprueba los puertos, el primer intento por UDP y TCP, los registros del gateway y el uso de recursos antes de cambiar el límite.
+
+### Qué queda por probar en equipos físicos
+
+El DNS por subred y el de Tailscale de esta versión usan cadenas propias para evitar los comentarios que UniFi intentaba interpretar como reglas internas. Falta confirmar en un equipo físico que desaparezcan esos avisos después de una reprovisión, que Site Manager conserve la conexión remota y que la recuperación sobreviva a una actualización real de UniFi. La versión de software por sí sola no determina la compatibilidad de cada modelo.
+
 ## Panel, arranque y recuperación del DNS en 1.4.5
 
 Revisión de laboratorio. La versión 1.4.4 se probó en un UCG Fiber físico con el mismo firmware y sin reiniciar. En una máquina virtual, al simular una versión de UniFi OS o Network no admitida, las aplicaciones quedaron detenidas. El DNS de referencia respondió por UDP y TCP, pero el puerto del panel aceptaba conexiones y devolvía HTTP 502. La corrección enlaza el arranque del panel con el estado de AdGuard.

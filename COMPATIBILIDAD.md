@@ -1,4 +1,4 @@
-# Compatibilidad de UniFi Gateway 1.4.5
+# Compatibilidad de UniFi Gateway 1.4.6
 
 El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y UniFi Network **11.1.61** local. El asistente contrasta cada consola con sus requisitos. Coincidir en las dos versiones es insuficiente para certificar otros modelos o topologías.
 

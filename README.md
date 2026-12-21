@@ -1,14 +1,24 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.5 de prueba
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.6 en pruebas
 
 Para equipos con UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el propio gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se actualizó el gestor por etapas hasta la versión 1.4.4, se abrió el menú instalado y se repitió la descarga sin reiniciar. La 1.4.5 sigue en pruebas en máquinas virtuales. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se actualizó el gestor por etapas hasta la versión 1.4.4, se abrió el menú instalado y se repitió la descarga sin reiniciar. Las pruebas de las versiones 1.4.5 y 1.4.6 se realizaron en máquinas virtuales. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
+
+## Elige las aplicaciones
+
+![Casillas independientes de AdGuard Home y Tailscale en el instalador](https://github.com/jcastro/unifi-app-store/blob/main/docs/capturas/01d-selector-ambas.png?raw=true)
+
+**↑ ↓** para moverte · **Espacio** para marcar o desmarcar · **Intro** para continuar
+
+Si usas una terminal sencilla, escribe `1` para AdGuard Home, `2` para Tailscale o `1,2` para las dos. Pulsa Intro para aplicar la selección y otra vez para continuar. El selector empieza vacío. Se pide una confirmación aparte antes de instalar.
+
+**Prueba el selector sin router.** En un Mac o Linux con Python 3.9 o posterior, entra en la carpeta del proyecto y ejecuta `sh instalar.sh --demo`. Para probar la búsqueda, las páginas y el resumen con un catálogo de 20 fichas, usa `sh instalar.sh --demo 20`. Las fichas «Demo» son ficticias. Ambos modos terminan después del resumen sin pedir credenciales, descargar programas ni modificar la red.
 
 ## Documentación con capturas
 
@@ -21,11 +31,19 @@ La [guía visual](https://github.com/jcastro/unifi-app-store/blob/main/docs/READ
 | Revisar el estado, actualizar o cambiar la frecuencia | [Mantenimiento](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md) |
 | Recuperar el servicio o retirarlo sin perder los datos | [Recuperación y retirada](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md) |
 
-## Antes de cambiar desde la 1.4.4
+## Qué cambia en la 1.4.6
+
+- Cada aplicación tiene su casilla. En catálogos grandes puedes buscar por nombre o categoría y escribir `*` para ver solo las marcadas. El selector se adapta a las consolas estrechas. Consulta [cómo integrar una aplicación](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo).
+- La [importación en una instalación nueva](AVANZADO.md) se limita a las listas de bloqueo y permitidos, las reescrituras y las reglas personales. Las actualizaciones mantienen la configuración de AdGuard que ya tienes en el gateway.
+- El menú de diagnóstico muestra la cuota de consultas UDP de AdGuard para IPv4 si puede leerla. Si varios equipos comparten la misma cuota, avisa del riesgo de pérdida de respuestas. Conserva los valores de la instalación existente.
+- Las reglas de DNS de las redes seleccionadas y de Tailscale usan cadenas propias con el prefijo `UCGF_`. Mantienen las restricciones de origen, destino y protocolo, y las reglas de UniFi conservan su prioridad. Con esto se evita añadir comentarios que UniFi intentaba interpretar continuamente como identificadores de reglas. Queda por verificar el registro de UniFi en el equipo físico.
+- Si tienes las dos aplicaciones instaladas, la retirada desde el menú afecta a las dos y conserva los datos. Puedes desactivar el filtrado por separado o pausar Tailscale.
+
+## Antes de cambiar desde la 1.4.4 o la 1.4.5
 
 Esta revisión cierra el panel si AdGuard se detiene o no puede arrancar. Si el proceso termina de forma inesperada, el router empieza a retirar las reglas DNS del gestor sin esperar al siguiente control periódico. **Durante la recuperación, el DNS nativo de UniFi puede responder sin el filtrado de AdGuard.** El tiempo depende de la red y del equipo.
 
-Pasar de la 1.4.4 a esta revisión con AdGuard requiere reiniciar los servicios del gestor. Usa la consola desde la red local y reserva una ventana para la interrupción. Comprueba después el panel, el DNS y las conexiones de Tailscale.
+Pasar de la 1.4.4 o la 1.4.5 a esta revisión con AdGuard requiere reiniciar los servicios del gestor. Usa la consola desde la red local y reserva una ventana para la interrupción. Comprueba después el panel, el DNS y las conexiones de Tailscale.
 
 Comprueba el número de versión en el menú antes de continuar. Mientras el repositorio sea privado, utiliza el comando temporal del propietario para descargar el gestor.
 
@@ -52,12 +70,12 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.5/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.6/install.sh) && bash -c "$instalador" )
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
 2. Pega **una sola línea** en la terminal del router. Si el gateway ya tiene la aplicación, verás las opciones de mantenimiento directamente.
-3. En una instalación nueva elige los programas. Si incluyes AdGuard y Debug no identifica la IP del ordenador, escribe la IP local del equipo desde el que administrarás el panel. El asistente localiza su red. Reserva esa IP en UniFi.
+3. En una instalación nueva marca cada aplicación que quieras y pulsa Intro. Si incluyes AdGuard y Debug no identifica la IP del ordenador, escribe la IP local del equipo desde el que administrarás el panel. El asistente localiza su red. Reserva esa IP en UniFi.
 4. Elige el alcance del DNS. Puedes probar con tu equipo, elegir la red principal, indicar varias redes por número o mantener el servicio local. **Si vas a cubrir toda la LAN, elige esa red al instalar.** El modo de prueba limita también los permisos de AdGuard. Ampliarlos requiere preparar una instalación nueva. DHCP permanece intacto.
 5. Comprueba el resumen y escribe `INSTALAR`. El router prueba los binarios en una red temporal aislada. El asistente registra los servicios seleccionados, habilita las actualizaciones diarias y verifica la instalación.
 6. Si eliges Tailscale, puedes dejarlo pendiente, vincularlo o elegir las opciones avanzadas. Abre el enlace privado en tu navegador y aprueba el nodo en tu cuenta.
@@ -70,7 +88,7 @@ Supón que el router está en `192.168.1.1` y tu ordenador en `192.168.1.35`. Us
 
 | Pregunta | Para probar con un equipo |
 | --- | --- |
-| ¿Qué quieres instalar? | Pulsa Intro para elegir ambas aplicaciones. También puedes elegir solo una. |
+| ¿Qué quieres instalar? | Marca cada casilla con Espacio y pulsa Intro. Con números, usa `1,2` e Intro para marcar ambas y vuelve a pulsar Intro. |
 | IP del ordenador | Escribe `192.168.1.35`. Por SSH puede aparecer ya detectada. |
 | ¿Quién usará AdGuard? | Pulsa Intro para limitarlo a tu equipo. Si quieres cubrir toda la LAN desde el principio, elige **Toda la red 1**. |
 | Confirmación | Revisa la IP de origen y los puertos. Escribe `INSTALAR` para continuar. |

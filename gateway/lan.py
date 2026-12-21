@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """DNS IPv4 solicitado al gateway. Mantiene primero las reglas de UniFi."""
 from __future__ import annotations
+import hashlib
 import ipaddress as ip
 import json
 import os
@@ -15,7 +16,7 @@ import time
 D = Path('/data/ucg-fiber')
 FILE = D/'lan.json'
 HOOK = 'UBIOS_INPUT_USER_HOOK'
-TAG = 'ucgf-dns-lan-v2'
+OLD_TAG = 'ucgf-dns-lan-v2'
 PRIVATE = tuple(map(ip.ip_network, ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']))
 ZONES = r'UBIOS_(?:LAN|GUEST|CUSTOM[0-9]+)_LOCAL_USER'
 PROTOS = ('udp','tcp')
@@ -57,6 +58,9 @@ def zone(dev):
 def privilege(chain,proto):
     # Only a plain permit for DNS qualifies. Never jump ahead of a block.
     for i,r in enumerate(rules('filter',chain),1):
+        if (len(r)>2 and r[-2]=='-j' and r[-1].startswith('UCGF_ACL_')
+                and '-p' in r and r[r.index('-p')+1]==proto):
+            raise ValueError(f'La regla gestionada precede al permiso DNS de UniFi · {chain}')
         if r==['-j','ACCEPT']:
             return 0
         if r==['-p',proto,'-m',proto,'--dport','53','-j','ACCEPT']:
@@ -136,36 +140,148 @@ def actions(row,proto,port):
     target=row.get('target',gw)
     def base(destination):
         return ['-i',row['dev'],'-s',str(n),'-d',destination+'/32','-p',proto,'--dport']
-    tag=['-m','comment','--comment',TAG]
     allow=('filter',row['zone'],base(target)+[str(port),'-m','conntrack','--ctdir','ORIGINAL',
-           '--ctorigdst',gw,'--ctorigdstport','53']+tag+['-j','ACCEPT'])
-    redirect=('nat','PREROUTING',base(gw)+['53']+tag+['-j','DNAT','--to-destination',f'{target}:{port}'])
+           '--ctorigdst',gw,'--ctorigdstport','53']+['-j','ACCEPT'])
+    redirect=('nat','PREROUTING',base(gw)+['53']+['-j','DNAT','--to-destination',f'{target}:{port}'])
     return allow,redirect
 
-def exists(rule):
-    table,chain,opts=rule
-    return ipt(table,'-C',chain,*opts,absent=True) is not None
+def chain_id(rule):
+    """Use a scoped chain instead of attaching a foreign comment to a UniFi rule."""
+    table, parent, opts = rule
+    kind = 'TS' if parent == 'OUTPUT' else 'LAN' if table == 'nat' else 'ACL'
+    # The label is stable across reboot, update and recovery. The full rules,
+    # including match conditions, are still checked before use or deletion.
+    raw = json.dumps([table, parent, opts], separators=(',', ':')).encode('ascii')
+    return 'UCGF_' + kind + '_' + hashlib.sha256(raw).hexdigest()[:16]
 
-def remove(rule):
-    table,chain,opts=rule
-    while exists(rule):
-        ipt(table,'-D',chain,*opts)
 
-def ensure(rule,position=None):
-    if not exists(rule):
-        table,chain,opts=rule
+def link(rule):
+    table, parent, opts = rule
+    return table, parent, opts[:opts.index('-j')] + ['-j', chain_id(rule)]
+
+
+def exact(rule):
+    table, chain, opts = rule
+    return ipt(table, '-C', chain, *opts, absent=True) is not None
+
+
+def inventory(table):
+    """Collect just the definitions and references in our own namespace."""
+    state = {}
+    for line in ipt(table, '-S').splitlines():
+        if 'UCGF_' not in line:
+            continue
+        row = shlex.split(line)
+        if len(row) < 2:
+            continue
+        if row[0] == '-N' and row[1].startswith('UCGF_'):
+            state.setdefault(row[1], [0, 0, 0])[0] += 1
+        if row[0] != '-A':
+            continue
+        if row[1].startswith('UCGF_'):
+            state.setdefault(row[1], [0, 0, 0])[1] += 1
+        for jump in ('-j', '-g'):
+            if jump in row:
+                index = row.index(jump) + 1
+                if index < len(row) and row[index].startswith('UCGF_'):
+                    state.setdefault(row[index], [0, 0, 0])[2] += 1
+    return state
+
+
+def inspect_rule(rule, state=None):
+    """Check both sides of a jump, including empty chains left by an interruption."""
+    table, _, opts = rule
+    name = chain_id(rule)
+    if state is None:
+        state = inventory(table)
+    if name not in state:
+        return False, False, False
+    defined, children, links = state[name]
+    require(defined == 1 and children <= 1 and links <= 1 and
+            (not children or exact((table, name, opts))) and
+            (not links or exact(link(rule))),
+            'Hay una cadena DNS modificada o una referencia ajena · ' + name)
+    return True, bool(children), bool(links)
+
+
+def exists(rule, state=None):
+    return all(inspect_rule(rule, state))
+
+
+def reserve(rule, state):
+    table, _, _ = rule
+    require(chain_id(rule) not in state,
+            'Ya existe una cadena para ese origen · ' + chain_id(rule))
+    # Also validate DNAT and owner/conntrack match support before writing state.
+    require(not exact(rule), 'Ya existe una regla directa para ese origen')
+
+
+def detach(rule, state=None):
+    # Detach our exact hook first, even if a different rule was added to the
+    # child. Never flush a chain, remove by line number or alter foreign rules.
+    table = rule[0]
+    if state is not None and chain_id(rule) not in state:
+        return
+    entry = link(rule)
+    for _ in range(4):
+        if not exact(entry):
+            break
+        ipt(table, '-D', entry[1], *entry[2])
+
+
+def retire(rule, state=None):
+    table, _, opts = rule
+    name = chain_id(rule)
+    defined, ready, connected = inspect_rule(rule, state)
+    if not defined:
+        return
+    require(not connected, 'No se pudo retirar el enlace de DNS · ' + name)
+    if ready:
+        ipt(table, '-D', name, *opts)
+    ipt(table, '-X', name)
+
+
+def remove(rule, state=None):
+    if state is None:
+        state = inventory(rule[0])
+    if chain_id(rule) in state:
+        detach(rule, state)
+        retire(rule)
+
+
+def ensure(rule, position=None, state=None):
+    table, parent, opts = rule
+    name = chain_id(rule)
+    defined, ready, connected = inspect_rule(rule, state)
+    if not defined:
+        ipt(table, '-N', name)
+    if not ready:
+        # Keep every restriction in both the parent and the child. Even a
+        # detached chain may only act on the precise, authorized traffic.
+        ipt(table, '-A', name, *opts)
+    if not connected:
+        _, _, entry = link(rule)
         if position:
-            ipt(table,'-I',chain,str(position),*opts)
+            ipt(table, '-I', parent, str(position), *entry)
         else:
-            ipt(table,'-A',chain,*opts)
+            ipt(table, '-A', parent, *entry)
 
 def clean(rows,port):
+    """Stop forwarding all VLANs first. Inspect each table once per phase."""
+    errors=(OSError,ValueError,RuntimeError,sp.TimeoutExpired)
     failures=[]
-    for row in rows:
-        for proto in PROTOS:
-            for rule in reversed(actions(row,proto,port)):
-                try: remove(rule)
-                except (RuntimeError,sp.TimeoutExpired) as e: failures.append(str(e))
+    pairs=[actions(row,proto,port) for row in rows for proto in PROTOS]
+    for phase in (detach,retire):
+        for table,index in (('nat',1),('filter',0)):
+            try:
+                state=inventory(table)
+            except errors as e:
+                # A failed inventory must not prevent an exact-match removal.
+                failures.append(str(e))
+                state=None
+            for pair in pairs:
+                try:phase(pair[index],state)
+                except errors as e:failures.append(str(e))
     require(not failures,'No se pudo retirar todo el DNS gestionado')
 
 def check_policy(rows,port,apply=False,verify=False):
@@ -174,8 +290,16 @@ def check_policy(rows,port,apply=False,verify=False):
         require((D/'address').read_text().strip()==rows[0]['addr'],'Ha cambiado la LAN que sirve el DNS')
     devs=available()
     nat=ipt('nat','-S','PREROUTING').splitlines()
-    own=[i for i,l in enumerate(nat) if TAG in l]
-    native=[i for i,l in enumerate(nat) if '-j UBIOS_PREROUTING_JUMP' in l]
+    require(not any(OLD_TAG in l for l in nat),'Quedan reglas del gestor anterior. Revisa el DNS antes de continuar.')
+    order=[shlex.split(line) for line in nat]
+    own=[i for i,r in enumerate(order) if len(r)>=4 and r[-2]=='-j' and r[-1].startswith('UCGF_LAN_')]
+    allowed={chain_id(actions(row,proto,port)[1]) for row in rows for proto in PROTOS}
+    require(all(order[i][-1] in allowed for i in own),'Hay reglas DNS de otra selección. Revisa los orígenes antes de continuar.')
+    data={table:inventory(table) for table in ('nat','filter')}
+    # Ignore comment text that merely mentions a native jump.
+    native=[i for i,r in enumerate(order) if r[:2]==['-A','PREROUTING'] and
+            r[-2:]==['-j','UBIOS_PREROUTING_JUMP'] and
+            (len(r)==4 or (len(r)==8 and r[2:5]==['-m','comment','--comment']))]
     require(len(native)==1,'No se pudo verificar el orden de las reglas nativas de UniFi')
     require(not own or min(own)>native[0],'Las reglas nativas de UniFi deben tener prioridad')
     for row in rows:
@@ -186,13 +310,15 @@ def check_policy(rows,port,apply=False,verify=False):
             pos=privilege(row['zone'],proto)
             allow,nat_rule=actions(row,proto,port)
             if apply:
-                if pos: ensure(allow,pos)
-                else: remove(allow)
-                ensure(nat_rule)
+                if pos: ensure(allow,pos,data['filter'])
+                else: remove(allow,data['filter'])
+                ensure(nat_rule,state=data['nat'])
             elif verify:
-                require(exists(nat_rule) and bool(pos)==exists(allow),'Reglas incompletas')
+                present = exists(allow,data['filter']) if pos else chain_id(allow) not in data['filter']
+                require(exists(nat_rule,data['nat']) and present,'Reglas incompletas')
             else:
-                require(not exists(nat_rule) and not exists(allow),'Ya hay una regla para ese origen')
+                reserve(nat_rule,data['nat'])
+                reserve(allow,data['filter'])
 
 def probe(host,port,tcp):
     # Marker DNS A used exclusively to check the local filter.
@@ -227,8 +353,66 @@ def healthy(rows,port):
     # Check filtering via loopback, then confirm port 53 from the actual client.
     for tcp in (False,True):probe('127.0.0.1',port,tcp)
 
+def rate_summary(text):
+    """Read only two integers from canonical AdGuard output. Do not echo YAML."""
+    names = ('ratelimit','ratelimit_subnet_len_ipv4')
+    if text.lstrip().startswith('{'):
+        try:
+            section = json.loads(text).get('dns')
+        except (ValueError,TypeError,AttributeError,RecursionError):
+            return ''
+        if not isinstance(section,dict):
+            return ''
+        values = [section.get(n) for n in names]
+    else:
+        # AdGuard writes a top-level dns mapping with space-indented keys.
+        # Unknown layouts, aliases and duplicate keys are left to the web UI.
+        lines = text.splitlines()
+        if lines.count('dns:') != 1:
+            return ''
+        seen = {}
+        width = 0
+        for line in lines[lines.index('dns:')+1:]:
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            if not line.startswith(' '):
+                break
+            depth = len(line)-len(line.lstrip(' '))
+            width = width or depth
+            if depth < width:
+                return ''
+            if depth > width:
+                continue
+            key, _, value = line.strip().partition(':')
+            if key in names:
+                if key in seen or not re.fullmatch('[0-9]{1,10}',value.strip()):
+                    return ''
+                seen[key] = int(value.strip())
+        values = [seen.get(n) for n in names]
+    quota,prefix = values
+    if type(quota) is not int or type(prefix) is not int or not (0 <= quota < 2**32 and 0 <= prefix <= 32):
+        return ''
+    if quota == 0:
+        return 'Aviso · AdGuard tiene desactivado el límite de consultas UDP.'
+    if prefix == 32:
+        return f'AdGuard · {quota} consultas UDP por segundo para cada IPv4.'
+    return (f'Aviso · AdGuard comparte {quota} consultas UDP por segundo en cada subred IPv4 /{prefix}.\n'
+            '  Un equipo puede agotar la cuota de los demás. Revisa el prefijo en Ajustes → DNS.')
+
+
+def show_rate():
+    config = D/'agh/AdGuardHome.yaml'
+    if config.is_symlink() or not config.is_file() or config.stat().st_size > 8*1024*1024:
+        return
+    line = rate_summary(config.read_text(encoding='utf-8'))
+    if line:
+        print(line)
+
 def main(action,*args):
     os.umask(0o077)
+    if action=='quota':
+        show_rate()
+        return
     port=int((D/'ports.conf').read_text().split()[0])
     if action in ('preview','prepare'):
         require(not FILE.exists() and not FILE.is_symlink() and not (D/'scope').exists(),'Retira primero el alcance actual')
@@ -276,4 +460,3 @@ if __name__=='__main__':
     try: main(*sys.argv[1:])
     except (OSError,ValueError,RuntimeError,sp.TimeoutExpired) as err:
         sys.exit(f'DNS · {err}')
-

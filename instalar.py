@@ -15,12 +15,126 @@ import ssl
 import subprocess as sp
 import sys
 import tempfile
+import textwrap
 import ucg
-from gateway.lan import probe
+from gateway.lan import probe, validate as validate_dns
 
-LABELS = {'both':'AdGuard Home y Tailscale','adguard':'AdGuard Home','tailscale':'Tailscale'}
+from compat import OS_VERSION, NETWORK_VERSION, checked_profiles
+import selector
+
+LABELS = checked_profiles()
+# Every screen works as line-oriented text in Debug, SSH, a serial console or a
+# non-interactive transcript. No full-screen buffer and no hidden cursor.
+_STYLES = {
+    'title': ('1', '1'), 'cyan': ('1;38;5;45', '1;36'),
+    'blue': ('1;38;5;75', '1;34'), 'green': ('1;38;5;79', '1;32'),
+    'muted': ('38;5;109', '36'), 'gold': ('1;38;5;215', '1;33'),
+    'band': ('1;38;5;16;48;5;80', '1;30;46'),
+    'tile': ('1;38;5;16;48;5;111', '1;30;44'),
+}
+
+
+def ink(text, style='title'):
+    term = os.environ.get('TERM','')
+    if 'NO_COLOR' in os.environ or term in ('','dumb') or not sys.stdout.isatty():
+        return text
+    if style == 'plain':
+        return text
+    code = _STYLES[style][0 if '256color' in term or os.environ.get('COLORTERM') else 1]
+    return '\033['+code+'m'+text+'\033[0m'
+
+
+def width():
+    return max(28, min(84, shutil.get_terminal_size((80,24)).columns - 2))
+
+
+def pair(left, right, shade='cyan'):
+    gap = width()-len(left)-len(right)
+    if len(left)>width():
+        note(left.lstrip(),len(left)-len(left.lstrip()),shade)
+        if right:note(right)
+    elif not right:
+        print(ink(left,shade))
+    elif gap >= 2:
+        print(ink(left,shade)+' '*gap+ink(right,'muted'))
+    else:
+        print(ink(left,shade))
+        if right:
+            print(ink(right,'muted'))
+
+
+def heading(title, tag=''):
+    print()
+    pair('  '+title,tag,'title')
+
+
+def note(text, pad=2, tone='muted'):
+    for row in textwrap.wrap(text, max(18,width()-pad),break_on_hyphens=False,break_long_words=False):
+        print(' '*pad+ink(row,tone))
+
+
+def brand(where, installed=False, *, preview=False):
+    print()
+    version = 'UniFi App Store · '+ucg.VERSION
+    right = 'MENÚ LOCAL' if installed else where
+    if width() >= len(version)+len(right)+11:
+        logo = ink('  ██','cyan')+ink(' ▄▄','blue')
+        print(logo+'  '+ink(version)+' '*max(2,width()-9-len(version)-len(right))+ink(right,'muted'))
+        print(ink('  ▀▀','blue')+ink(' ██','cyan')+'  '+ink('UniFi OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION,'muted'))
+    else:
+        print(ink('  '+version,'cyan'))
+        note(right,tone='title')
+        note('OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION)
+    print(ink('  '+'━'*(width()-2),'cyan'))
+    if preview:
+        note('Vista previa local. No se conectará al router ni se instalará nada.',tone='green')
+    elif installed:
+        note('Intro acepta el valor entre corchetes. Ctrl+C cancela.')
+    else:
+        note('Guarda una copia de UniFi. La instalación por consola puede afectar a la garantía.',tone='gold')
+        note('No grabes las contraseñas ni los enlaces privados.')
+
+
+def option(i, label, active=False, digits=1):
+    number = str(i).rjust(digits)
+    code = ink(' '+number+' ','band' if active else 'blue')
+    style = 'title' if active else 'plain'
+    prefix = '  '+code+' '
+    rows = textwrap.wrap(label, width()-digits-5, break_on_hyphens=False, break_long_words=False)
+    for n,row in enumerate(rows):
+        print((prefix if not n else ' '*(digits+5))+ink(row,style))
+
+
+def stage(number, label):
+    print()
+    print('  '+ink(' '+str(number)+' de 3 ','band')+ink('· '+label,'title'),flush=True)
+
+
+def catalog():
+    return selector.catalog(ink)
+
+
+def preview_catalog(large=False):
+    """Rehearse the same checkbox UI without looking for a gateway or credentials."""
+    from compat import APPLICATIONS, App
+    brand('VISTA PREVIA',preview=True)
+    apps=APPLICATIONS
+    if large and len(apps)<20:
+        note('Las fichas «Demo» son ficticias. Prueba /vpn, n, p, * y / para ver todas.')
+        apps+=tuple(App(f'demo{i}',f'Demo {i:02d}','Ejemplo','0.0',
+                        'Ficha de prueba para recorrer el catálogo.')
+                    for i in range(1,21-len(apps)))
+    names=selector.catalog(ink,apps,preview=True)
+    if names:
+        heading('Has marcado '+str(len(names))+' de '+str(len(apps)))
+        for name in names:
+            note('✓ '+name,tone='green')
+    note('Fin de la vista previa. No se han hecho cambios.')
+
+
 def ask(prompt, default=''):
-    answer=input(f'{prompt}'+(f' [{default}]' if default else '')+' > ').strip()
+    line=prompt+(f' [{default}]' if default else '')+' > '
+    answer=input(ink('  '+line,'cyan')).strip()
     return answer or default
 
 def ask_valid(prompt, default, parse):
@@ -39,10 +153,13 @@ def node_name(default):
         return name
     return ask_valid('Nombre del equipo en Tailscale',default,parse)
 
-def choice(prompt, labels, default=1):
-    print('\n'+prompt)
+def choice(prompt, labels, default=1, *, sections=None):
+    heading(prompt)
     for i,label in enumerate(labels,1):
-        print(f'  {i}  {label}')
+        if sections and i in sections:
+            print()
+            note(sections[i],tone='cyan')
+        option(i,label,i==default,len(str(len(labels))))
     while True:
         reply=ask('Elige',str(default))
         if reply in [str(i) for i in range(1,len(labels)+1)]:
@@ -116,7 +233,7 @@ def describe(facts,available):
     for n,a in enumerate(available,1):
         dev=facts.addresses[str(a)][0]
         zone=facts.zones[dev].split('_')[1]
-        print(f'  {n}  {a.network} · router {a.ip} · {dev} · {zone}')
+        option(n,f'{a.network} · router {a.ip} · {dev} · {zone}',digits=len(str(len(available))))
 
 def adguard_settings(facts,host):
     available=networks(facts,host)
@@ -130,7 +247,9 @@ def adguard_settings(facts,host):
         src=ucg.source(peer,a)
     except ValueError as err:
         raise ValueError('Ejecuta el asistente desde un ordenador conectado directamente a la red de gestión, sin proxy ni VPN.') from err
-    print(f'\nEl panel HTTPS se limitará a este ordenador ({peer}). Conviene reservar su IP en UniFi.')
+    heading('Redes disponibles','AdGuard Home')
+    note(f'El panel HTTPS se limitará a este ordenador ({peer}). Conviene reservar su IP en UniFi.')
+    print()
     describe(facts,available)
     while True:
         answer=choice('¿Quién usará AdGuard al consultar la IP del router?',
@@ -174,9 +293,9 @@ def ensure_link(before,after):
     if before.link[2:]!=after.link[2:] or any(a=='yes' and b!='yes' for a,b in zip(before.link[:2],after.link[:2])):
         raise RuntimeError('Ha cambiado la conectividad, una ruta o el DNS del gateway. Comprueba Site Manager antes de continuar.')
     if 'unknown' in after.link[:2]:
-        print('Conexión a la nube sin confirmar. Si usas Site Manager comprueba el panel en https://unifi.ui.com/.')
+        note('Conexión a la nube sin confirmar. Comprueba Site Manager en https://unifi.ui.com/',tone='gold')
     else:
-        print('La sesión TCP 8883 y el acceso HTTPS siguen disponibles. Verifica tu sesión en https://unifi.ui.com/.')
+        note('TCP 8883 y HTTPS disponibles. Verifica tu sesión en https://unifi.ui.com/',tone='green')
 
 def check_domain(host,name,port=53):
     """Confirm a positive answer in addition to the deterministic local marker."""
@@ -247,7 +366,7 @@ def ts_summary(info, *, proposal=False):
     state={'Running':'conectado','NeedsLogin':'sin vincular','Stopped':'en pausa',
            'NeedsMachineAuth':'pendiente de aprobación','Starting':'conectando','NoState':'iniciando'}
     label='opciones por confirmar' if proposal else state.get(info['state'],'desconocido')
-    print('\nTailscale · '+label+' · '+(info['hostname'] or 'nombre automático'))
+    heading('Tailscale · '+label+' · '+(info['hostname'] or 'nombre automático'))
     print('  Permitir conexiones entrantes · '+yes(info['incoming']))
     print('  Compartir redes locales · '+(', '.join(info['subnets']) or 'ninguna'))
     print('  Ofrecer salida a Internet · '+yes(info['exit_node']))
@@ -280,29 +399,30 @@ def display_status(output, *, preparing=False):
         if line.startswith('[{'):
             try:
                 networks=json.loads(line)
-                if not all(isinstance(row,dict) and set(row)=={'dev','addr','src','zone'} and
-                           all(isinstance(v,str) for v in row.values()) for row in networks):raise ValueError()
+                validate_dns(networks)
                 pairs=[]
                 for row in networks:
                     addr=ucg.lan(row['addr'])
-                    pairs.append(f"  {ucg.source(row['src'],addr)} → {addr.ip}")
+                    target=row.get('target',str(addr.ip))
+                    route='' if target==str(addr.ip) else ' · AdGuard en '+target
+                    pairs.append(f"  {ucg.source(row['src'],addr)} → {addr.ip}"+route)
             except ValueError:pass
             else:
-                print('Orígenes configurados para DNS en el puerto 53')
+                heading('Orígenes configurados para DNS en el puerto 53')
                 print(*pairs,sep='\n')
                 continue
         print(line)
 
 
 def wizard_status(ssh, *, preparing=False):
-    print('Comprobando los servicios instalados…',flush=True)
+    print(ink('Comprobando los servicios instalados…','cyan'),flush=True)
     ucg.execute(ssh,'status',status_view=lambda output:display_status(output,preparing=preparing))
 
 
 def ts_advanced(run,facts,host,info,new):
     name=node_name('unifi-gateway' if new else info['hostname'])
-    print('Permitir entradas deja que los equipos autorizados por tu política de Tailscale inicien conexiones.')
-    print('Para compartir redes o servir de salida hay que permitirlas. No se abre ningún puerto en la WAN.')
+    note('Permitir entradas deja que los equipos autorizados por tu política de Tailscale inicien conexiones.')
+    note('Para compartir redes o servir de salida hay que permitirlas. No se abre ningún puerto en la WAN.')
     incoming=yn('¿Permitir conexiones entrantes de Tailscale?',info['incoming'])
     selected=[]
     exit_node=False
@@ -316,7 +436,7 @@ def ts_advanced(run,facts,host,info,new):
                                lambda raw:share_selection(raw,nets))
         exit_node=yn('¿Ofrecer el gateway como nodo de salida a Internet?',info['exit_node'])
     wanted=dict(info,hostname=name,subnets=selected,exit_node=exit_node,incoming=incoming)
-    print('\nConfiguración propuesta')
+    heading('Configuración propuesta')
     if new:print('El nodo se vinculará cuando apruebes el enlace de Tailscale.')
     ts_summary(wanted,proposal=True)
     if not new and wanted==info:
@@ -344,8 +464,8 @@ def ts_advanced(run,facts,host,info,new):
         print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
 def ts_login(run,name):
-    print('Si aparece el aviso «netfilter=off», es el modo previsto. UniFi gestiona el cortafuegos.')
-    print('Abre el enlace privado de esta terminal y autoriza el nodo. No compartas el enlace.')
+    note('Si aparece el aviso «netfilter=off», es el modo previsto. UniFi gestiona el cortafuegos.')
+    note('Abre el enlace privado de esta terminal y autoriza el nodo. No compartas el enlace.',tone='gold')
     run('login','--hostname',name)
 
 def tailscale(run,facts,host,existing=False):
@@ -384,8 +504,8 @@ def tailscale(run,facts,host,existing=False):
 
 
 def remote_dns(run):
-    print('Solo para clientes de Tailscale que consultan el puerto 53 de la IP de gestión del gateway.')
-    print('Comprueba primero la subred en Tailscale. El DNS de la cuenta y el de UniFi se mantienen.')
+    note('Solo para clientes de Tailscale que consultan el puerto 53 de la IP de gestión del gateway.')
+    note('Comprueba primero la subred en Tailscale. El DNS de la cuenta y el de UniFi se mantienen.')
     choice_id=choice('DNS de Tailscale con AdGuard',[
         'Consultar estado','Activar filtrado por Tailscale','Retirar este filtrado','Volver sin cambios'])
     if choice_id==4:return
@@ -400,7 +520,8 @@ def remote_dns(run):
         run('tsdns-on' if choice_id==2 else 'tsdns-off')
 
 def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
-    print('\nHay una instalación de '+LABELS[facts.apps]+'.')
+    heading('Aplicaciones instaladas')
+    note('Hay una instalación de '+LABELS[facts.apps]+'.',tone='green')
     menu=[('Estado y diagnóstico','status',''),('Reparar después de un reinicio o actualización','repair','REPARAR')]
     if not facts.custom:
         if not offline:menu.append(('Actualizar conservando selección y datos','update','ACTUALIZAR'))
@@ -412,9 +533,14 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if not facts.custom and facts.updates:menu.append(('Actualizar aplicaciones y elegir frecuencia','apps',''))
     if not facts.custom and facts.apps=='both' and facts.tsdns:
         menu.append(('DNS de Tailscale con AdGuard','tsdns',''))
-    if offline:print('Para actualizar el programa, usa el comando de instalación de la versión nueva.')
+    if offline:note('Para actualizar el programa, usa el comando de instalación de la versión nueva.')
     menu.append(('Salir','exit',''))
-    label,act,word=menu[choice('¿Qué quieres hacer?',[m[0] for m in menu])-1]
+    sections = {1:'GESTOR'}
+    for idx,(_,action,_) in enumerate(menu,1):
+        if action in ('dns-off','ts','activate','apps','tsdns'):
+            sections[idx]='APLICACIONES Y RED'
+            break
+    label,act,word=menu[choice('¿Qué quieres hacer?',[m[0] for m in menu],sections=sections)-1]
     if act=='exit':return
     if act=='activate':return dns_setup()
     if act=='tsdns':
@@ -445,6 +571,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         run('status')
         ensure_link(facts,run('doctor'))
 
+@ucg.interactive()
 def wizard(host,port,apps,ssh):
     def run(*args):
         if args==('status',):return wizard_status(ssh)
@@ -456,7 +583,8 @@ def wizard(host,port,apps,ssh):
     if scopes and not facts.gateway_python:
         raise ValueError('El DNS de red necesita Python 3.9 o posterior en el gateway. Puedes elegir solo el panel local.')
     run('plan',*opts)
-    print(f'\nVas a instalar {LABELS[apps]} en {host}. Se hará primero una prueba aislada.')
+    heading('Antes de instalar',host)
+    note(f'Vas a instalar {LABELS[apps]} en {host}. Se hará primero una prueba aislada.',tone='title')
     if scopes:
         print('El puerto 53 se activará solo para las redes elegidas. Se mantienen las políticas previas de UniFi.')
         print('En invitados se permite el DNS traducido tras la regla nativa del puerto 53.')
@@ -474,7 +602,7 @@ def wizard(host,port,apps,ssh):
     finally:
         ucg.generated_password=None
     if password:
-        print('Nueva cuenta de AdGuard Home · admin')
+        heading('Nueva cuenta de AdGuard Home · admin')
         print('Contraseña · '+password)
         print('Guárdala ahora. Esta contraseña solo se muestra una vez.')
     wizard_status(ssh,preparing=True)
@@ -486,18 +614,28 @@ def wizard(host,port,apps,ssh):
     if apps!='adguard':
         tailscale(run,facts,host)
         ensure_link(facts,run('doctor'))
-    print('Instalación verificada. Puedes volver a ejecutar este mismo asistente para mantenimiento.')
+    note('Instalación verificada. Puedes volver a ejecutar este mismo asistente para mantenimiento.',tone='green')
 
-def main():
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        if args in (['--demo'],['--demo','20']):
+            return preview_catalog(len(args)>1)
+        if args in (['--help'],['-h']):
+            print('Uso · instalar.sh [--demo [20]]')
+            print('Sin opciones abre el asistente. --demo muestra el selector sin acceder al router.')
+            print('Con --demo 20 se añaden fichas de ejemplo hasta llegar a veinte.')
+            return
+        raise ValueError('Opción desconocida. Usa --demo o --demo 20 para probar el selector sin instalar.')
     os.umask(0o077)
-    print('UniFi App Store · '+ucg.VERSION+' · OS 6.0.19 y Network 11.1.61 local')
-    print('Proyecto comunitario. El acceso por consola puede afectar a la garantía.')
+    brand('DESDE EL ORDENADOR')
     print('Guarda una copia de UniFi y conserva acceso local y un DNS alternativo. Necesitas SSH de la consola.')
     for tool in ('ssh','curl'):
         if not shutil.which(tool): raise ValueError('Falta '+tool)
     host,port=endpoint(ask('IP del gateway (puedes añadir el puerto SSH tras la IP, por ejemplo 192.168.1.1:2222)',suggest()))
-    n=choice('¿Qué quieres instalar? Si ya está instalado, se abrirá el mantenimiento.',list(LABELS.values()))
-    apps=list(LABELS)[n-1]
+    note('Si ya hay una instalación, se abrirá el mantenimiento.')
+    apps=catalog()
+    if apps is None:return
     with session(host,port) as ssh:
         wizard(host,port,apps,ssh)
 
@@ -510,4 +648,3 @@ if __name__=='__main__':
         sys.exit('Se ha detenido el asistente. Revisa el último mensaje. Si quedó una instalación, entra de nuevo y elige Estado o Reparar.')
     except (OSError,ValueError,RuntimeError,sp.SubprocessError,ucg.tarfile.TarError,http.client.HTTPException) as e:
         sys.exit(f'Asistente detenido · {e}')
-

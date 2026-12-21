@@ -304,6 +304,9 @@ show() {
     if has_ag; then
     if [[ -f $D/panel.conf ]]; then panel_status; fi
     log "DNS $DNS_PORT · HTTP interno $HTTP_PORT"
+    if [[ -f $C/lan.py ]] && command -v python3 >/dev/null; then
+        python3 -IB "$C/lan.py" quota 2>/dev/null || log 'Consulta el límite de AdGuard desde el panel DNS.'
+    fi
     if [[ -s $D/address ]]; then cat "$D/address"; fi
     if [[ -s $D/extra-lans ]]; then cat "$D/extra-lans"; fi
     ports
@@ -348,7 +351,7 @@ lan_on() {
     check
     multi_dns prepare "$@"
     trap 'dns_off' ERR
-    systemctl enable --now "$LAN"
+    systemctl --quiet enable --now "$LAN"
     if ! wait_rules; then dns_off; die 'No se han podido verificar las reglas. DNS nativo restaurado'; fi
     trap - ERR
     log 'DNS 53 activo. DHCP y las reglas de salida de UniFi se mantienen.'
@@ -409,7 +412,7 @@ dns_off() {
     if [[ -f $D/tsdns.json ]]; then tsdns_off; fi
     if [[ -f $D/scope || -f $D/lan.json ]]; then
         if owned "$UNITS/$LAN"; then
-            systemctl disable --now "$LAN"
+            systemctl --quiet disable --now "$LAN"
         elif systemctl is-active --quiet "$LAN"; then
             die 'Comprueba la unidad de DNS activa antes de retirar las reglas'
         fi
@@ -533,7 +536,7 @@ tsdns_off() {
     if systemctl is-active --quiet "$TS"; then started=yes; fi
     if [[ $(state || true) == Running ]]; then was_connected=yes; fi
     if owned "$UNITS/$TSD"; then
-        systemctl disable --now "$TSD"
+        systemctl --quiet disable --now "$TSD"
     elif systemctl is-active --quiet "$TSD"; then
         die 'Hay otro servicio de DNS remoto. Se conserva sin cambios'
     fi
@@ -560,7 +563,7 @@ tsdns_on() {
     trap 'if [[ $? != 0 ]]; then log "Restaurando Tailscale sin el nuevo filtro"; tsdns_off force; fi' EXIT
     place_ts
     systemctl daemon-reload
-    systemctl enable "$TSD"
+    systemctl --quiet enable "$TSD"
     systemctl restart "$TS"
     systemctl start "$TSD"
     tsdns_wait
@@ -598,25 +601,25 @@ restore_units() {
         panel_status
         return
     fi
-    systemctl enable --now "${ACTIVE[@]}"
+    systemctl --quiet enable --now "${ACTIVE[@]}"
     if [[ -f $D/panel.conf ]]; then
         # Older releases enabled this socket via multi-user.target. A bridge
         # can appear late in boot, so wait for the interface itself instead.
         if [[ $(readlink -f "$UNITS/multi-user.target.wants/$WEB.socket" 2>/dev/null || true) == "$UNITS/$WEB.socket" ]]; then
-            systemctl disable "$WEB.socket"
+            systemctl --quiet disable "$WEB.socket"
         fi
         systemctl --quiet enable --now "$WEB.socket"
         systemctl start "$WEB.service"
         panel_status
     fi
-    if [[ -f $D/scope || -f $D/lan.json ]]; then systemctl enable --now "$LAN"; fi
+    if [[ -f $D/scope || -f $D/lan.json ]]; then systemctl --quiet enable --now "$LAN"; fi
     if [[ -f $D/tsdns.json ]]; then
         if ! ts_dns identity 2>/dev/null; then
             systemctl restart "$TS"
         fi
-        systemctl enable --now "$TSD"
+        systemctl --quiet enable --now "$TSD"
     fi
-    if [[ -f $D/autoupdate && -f $C/updates.service ]]; then systemctl enable --now "$UPD"; fi
+    if [[ -f $D/autoupdate && -f $C/updates.service ]]; then systemctl --quiet enable --now "$UPD"; fi
 }
 halt_pair() {
     if [[ -f $D/tsdns.json ]]; then systemctl stop "$TSD"; ts_dns clear; fi
@@ -634,7 +637,7 @@ remove_units() {
             if [[ $TEST = 1 || $name = "$WEB.service" ]]; then
                 systemctl stop "$name"
             else
-                systemctl disable --now "$name"
+                systemctl --quiet disable --now "$name"
             fi
             rm -f "$UNITS/$name"
         fi
@@ -699,7 +702,7 @@ restore_previous() {
     if [[ -f $D/tsdns.json && ! -f $D/$prev/tsdns.py ]]; then tsdns_off skip; fi
     halt_pair
     if [[ -f $D/autoupdate && ! -f $D/$prev/updates.service ]]; then
-        if owned "$UNITS/$UPD"; then systemctl disable --now "$UPD"; rm -f "$UNITS/$UPD"; fi
+        if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; rm -f "$UNITS/$UPD"; fi
         rm -f "$D/autoupdate"
     fi
     link_release "$prev"
@@ -953,9 +956,9 @@ case "${1:-}" in
         place "$C/updates.service" "$UNITS/$UPD" 644
         systemctl daemon-reload
         touch "$D/autoupdate"
-        if ! systemctl enable --now "$UPD" || ! systemctl is-active --quiet "$UPD"; then
+        if ! systemctl --quiet enable --now "$UPD" || ! systemctl is-active --quiet "$UPD"; then
             rm -f "$D/autoupdate"
-            systemctl disable --now "$UPD" || true
+            systemctl --quiet disable --now "$UPD" || true
             die 'No se ha podido activar el servicio de actualizaciones'
         fi
         log 'Comprobación de versiones estables cada 24 horas activada' ;;
@@ -963,7 +966,7 @@ case "${1:-}" in
         lock; check_units
         marked || die 'Falta una instalación'
         rm -f "$D/autoupdate"
-        if owned "$UNITS/$UPD"; then systemctl disable --now "$UPD"; fi
+        if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
         log 'Actualizaciones manuales' ;;
     status) show ;;
     repair)
@@ -1009,4 +1012,3 @@ case "${1:-}" in
     clear) clear_rules ;;
     *) die 'Operación no reconocida' ;;
 esac
-

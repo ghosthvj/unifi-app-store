@@ -1,0 +1,311 @@
+"""Selector de aplicaciones. Solo los perfiles conocidos llegan al instalador."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import codecs
+import os
+import select
+import shutil
+import sys
+import textwrap
+import unicodedata
+
+from compat import APPLICATIONS, BUNDLES, profiles
+
+
+class Selection:
+    """Keep the selection by stable app ID, independently of visible rows."""
+    def __init__(self, apps, bundles):
+        profiles(apps, bundles)
+        self.apps = {app.key:app for app in apps}
+        self.numbers = {key:str(i) for i,key in enumerate(self.apps,1)}
+        self.aliases = {alias:key for key,app in self.apps.items()
+                        for alias in (key, app.name.casefold(), self.numbers[key])}
+        self.groups = {frozenset(ids):name for name,ids in bundles.items()}
+        self.chosen = set()
+        self.query = ''
+        self.focus = 0
+
+    def matches(self):
+        if self.query=='*':
+            return [k for k in self.apps if k in self.chosen]
+        return [k for k,a in self.apps.items()
+                if self.query in ' '.join((k,a.name,a.category)).casefold()]
+
+    def names(self):
+        return [a.name for k,a in self.apps.items() if k in self.chosen]
+
+    def confirm(self):
+        if not self.chosen:
+            raise ValueError('Marca al menos una aplicación antes de continuar.')
+        if len(self.chosen)==1:
+            return next(iter(self.chosen))
+        profile = self.groups.get(frozenset(self.chosen))
+        if not profile:
+            raise ValueError('Estas aplicaciones aún no se pueden instalar juntas.')
+        return profile
+
+    def toggle(self, text):
+        parts = [s.strip().casefold() for s in text.split(',')]
+        ids = [self.aliases.get(t) for t in parts]
+        if not ids or None in ids or len(set(ids)) != len(ids):
+            raise ValueError('Elige números o nombres de la lista, sin repetirlos.')
+        hits = self.matches()
+        if not all(k in hits for k in ids):
+            raise ValueError('Esa opción está oculta. Escribe / para ver todas.')
+        # Validate the entire input before changing a single checkbox.
+        self.chosen.symmetric_difference_update(ids)
+        self.focus = hits.index(ids[-1])
+
+    def page(self, size):
+        hits = self.matches()
+        start = (self.focus//size)*size
+        return hits[start:start+size],start//size+1,max(1,(len(hits)+size-1)//size)
+
+    def update(self, command, size):
+        hits = self.matches()
+        if command in ('UP','DOWN'):
+            if hits:
+                self.focus = (self.focus + (1 if command=='DOWN' else -1)) % len(hits)
+        elif command=='SPACE':
+            if hits:self.chosen.symmetric_difference_update([hits[self.focus]])
+        elif command in ('n','p'):
+            _,page,pages = self.page(size)
+            self.focus = ((page-1+(1 if command=='n' else -1)) % pages)*size if hits else 0
+        elif command.startswith('/'):
+            query = command[1:].strip().casefold()
+            if len(query)>70 or not query.isprintable():
+                raise ValueError('Usa un texto breve para buscar.')
+            self.query,self.focus = query,0
+        elif command=='*':
+            self.query,self.focus = ('' if self.query=='*' else '*'),0
+        else:
+            self.toggle(command)
+        if self.query=='*':
+            # Unchecking the final visible item may remove an entire page.
+            self.focus = min(self.focus,max(0,len(self.matches())-1))
+
+
+@contextmanager
+def keyboard():
+    """Keep ISIG, restore the original TTY even on Ctrl+C, EOF or exceptions."""
+    term = os.environ.get('TERM','')
+    if (os.name!='posix' or not sys.stdin.isatty() or not sys.stdout.isatty()
+            or 'NO_COLOR' in os.environ or not term.startswith(
+                ('xterm','screen','tmux','linux','rxvt','vt100','ansi','alacritty','foot'))):
+        yield None
+        return
+    try:
+        import termios
+    except ImportError:
+        yield None
+        return
+    try:
+        fd = sys.stdin.fileno()
+        original = termios.tcgetattr(fd)
+        current = termios.tcgetattr(fd)
+        current[3] &= ~(termios.ECHO|termios.ICANON)
+        current[6][termios.VMIN] = 1
+        current[6][termios.VTIME] = 0
+    except (termios.error, OSError, ValueError, AttributeError):
+        yield None
+        return
+    try:
+        try:
+            termios.tcsetattr(fd,termios.TCSANOW,current)
+        except (termios.error, OSError):
+            yield None
+            return
+        yield fd
+    finally:
+        try:termios.tcsetattr(fd,termios.TCSANOW,original)
+        except (termios.error,OSError):pass
+
+
+def read_command(fd, cap):
+    """Support plain numbers as well as arrows, even on a minimal SSH terminal."""
+    value = ''
+    decoder = codecs.getincrementaldecoder('utf-8')('ignore')
+    while True:
+        key = os.read(fd,1)
+        if key in (b'',b'\x04'):raise EOFError
+        if key==b'\x03':raise KeyboardInterrupt
+        if key in (b'\r',b'\n'):return value.strip().casefold()
+        if key==b'\x1b':
+            seq = b''
+            while len(seq)<9 and select.select([fd],[],[],.15)[0]:
+                piece = os.read(fd,1)
+                if not piece:raise EOFError
+                seq += piece
+                if len(seq)>=2 and 64<=seq[-1]<=126:break
+            if not value and seq in (b'[A',b'OA',b'[B',b'OB'):
+                return 'UP' if seq.endswith(b'A') else 'DOWN'
+            continue
+        if key==b' ' and not value:return 'SPACE'
+        if key in (b'\x08',b'\x7f',b'\x15'):
+            remove = len(value) if key==b'\x15' else min(1,len(value))
+            value = value[:len(value)-remove]
+            print('\b \b'*remove,end='',flush=True)
+            continue
+        char = decoder.decode(key)
+        if char and char.isprintable() and ord(char)<256 and len(value)<cap:
+            value += char
+            print(char,end='',flush=True)
+
+
+def fit(text, limit):
+    """Clip plain text before adding colour codes, accounting for wide letters."""
+    used = 0
+    end = 0
+    for i, char in enumerate(text):
+        if not unicodedata.combining(char):
+            used += 2 if unicodedata.east_asian_width(char) in 'WF' else 1
+        if used > limit:
+            return text[:end] + '…'
+        if used < limit:
+            end = i+1
+    return text
+
+
+def compact(picker, ink, keys, width, size, message):
+    """Keep the current item, the selection and the controls on screen."""
+    shown, page, pages = picker.page(size)
+    count = f'{len(picker.chosen)}/{len(picker.apps)}'
+    title = 'Marcadas' if picker.query=='*' else 'Aplicaciones'
+    rows = [ink(fit(f'{title} · {count} · {page}/{pages}',width),'title')]
+    if picker.query and picker.query!='*':
+        rows.append(ink(fit('Buscar · '+picker.query,width),'cyan'))
+    digits = len(str(len(picker.apps)))
+    for index,key in enumerate(shown):
+        app = picker.apps[key]
+        checked = key in picker.chosen
+        focus = keys and index==picker.focus % size
+        lead = ('› ' if focus else '  ') + picker.numbers[key].rjust(digits)
+        mark = '[x]' if checked else '[ ]'
+        available = max(4,width-len(lead)-7)
+        name = app.name
+        info = name+' · '+app.category+' v'+app.version
+        if fit(info,available)==info:
+            name=info
+        rows.append(ink(lead,'band' if focus else 'blue')+' '+
+                    ink(mark,'green' if checked else 'muted')+'  '+
+                    ink(fit(name,available),'title' if checked or focus else 'plain'))
+    if not shown:
+        rows.append(ink('Sin resultados · / ver todas','gold'))
+    names = ', '.join(picker.names()) or 'ninguna'
+    rows.append(ink(fit('Selección · '+names,width),'green' if picker.chosen else 'muted'))
+    if pages>1 or picker.query or len(picker.apps)>size:
+        rows.append(ink('n/p páginas · * marcadas','muted'))
+        rows.append(ink('/texto buscar · / ver todas','muted'))
+    if keys:
+        rows.append(ink('↑ ↓ mover · Espacio marcar','muted'))
+    rows.append(ink('Nº · Intro sigue · q salir','muted'))
+    if message:
+        rows.append(ink(fit(message,width),'gold'))
+    return rows, size
+
+
+def draw(picker, ink, keys, columns, height, message):
+    """Return one bounded view, with stable indices when paging and filtering."""
+    width = max(28,min(84,columns-2))
+    spacious = width>=62 and height>=21
+    size = max(2,min(7,(height-11)//(3 if spacious else 2)))
+    shown, page, pages = picker.page(size)
+    count = f'{len(picker.chosen)} de {len(picker.apps)}'
+    title = '¿Qué quieres instalar?'
+    rows = ['']
+    def note(s,tone='muted',pad=2):
+        for line in textwrap.wrap(s,width-pad,break_on_hyphens=False):
+            rows.append(' '*pad+ink(line,tone))
+    def pair(left,right,style):
+        if width-len(left)-len(right)>=4:
+            rows.append('  '+ink(left,style)+' '*(width-2-len(left)-len(right))+ink(right,'muted'))
+        else:
+            note(left,style)
+            note(right)
+    pair(title, count+' marcadas' if len(picker.apps)>1 else count, 'title')
+    if picker.query or pages>1:
+        caption = f'Página {page}/{pages}'
+        if picker.query=='*':
+            caption += ' · Solo marcadas'
+        elif picker.query:
+            n = len(picker.matches())
+            caption += f' · Buscar «{picker.query}» · {n} '+('resultado' if n==1 else 'resultados')
+        note(caption)
+    rows.append('')
+    digits = len(str(len(picker.apps)))
+    for i,k in enumerate(shown):
+        app = picker.apps[k]
+        focused = keys and i==picker.focus % size
+        active = k in picker.chosen
+        lead = ink('› ' if focused else '  ','cyan')
+        number = ink(' '+picker.numbers[k].rjust(digits)+' ','band' if focused else 'blue')
+        check = ink('[x]' if active else '[ ]','green' if active else 'muted')
+        pad = 2+2+digits+2+1+3+2
+        label = app.name
+        suffix = app.category+' · v'+app.version
+        left = '  '+lead+number+' '+check+'  '
+        lines = textwrap.wrap(label,max(8,width-pad))
+        gap = width-pad-len(lines[0])-len(suffix)
+        right = ' '*gap+ink(suffix,'cyan') if gap>=2 and len(lines)==1 else ''
+        rows.append(left+ink(lines[0],'title' if focused or active else 'plain')+right)
+        for continuation in lines[1:]:rows.append(' '*pad+continuation)
+        if not right:note(suffix,'cyan',pad)
+        if spacious:
+            note(app.description,'muted',pad)
+            rows.append('')
+    if not shown:note('Sin coincidencias. Escribe / para volver al catálogo.','gold')
+    if not spacious:rows.append('')
+    names = picker.names()
+    note('Selección · '+(', '.join(names) if names else 'ninguna'),'green' if names else 'muted')
+    if pages>1 or picker.query:
+        note(('n siguiente · p anterior · ' if pages>1 else '')+
+             '/texto buscar · * marcadas · / ver todas')
+    if keys:note('↑ ↓ mover · Espacio marcar o desmarcar · Intro continuar · q salir')
+    else:note('Intro continúa con las marcadas · q sale sin instalar')
+    if shown:
+        example = picker.numbers[shown[0]]
+        if len(shown)>1:
+            example += ' o '+example+','+picker.numbers[shown[1]]
+        note('Número o nombre + Intro para cambiar la selección. Ejemplo · '+example)
+    if message:note(message,'gold')
+    if len(rows)+1 >= height or any(
+            unicodedata.east_asian_width(ch) in 'WF' for row in rows for ch in row):
+        return compact(picker,ink,keys,width,size,message)
+    return rows, size
+
+
+def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False):
+    picker = Selection(apps,bundles)
+    message = ''
+    last = None
+    with keyboard() as fd:
+        while True:
+            dimensions = shutil.get_terminal_size((80,24))
+            rows,size = draw(picker,ink,fd is not None,*dimensions,message)
+            message = ''
+            # Redraw only the checklist region. No alternate screen, no hidden cursor.
+            if last and last[0]==dimensions and last[1]+1<dimensions.lines:
+                print('\r\033['+str(last[1])+'A\033[J',end='')
+            print('\n'.join(rows))
+            prompt = ink('  Selección > ','cyan')
+            if fd is None:
+                command = input(prompt).strip().casefold()
+            else:
+                print(prompt,end='',flush=True)
+                command = read_command(fd,max(8,min(70,dimensions.columns-18)))
+                last = (dimensions,len(rows))
+            if command in ('q','salir'):
+                if fd is not None:print()
+                print('  Cancelado antes de instalar.')
+                return None
+            try:
+                if not command:
+                    # A preview returns only labels. The installer always needs
+                    # a known, validated profile and can never deploy these.
+                    result = tuple(picker.names()) if preview and picker.chosen else picker.confirm()
+                    if fd is not None:print()
+                    return result
+                picker.update(command,size)
+            except ValueError as exc:
+                message = str(exc)
