@@ -25,7 +25,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 generated_password = None
 COMPONENTS = ("both", "adguard", "tailscale")
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
@@ -222,6 +222,22 @@ def seed_list(fid):
         return data
 
 
+class CheckedBinary:
+    """Validate the ELF header and hash the same bounded chunks tarfile copies."""
+    def __init__(self, stream, arch, name):
+        self.stream, self.arch, self.name = stream, arch, name
+        self.digest = hashlib.sha256()
+        self.seen = 0
+
+    def read(self, size):
+        data = self.stream.read(size)
+        if not self.seen:
+            check_binary(data, self.arch, self.name)
+        self.seen += len(data)
+        self.digest.update(data)
+        return data
+
+
 def package(destination, initial=None, address=None, panel=None, lists=None, *,
             arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False):
     """Build only from checked regular members, never unpack upstream paths."""
@@ -239,15 +255,26 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
 
         for file, (_, pin, members) in selected_sources(arch, apps).items():
             verified(CACHE/file,pin)
-            with tarfile.open(CACHE/file, mode="r:gz") as src:
-                for name, member in members.items():
-                    candidates = [m for m in src if m.name.removeprefix("./") == member.removeprefix("./")]
-                    if len(candidates) != 1 or not candidates[0].isreg() or candidates[0].size > 128 << 20:
+            expected_paths = {path.removeprefix("./"): name for name, path in members.items()}
+            found = set()
+            with tarfile.open(CACHE/file, mode="r|gz", bufsize=65536) as src:
+                for member in src:
+                    name = expected_paths.get(member.name.removeprefix("./"))
+                    if name is None:
+                        continue
+                    if name in found or not member.isreg() or not 52 <= member.size <= 128 << 20:
                         raise ValueError(f"Contenido no reconocido: {name}")
-                    body = src.extractfile(candidates[0]).read()
-                    check_binary(body, arch, name)
-                    add(name, body, 0o700)
-                    del body
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = member.size, 0o700
+                    with src.extractfile(member) as stream:
+                        binary = CheckedBinary(stream, arch, name)
+                        out.addfile(info, binary)
+                    if binary.seen != info.size:
+                        raise ValueError(f"Ejecutable incompleto: {name}")
+                    hashes.append(binary.digest.hexdigest() + "  " + name + "\n")
+                    found.add(name)
+                if found != set(members):
+                    raise ValueError(f"Faltan ejecutables en {file}")
         files = ["manage", "on-boot", "updates.py", "updates.service"]
         versions = [f"UniFi Gateway {VERSION}", arch]
         if apps != 'tailscale':

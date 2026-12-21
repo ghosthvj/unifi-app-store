@@ -22,6 +22,22 @@ def ask(prompt, default=''):
     answer=input(f'{prompt}'+(f' [{default}]' if default else '')+' > ').strip()
     return answer or default
 
+def ask_valid(prompt, default, parse):
+    """Keep earlier answers when a field is invalid. Ctrl+C and EOF still cancel."""
+    while True:
+        raw=ask(prompt,default)
+        try:
+            return parse(raw)
+        except ValueError as exc:
+            print(str(exc).rstrip('.')+'. Vuelve a intentarlo o cancela con Ctrl+C.')
+
+def node_name(default):
+    def parse(name):
+        if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',name):
+            raise ValueError('Usa un nombre de 1 a 63 letras minúsculas, dígitos o guiones, sin guiones en los extremos.')
+        return name
+    return ask_valid('Nombre del equipo en Tailscale',default,parse)
+
 def choice(prompt, labels, default=1):
     print('\n'+prompt)
     for i,label in enumerate(labels,1):
@@ -67,8 +83,7 @@ def session(host,port):
         finally:
             sp.run([*common,'-O','exit',dst],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=8)
 
-def networks(facts,host):
-    main=facts.resolve('auto',ip.IPv4Address(host))
+def eligible_lans(facts):
     permitted=[]
     for addr,devs in facts.addresses.items():
         if len(devs)!=1 or not facts.zones.get(devs[0]):
@@ -77,6 +92,11 @@ def networks(facts,host):
         if sum(1 for items in facts.addresses.values() if devs[0] in items)>1:
             continue
         permitted.append(a)
+    return permitted
+
+def networks(facts,host):
+    main=facts.resolve('auto',ip.IPv4Address(host))
+    permitted=eligible_lans(facts)
     if main not in permitted:
         raise ValueError('La IP de gestión no se ha identificado como LAN local única de UniFi. Revisa las interfaces antes de instalar AdGuard.')
     return [main,*sorted([a for a in permitted if a!=main],key=lambda a:int(a.ip))]
@@ -111,9 +131,16 @@ def adguard_settings(facts,host):
         raise ValueError('Ejecuta el asistente desde un ordenador conectado directamente a la red de gestión, sin proxy ni VPN.') from err
     print(f'\nEl panel HTTPS se limitará a este ordenador ({peer}). Conviene reservar su IP en UniFi.')
     describe(facts,available)
-    answer=choice('¿Quién usará AdGuard al consultar la IP del router?',
-                  ['Solo este ordenador para probar','Toda la red 1','Elegir varias redes','Solo servicio local y panel, sin activar el puerto 53'])
-    chosen=selection(ask('Números de red, incluyendo 1','1'),available) if answer==3 else [a]
+    while True:
+        answer=choice('¿Quién usará AdGuard al consultar la IP del router?',
+                      ['Solo este ordenador para probar','Toda la red 1','Elegir varias redes','Solo servicio local y panel, sin activar el puerto 53'])
+        if answer not in (2,3) or a.network.prefixlen>=16:break
+        print('La red de gestión es mayor que /16. Elige solo este ordenador o el servicio local.')
+    def selected(raw):
+        nets=selection(raw,available)
+        for net in nets:ucg.source(str(net.network),net)
+        return nets
+    chosen=ask_valid('Números de red, incluyendo 1','1',selected) if answer==3 else [a]
     opts=['--lan',str(a),'--panel-from',peer]
     if answer==4:
         return opts+['--local-dns'],[]
@@ -228,9 +255,7 @@ def ts_summary(info):
         print('  Hay ajustes externos. Revisa el nodo antes de hacer cambios.')
 
 def ts_advanced(run,facts,host,info,new):
-    name=ask('Nombre del equipo en Tailscale','unifi-gateway' if new else info['hostname'])
-    if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',name):
-        raise ValueError('Usa un nombre de 1 a 63 letras minúsculas, dígitos o guiones, sin guiones en los extremos.')
+    name=node_name('unifi-gateway' if new else info['hostname'])
     print('Permitir entradas deja que los equipos autorizados por tu política de Tailscale inicien conexiones.')
     print('Para compartir redes o servir de salida hay que permitirlas. No se abre ningún puerto en la WAN.')
     incoming=yn('¿Permitir conexiones entrantes de Tailscale?',info['incoming'])
@@ -242,7 +267,8 @@ def ts_advanced(run,facts,host,info,new):
             describe(facts,nets)
             current=[str(i+1) for i,a in enumerate(nets) if str(a.network) in info['subnets']]
             default=','.join(current) if len(current)==len(info['subnets']) else ''
-            selected=share_selection(ask('Números de red separados por comas o 0 para ninguna',default or '0'),nets)
+            selected=ask_valid('Números de red separados por comas o 0 para ninguna',default or '0',
+                               lambda raw:share_selection(raw,nets))
         exit_node=yn('¿Ofrecer el gateway como nodo de salida a Internet?',info['exit_node'])
     wanted=dict(info,hostname=name,subnets=selected,exit_node=exit_node,incoming=incoming,state='Running')
     print('\nConfiguración propuesta')
@@ -268,7 +294,7 @@ def ts_advanced(run,facts,host,info,new):
     run('ts-options',*options)
     if selected or exit_node:
         print('Comprueba las aprobaciones en https://login.tailscale.com/admin/machines y prueba desde fuera de tu LAN.')
-    if selected:
+    if selected and facts.apps=='both':
         print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
 def ts_login(run,name):
@@ -287,7 +313,7 @@ def tailscale(run,facts,host,existing=False):
         if facts.gateway_python:choices.append('Vincular y elegir las opciones avanzadas')
         else:print('Las opciones avanzadas requieren Python 3.9 o posterior en el gateway.')
         mode=choice('Tailscale',choices)
-        if mode==2:ts_login(run,ask('Nombre del equipo en Tailscale','unifi-gateway'))
+        if mode==2:ts_login(run,node_name('unifi-gateway'))
         elif mode==3:ts_advanced(run,facts,host,initial,True)
         return
     if info['state']=='Stopped':
@@ -403,10 +429,10 @@ def wizard(host,port,apps,ssh):
         print('Guárdala ahora. Esta contraseña solo se muestra una vez.')
     run('status')
     ensure_link(facts,run('doctor'))
+    if facts.gateway_python:run('updates-on')
     if apps!='tailscale':
         verify_https(ssh,host)
         if scopes:enable_dns(ssh,host,scopes,facts,lambda:run('doctor'))
-    if facts.gateway_python:run('updates-on')
     if apps!='adguard':
         tailscale(run,facts,host)
         ensure_link(facts,run('doctor'))

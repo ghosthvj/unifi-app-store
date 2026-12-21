@@ -62,6 +62,7 @@ class Native(unittest.TestCase):
         self.assertIn('sha256sum',line)
         self.assertNotIn('Bearer',line)
         self.assertEqual(sp.run(['bash','-n','-c',line]).returncode,0)
+        self.assertEqual(sp.run(['sh','-n','-c',line]).returncode,0)
         for bad in [url.replace('https','http'),url.replace('githubusercontent','incorrect'),url+"'",
                     url+'$(echo 1)',url+'\n',url.split('?')[0]]:
             with self.assertRaises(ValueError):comando.command(bad,'f'*64)

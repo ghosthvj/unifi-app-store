@@ -46,6 +46,7 @@ read_ports() {
     local f=$1 n rest
     [[ -e $f || -L $f ]] || return 0
     [[ -f $f && ! -L $f ]] || die 'Fichero de puertos no válido'
+    [[ $(awk 'END {print NR}' "$f") == 1 ]] || die 'Fichero de puertos no válido'
     read -r DNS_PORT HTTP_PORT PANEL_PORT rest < "$f"
     [[ -z $rest && $DNS_PORT != "$HTTP_PORT" && $DNS_PORT != "$PANEL_PORT" && $HTTP_PORT != "$PANEL_PORT" ]] || die 'Puertos repetidos'
     for n in "$DNS_PORT" "$HTTP_PORT" "$PANEL_PORT"; do
@@ -736,8 +737,10 @@ deploy() {
         fi
     else
         if ! marked || [[ ! -f $D/enabled ]]; then die 'No hay una instalación activa'; fi
-        check_addresses "$D"
         [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Actualiza conservando la misma selección'
+        # An update bundle doesn't contain the site-specific ports.
+        if has_ag; then read_ports "$D/ports.conf"; fi
+        check_addresses "$D"
         old=$(readlink "$C")
         [[ $old =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'Instalación no reconocida'
         [[ -z ${2:-} || $2 == "$old" ]] || die 'Otra actualización está en curso'

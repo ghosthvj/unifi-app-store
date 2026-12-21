@@ -1,4 +1,27 @@
-# Pruebas de UniFi App Store 1.4.2
+# Pruebas de UniFi App Store 1.4.3
+
+## Recorrido de usuario en 1.4.3
+
+Se arrancaron máquinas desechables x86-64 sin salida a Internet y con datos de identificación y cadenas de UniFi simulados. Cada prueba de instalación comenzó sin el directorio de la aplicación. Una terminal interactiva recibió una sola línea, esperó cada pregunta y eligió las respuestas por el texto del menú. Un servidor HTTPS local entregó el ZIP, los binarios oficiales verificados y una lista de prueba. El comando privado usó una URL temporal del laboratorio. El comando público se ensayó contra ese mismo servidor.
+
+| Recorrido | Qué se comprobó |
+| --- | --- |
+| Primera instalación | Ambas aplicaciones, solo AdGuard y solo Tailscale. Las opciones predeterminadas se aceptaron con Intro. Se comprobó que los servicios omitidos no se instalasen. Se probó la línea desde Bash y desde `sh`. |
+| AdGuard | Inicio de sesión HTTPS con la contraseña generada, restricción por IP, consulta permitida, filtro por lista, usuario de administración y ausencia de contraseña al repetir el comando. |
+| Redes | Un ordenador, toda la red principal, varias redes y servicio local. Se usaron prefijos /23, /27 y /30, una zona personalizada, invitados y una IP de router distinta de la primera disponible. Se excluyeron dos interfaces con rutas por defecto, un túnel y una interfaz ambigua. Se comprobó que se respetase un bloqueo previo. |
+| Corrección de respuestas | IP de invitados, menú fuera de rango, red duplicada, red principal ausente y nombre no válido. Se repitió la pregunta. Cancelar antes de confirmar conservó el sistema intacto. Interrumpir durante la elección opcional de Tailscale conservó el panel y el DNS ya instalados. |
+| Descargas | Enlace caducado, script o publicación ausentes, ZIP dañado, binario ausente o incorrecto y lista no válida. Se verificó la ausencia de cambios persistentes. |
+| DNS sin respuesta válida | Se retiraron las reglas y se conservaron el panel y las actualizaciones. Tras desactivar una lista de prueba que devolvía una dirección nula y corregir las respuestas, se activó de nuevo el filtrado desde el menú. |
+| Mantenimiento | Diagnóstico, modo automático y manual, repetición sin duplicar, retirada del DNS, desinstalación conservando datos y reparación con la misma cuenta y certificado. |
+| Puertos alternativos | Con 1053, 13000 y 13443 ocupados se eligieron 1054, 13001 y 13444. Se probó pasar de 1.4.2 a 1.4.3 con los servicios activos, ejecutar de nuevo, rechazar un instalador antiguo y volver a 1.4.2 desde el menú. |
+| Tailscale | Además de la prueba sin vincular con el ZIP original, se usó una copia de laboratorio que dirigía los dos comandos de conexión a un Headscale aislado. Se aprobó la vinculación sencilla y avanzada, la subred y la salida. Se probaron la pausa, reanudación, cambio de nombre, retirada de rutas y filtrado DNS remoto. |
+| Protección de datos existentes | Se detuvo antes de instalar con un directorio ajeno, una unidad ajena, otra instancia de Tailscale, almacenamiento insuficiente, versión incompatible o ausencia de una LAN de gestión. |
+
+### Memoria y límite de consultas
+
+Al preparar en macOS el paquete para ARM64 con los mismos archivos en caché, el pico de memoria del proceso de empaquetado bajó de 111,4 a 36,6 MiB al copiar los ejecutables por bloques. Se compararon el contenido y los permisos de los ejecutables para ARM64, ARMv7 y x86-64. El consumo en ejecución del router se mide aparte.
+
+Otro ensayo aislado usó ocho IP de la misma subred, respuestas locales y un límite de 50 consultas por segundo. A 40 consultas UDP por segundo en total se recibieron las 80 respuestas. A 120 por segundo durante cuatro segundos se recibieron 200 de 480 al agrupar por /24 y 480 de 480 al limitar por dirección /32. Un solo cliente a 120 consultas por segundo siguió limitado en ambos casos. Esto mide la política de AdGuard. El rendimiento máximo de cada router depende del equipo y de la carga. Las instalaciones nuevas usan /32 para IPv4. Una configuración existente conserva sus ajustes.
 
 ## UCG Fiber físico
 
@@ -16,6 +39,8 @@ Después se instaló **1.4.0** desde la consola del gateway con el ZIP privado. 
 | Tailscale aislado en ARM64 | Un controlador temporal y dos nodos sin conexiones externas probaron el bloqueo y la admisión de entradas, cambio de nombre, pausa, reanudación, retirada de rutas y transferencia TCP y UDP por subred y salida. |
 | Tailscale con cuenta | Se vinculó el Fiber y se aprobaron la subred elegida y el nodo de salida. Un segundo nodo alcanzó el DNS y un servicio HTTPS de la LAN por Tailscale. Se comparó su certificado con el servicio local antes y después del reinicio. |
 | Relevo | Con el nodo anterior apagado, un Mac comprobó la ruta principal, una descarga HTTPS de 512 KiB por la salida IPv4 del Fiber, los contadores de tráfico entre ambos, una consulta UDP externa y el acceso local directo. Después se restauraron las preferencias del Mac. |
+| DNS remoto en 1.4.2 | Se confirmó que las consultas remotas por el puerto 53 no aplicaban el filtro. Tras activar la opción desde el menú, se comprobaron una respuesta permitida, el bloqueo y cuatro reescrituras por UDP y TCP a través de Tailscale. La resolución propia del sistema se conservó. |
+| Observación durante el cambio | En 56 rondas hubo una ronda sin respuesta DNS UDP y otra sin respuesta del panel. La siguiente ronda de cada sonda fue correcta. En las 90 rondas inmediatas de seguimiento se obtuvieron todas las respuestas esperadas. |
 
 El firmware físico se mantuvo intacto. Las pruebas de IPv6 se realizan en un entorno separado. El acceso a un servicio real desde otra red física y el rendimiento de una salida bajo carga dependen también del proveedor de Internet y de las reglas de la cuenta.
 

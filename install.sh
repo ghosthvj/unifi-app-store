@@ -4,10 +4,11 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-version=1.4.2
+version=1.4.3
 root="UniFi-App-Store-$version"
 base="https://github.com/jcastro/unifi-app-store/releases/download/v$version"
 [[ $EUID = 0 && -d /data && -d /run/systemd/system ]] || { echo 'Abre la consola del gateway como administrador.' >&2; exit 1; }
+[[ -t 0 && -t 1 ]] || { echo 'Pega la línea en una terminal interactiva del gateway.' >&2; exit 1; }
 for tool in curl python3 sha256sum ubnt-device-info; do command -v "$tool" >/dev/null || { echo "Falta $tool en el gateway." >&2; exit 1; }; done
 tmp=$(mktemp -d /data/.unifi-app-install.XXXXXXXX)
 trap 'cd /data; rm -r -- "$tmp"' EXIT

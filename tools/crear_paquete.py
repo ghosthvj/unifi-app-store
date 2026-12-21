@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Genera una copia distribuible del proyecto. No usa GitHub ni accede al router."""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+# This list is intentional. A worktree may contain local credentials and dumps.
+FILES = """
+.gitignore README.md COMPATIBILIDAD.md AVANZADO.md DISTRIBUCION.md PRUEBAS.md
+Instalar.command Copiar-comando.command comando.py install.sh instalar.sh instalar.py instalar-router.sh router.py gateway/abrir gateway/updates.py gateway/updates.service UCG-Fiber.command compat.py ucg.py profile_import.py
+gateway/__init__.py gateway/manage gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py gateway/tsdns.py gateway/tsdns.service
+helper/main.go helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
+tools/crear_paquete.py
+tests/test_compat.py tests/test_continuidad.py tests/test_diagnostics.py tests/test_menu.py tests/test_options.py tests/test_pack.py tests/test_profiles.py tests/test_router.py tests/test_tsdns.py tests/test_ucg.py tests/test_uso.py tests/test_wizard.py
+""".split()
+EXECUTABLE = set("""
+Copiar-comando.command Instalar.command UCG-Fiber.command comando.py gateway/abrir gateway/manage gateway/on-boot
+helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64 instalar-router.sh instalar.py instalar.sh install.sh router.py ucg.py
+""".split())
+SHELL = """
+Instalar.command Copiar-comando.command install.sh instalar.sh instalar-router.sh gateway/abrir
+gateway/manage gateway/on-boot UCG-Fiber.command gateway/exercise
+""".split()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def read_source(root, relative):
+    file = root / relative
+    require(relative in FILES and file.is_file() and file.resolve() == file,
+            'Archivo ausente o enlace no admitido · ' + relative)
+    return file.read_bytes()
+
+
+def version(contents):
+    match = re.search(rb'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$', contents['ucg.py'], re.M)
+    require(match, 'Falta la versión de ucg.py')
+    v = match[1]
+    require(b"VERSION='"+v+b"'\n" in contents['comando.py'] and
+            b'\nversion='+v+b'\n' in contents['install.sh'] and
+            b'/v'+v+b'/install.sh' in contents['README.md'] and
+            b'UniFi-App-Store-'+v+b'.zip.sha256' in contents['DISTRIBUCION.md'],
+            'Revisa la versión de los comandos y la documentación')
+    return v.decode('ascii')
+
+
+def collect(root):
+    require(len(FILES)==len(set(FILES)) and EXECUTABLE.issubset(FILES), 'Lista de archivos incoherente')
+    contents = {key:read_source(root,key) for key in FILES}
+    for path in EXECUTABLE:
+        if path.startswith('helper/'):
+            require(digest(contents[path]).encode('ascii') in contents['compat.py'],
+                    'Huella del auxiliar desconocida · '+path)
+    for path,body in contents.items():
+        if not path.startswith('helper/ucg-'):
+            require(not re.search(rb'-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|\$2[abxy]\$[0-9]{2}\$[./a-zA-Z0-9]{53}',body),
+                    'Revisa los posibles datos sensibles en '+path)
+    name = 'UniFi-App-Store-'+version(contents)
+    contents['SHA256SUMS'] = ''.join(digest(body)+'  '+path+'\n' for path,body in contents.items()).encode()
+    return name,contents
+
+
+def build(root, temp):
+    name,contents = collect(root)
+    target=temp/(name+'.zip')
+    with zipfile.ZipFile(target,'x') as out:
+        for path,body in contents.items():
+            entry=zipfile.ZipInfo(name+'/'+path,(2026,12,21,0,0,0))
+            entry.create_system=3
+            entry.external_attr=(stat.S_IFREG | (0o755 if path in EXECUTABLE else 0o644))<<16
+            out.writestr(entry,body,compress_type=zipfile.ZIP_DEFLATED,compresslevel=8)
+    unpacked=temp/name
+    with zipfile.ZipFile(target) as check:
+        require(check.testzip() is None and check.namelist()==[name+'/'+k for k in contents],
+                'No se pudo verificar el ZIP')
+        check.extractall(temp)
+        for key,data in contents.items():
+            require((unpacked/key).read_bytes()==data,'El ZIP no coincide con '+key)
+    for file in SHELL:
+        sp.run(['sh' if file=='instalar.sh' else 'bash','-n',file],cwd=unpacked,check=True)
+    sp.run([sys.executable,'-EB','-m','unittest','discover','-s','tests'],cwd=unpacked,check=True)
+    result=digest(target.read_bytes())+'  '+target.name+'\n'
+    checksum=temp/(target.name+'.sha256')
+    checksum.write_bytes(result.encode('ascii'))
+    return (target,checksum)
+
+
+def save(paths, dest):
+    for src in paths:
+        existing=dest/src.name
+        require(not existing.is_symlink() and (not existing.exists() or
+                (existing.is_file() and existing.read_bytes()==src.read_bytes())),
+                'Ya hay otro contenido para esta versión en '+str(existing))
+    for src in paths:
+        existing=dest/src.name
+        if not existing.exists():
+            os.link(src,existing)
+        print(existing)
+
+
+def main():
+    out=ROOT/'dist'
+    require(not out.is_symlink(),'El directorio de salida es un enlace')
+    out.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as d:
+        paths=build(ROOT,Path(d))
+        save(paths,out)
+        print(paths[1].read_text().strip())
+
+
+if __name__=='__main__':
+    try: main()
+    except (ValueError,OSError,zipfile.BadZipFile,sp.CalledProcessError) as exc:
+        sys.exit('Paquete detenido · '+str(exc))

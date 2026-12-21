@@ -1,11 +1,11 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.2
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.3
 UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificaron un reinicio físico, el acceso a través de Site Manager, el DNS de varias redes, el anuncio de una subred y la salida a Internet con otro equipo. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. El recorrido de instalación de 1.4.3 se ensayó en un laboratorio aislado. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
@@ -32,7 +32,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.2/install.sh)
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.3/install.sh) && bash -c "$instalador" )
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
@@ -43,6 +43,23 @@ bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubu
 6. Si eliges Tailscale, puedes dejarlo pendiente, vincularlo o elegir las opciones avanzadas. Abre el enlace privado en tu navegador y aprueba el nodo en tu cuenta.
 7. Si instalas AdGuard, al finalizar verás la URL HTTPS, el usuario `admin` y una contraseña aleatoria. Guárdala en un gestor de contraseñas. **Se muestra una sola vez**. La reinstalación conserva la cuenta existente sin recuperar ni revelar su contraseña original.
 8. Abre el panel desde tu equipo. Prueba DNS y Site Manager antes de modificar el DHCP. Si utilizaste SSH temporal, puedes cerrarlo.
+
+### Ejemplo de primera instalación
+
+Supón que el router está en `192.168.1.1` y tu ordenador en `192.168.1.35`. Usa las direcciones reales de tu red.
+
+| Pregunta | Para probar con un equipo |
+| --- | --- |
+| ¿Qué quieres instalar? | Pulsa Intro para elegir ambas aplicaciones. También puedes elegir solo una. |
+| IP del ordenador | Escribe `192.168.1.35`. Por SSH puede aparecer ya detectada. |
+| ¿Quién usará AdGuard? | Pulsa Intro para limitarlo a tu equipo. Si quieres cubrir toda la LAN desde el principio, elige **Toda la red 1**. |
+| Confirmación | Revisa la IP de origen y los puertos. Escribe `INSTALAR` para continuar. |
+| Tailscale | Pulsa Intro para dejarlo sin vincular o elige una de las dos formas de [vincular el nodo](#elegir-las-funciones-de-tailscale). |
+| Al terminar | Guarda el usuario y la contraseña y abre la URL indicada. En este ejemplo sería `https://192.168.1.1:13443/` si ese puerto está libre. |
+
+Si cometes un error en una IP, nombre o lista de redes, puedes corregir ese campo. La opción de varias redes requiere incluir la red 1. Para seleccionar la principal y la tercera escribe `1,3`. Revisa siempre los nombres y los prefijos que ha detectado el asistente.
+
+Si ya instalaste los programas y decides posponer Tailscale, elige **Dejar sin vincular**. Conserva la sesión hasta guardar la contraseña. Si pierdes la conexión, el menú no puede recuperar la contraseña original en texto claro.
 
 ## Opción desde un ordenador
 
@@ -130,13 +147,22 @@ Los servicios elegidos deben arrancar solos. Comprueba la URL del panel, el DNS 
 
 Ejecuta el comando de la versión nueva y selecciona **Actualizar conservando selección y datos**. Se mantienen los programas elegidos y los datos. Desde 1.4.1 puedes actualizar solo el gestor entre versiones compatibles de la serie 1.4 sin reiniciar los servicios. El instalador comprueba que coincidan los binarios, las unidades de arranque, la arquitectura y el programa de red. En 1.4.2 el componente opcional de DNS por Tailscale se entrega inactivo. Si hay otros cambios, reserva una ventana para la interrupción. Un paquete idéntico solo vuelve a comprobar los servicios.
 
-El gestor conserva una versión anterior y una copia de la configuración de AdGuard para volver atrás. El historial y la identidad de Tailscale no forman parte de esa instantánea.
+El gestor conserva una versión anterior y una copia de la configuración de AdGuard para volver atrás. El historial y la identidad de Tailscale quedan fuera de esa instantánea. Para recuperarla, elige **Volver a la versión anterior** y confirma con `VOLVER`. Esta operación reinicia los servicios y recupera también los ajustes de AdGuard de la copia.
 
 ### Actualizar UniFi
 
 El firmware puede borrar las unidades de arranque. Si ya hay un mecanismo compatible de UniFi Common habilitado, se añade un archivo de recuperación en `/data/on_boot.d`. El asistente no instala ese mecanismo. Si se conservan los datos y las versiones siguen admitidas, vuelve a ejecutar el asistente y elige **Reparar**. Con versiones desconocidas, espera a una versión del instalador probada con ellas. La restauración automática en futuras versiones de UniFi no está garantizada.
 
 ### Ante un problema
+
+| Situación | Qué hacer |
+| --- | --- |
+| El enlace privado caducó | Genera otro comando en el ordenador. El ZIP se comprueba antes de abrirlo. |
+| Ya existe una instalación | Abre **Estado y diagnóstico**. Puedes volver al menú incluso sin Internet. |
+| Un puerto está ocupado | Utiliza la URL que aparece al final. Las actualizaciones mantienen los puertos que se eligieron al instalar. |
+| El panel funciona, pero ha fallado la prueba DNS | Si el asistente retiró las reglas, revisa las listas y servidores DNS en AdGuard. Abre el menú y elige **Activar el DNS de las redes ya configuradas**. Confirma los orígenes con `ACTIVAR`. |
+| Otro equipo no puede abrir el panel | Comprueba la IP de origen indicada al terminar. El panel queda limitado al equipo autorizado. |
+| Tailscale está pendiente | En el menú elige **Configuración de Tailscale** y completa la vinculación. |
 
 Accede localmente por IP. Devuelve primero el DNS anterior a DHCP y renueva un cliente. Retira las reglas del puerto 53 o elige Desinstalar. Esta última opción conserva los datos y la identidad de Tailscale. Si se pierde `/data`, necesitarás una copia independiente.
 

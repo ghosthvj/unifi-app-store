@@ -2,9 +2,21 @@
 
 El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documentación, el código del auxiliar HTTPS y tres compilaciones del auxiliar. La carpeta de trabajo de una instalación puede contener cachés y preferencias personales. Usa el archivo distribuible original para compartir esta versión.
 
+## Preparar una versión
+
+Desde una copia de confianza del proyecto en macOS o Linux, ejecuta en su carpeta principal
+
+```sh
+python3 -B tools/crear_paquete.py
+```
+
+El programa comprueba las versiones, los auxiliares HTTPS y los archivos permitidos. Crea un ZIP temporal, lo vuelve a abrir y ejecuta las pruebas desde la copia extraída. Al terminar guarda el ZIP y la suma SHA-256 en `dist/`. El proceso funciona sin acceso al router, a GitHub ni a Internet. Si ya hay otro contenido con el mismo nombre en `dist/`, se detiene para conservarlo.
+
+Para cambiar de versión revisa `ucg.py`, `comando.py`, `install.sh` y los documentos. Al añadir archivos necesarios actualiza la lista de `tools/crear_paquete.py`. Antes de compartir el paquete revisa los cambios y comprueba que la etiqueta de GitHub coincide con la versión. Las pruebas de red y reinicio requieren un entorno separado. Consulta [las pruebas y sus límites](PRUEBAS.md).
+
 ## Comprobar el archivo
 
-En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.2.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.2.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
+En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.3.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.3.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
 
 ## Dependencias
 

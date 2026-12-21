@@ -23,6 +23,9 @@ OFFLINE=D/'current'/'abrir'
 
 def select_admin(facts):
     """Debug has no reliable IP of the browser. Do not silently use the whole subnet."""
+    guest='UBIOS_GUEST_LOCAL_USER'
+    if not any(facts.zones[facts.addresses[str(a)][0]]!=guest for a in w.eligible_lans(facts)):
+        raise ValueError('No hay una LAN de gestión única disponible para el panel. Revisa las interfaces y zonas de UniFi.')
     proposed=facts.peer
     while True:
         raw=proposed or w.ask('IP local del ordenador que podrá abrir el panel de AdGuard')
@@ -38,8 +41,11 @@ def select_admin(facts):
             print('Elige un equipo de una LAN de gestión detectada en el router.')
             proposed=''
             continue
-        if facts.zones[facts.addresses[str(addr)][0]]=='UBIOS_GUEST_LOCAL_USER':
-            raise ValueError('No se puede utilizar invitados para el panel. Elige una IP de gestión.')
+        if facts.zones[facts.addresses[str(addr)][0]]==guest:
+            msg='No se puede utilizar invitados para el panel. Elige una IP de gestión.'
+            if proposed:raise ValueError(msg)
+            print(msg)
+            continue
         facts.peer=str(client)
         return host
 
@@ -79,6 +85,7 @@ def apply_dns(scopes,before,run):
     except BaseException:
         print('No se pudo validar el DNS local. Retirando las reglas nuevas.')
         ucg.execute([],'dns-off')
+        print('AdGuard sigue instalado. Tras revisar los servidores DNS en el panel, elige «Activar el DNS de las redes ya configuradas».')
         raise
     print('El servicio y las reglas locales han pasado las pruebas. Comprueba el puerto 53 desde cada LAN.')
     for entry in scopes:
@@ -140,13 +147,16 @@ def wizard(installed=False):
         return
     run('trial')
     password=secrets.token_urlsafe(21) if apps!='tailscale' else None
+    installed_here=False
     try:
         if password:ucg.generated_password=password
         run('install',*opts)
+        installed_here=True
+        ucg.generated_password=None
         run('status')
         w.ensure_link(facts,run('doctor'))
-        if scopes:apply_dns(scopes,facts,run)
         run('updates-on')
+        if scopes:apply_dns(scopes,facts,run)
         if apps!='adguard':
             w.tailscale(run,facts,host)
             w.ensure_link(facts,run('doctor'))
@@ -154,8 +164,14 @@ def wizard(installed=False):
     finally:
         ucg.generated_password=None
         if (D/'enabled').is_file():
-            if password:panel_details(password)
+            if password:panel_details(password if installed_here else None)
             print('Para volver al menú ejecuta '+str(OFFLINE))
+
+def installed_paths():
+    # Rollback removes the release that launched this menu. Stay in the
+    # persistent parent and follow the current link for the final diagnosis.
+    os.chdir(D)
+    ucg.GATEWAY=D/'current'
 
 def main():
     parser=argparse.ArgumentParser(description='UniFi App Store en el gateway')
@@ -164,6 +180,7 @@ def main():
     if os.geteuid()!=0 or sys.platform!='linux' or not Path('/run/systemd/system').is_dir() or not Path('/data').is_dir():
         raise ValueError('Ejecuta este menú como administrador en el gateway UniFi.')
     os.umask(0o077)
+    if args.installed:installed_paths()
     warnings.simplefilter('error',getpass.GetPassWarning)
     for sig in (signal.SIGHUP,signal.SIGTERM):
         signal.signal(sig,lambda *args:(_ for _ in ()).throw(KeyboardInterrupt()))

@@ -158,7 +158,7 @@ def menu_only(installed,target):
     # The first delivery of the optional Tailscale DNS integration is inert.
     # Its activation is a separate, explicitly confirmed operation.
     optional={'tsdns.py','tsdns.service'}
-    added=(previous < (1,4,2) and candidate == (1,4,2) and
+    added=(previous < (1,4,2) <= candidate and
            set(versions(before))=={'adguard','tailscale'} and new-old==optional
            and not old-new and not old & optional and not (D/'tsdns.json').exists())
     if old!=new and not added:return False
