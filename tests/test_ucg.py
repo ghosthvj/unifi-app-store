@@ -1,5 +1,6 @@
 """Pruebas sin SSH ni acceso a Internet. Ejecutar python3 -m unittest discover -s tests."""
 from pathlib import Path
+import configparser
 import hashlib
 import io
 import tarfile
@@ -117,6 +118,27 @@ class NetworkTests(unittest.TestCase):
             self.assertEqual(execute.call_args.args[2], ["10.4.0.0/24", "true"])
             ucg.main(["routes"])
             self.assertEqual(execute.call_args.args[2], ["", "false"])
+
+    def test_dns_rules_follow_adguard_process_exit(self):
+        # Both the single-scope and multi-LAN conditions are valid systemd keys.
+        config = configparser.ConfigParser(interpolation=None, strict=False)
+        config.read(ucg.GATEWAY / "dns.service", encoding="utf-8")
+        for key in ("BindsTo", "After", "PartOf"):
+            self.assertIn("ucgf-adguard.service", config["Unit"][key].split())
+        self.assertIn("ucgf-adguard.service", config["Install"]["WantedBy"].split())
+        self.assertEqual(config["Service"]["ExecStopPost"], "/data/ucg-fiber/current/manage clear")
+
+    def test_https_socket_follows_adguard(self):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(ucg.GATEWAY / "panel.socket", encoding="utf-8")
+        self.assertIn("ucgf-adguard.service", config["Unit"]["BindsTo"].split())
+        self.assertIn("ucgf-adguard.service", config["Unit"]["After"].split())
+
+    def test_https_socket_only_enabled_by_interface(self):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(ucg.GATEWAY / "panel.socket", encoding="utf-8")
+        targets = set(config["Install"]["WantedBy"].split())
+        self.assertEqual(targets, {"@DEVICEUNIT@"})
 
     def test_https_binary(self):
         ucg.verified(ucg.ROOT / "helper" / "ucg-arm64", ucg.HELPER_SHA)

@@ -388,6 +388,8 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         tailscale(run,facts,host,True)
         ensure_link(facts,run('doctor'))
         return
+    if act in ('update','repair','rollback'):
+        print('Los servicios pueden reiniciarse. Usa la consola desde la red local y espera a que termine la operación.')
     if act in ('uninstall','dns-off','rollback'):
         print('Comprueba primero el DNS alternativo de los clientes. Volver atrás recupera también los ajustes de AdGuard de la copia anterior.')
     if word and ask(f'{label}. Para confirmar escribe {word}')!=word:return

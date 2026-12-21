@@ -567,6 +567,14 @@ tsdns_on() {
     check
     trap - EXIT
 }
+render_adguard() {
+    # Tie the socket to the selected release, not to a persistent .wants link.
+    # Previous templates have no placeholder and are restored as they were.
+    local panel_wants=''
+    if [[ -s $D/panel.conf ]]; then panel_wants="Wants=$WEB.socket"; fi
+    sed -e "s|127.0.0.1:13000|127.0.0.1:$HTTP_PORT|g" \
+        -e "s|# @PANEL_WANTS@|$panel_wants|" "$C/adguard.service"
+}
 restore_units() {
     marked || die 'No instalado'
     selected_units
@@ -575,10 +583,10 @@ restore_units() {
         place "$C/updates.service" "$UNITS/$UPD" 644
     fi
     if has_ag; then
-    sed "s|127.0.0.1:13000|127.0.0.1:$HTTP_PORT|g" "$C/adguard.service" > "$D/adguard.service"
-    place "$D/adguard.service" "$UNITS/$AG" 644
-    if [[ -e $D/panel.conf ]]; then panel_setup; fi
-    if [[ $TEST = 0 ]]; then place "$C/dns.service" "$UNITS/$LAN" 644; fi
+        render_adguard > "$D/adguard.service"
+        place "$D/adguard.service" "$UNITS/$AG" 644
+        if [[ -e $D/panel.conf ]]; then panel_setup; fi
+        if [[ $TEST = 0 ]]; then place "$C/dns.service" "$UNITS/$LAN" 644; fi
     fi
     if [[ $TEST = 0 && -d /data/on_boot.d && ! -L /data/on_boot.d ]] && systemctl is-enabled --quiet udm-boot.service 2>/dev/null; then
         place "$C/on-boot" "$HOOK" 700

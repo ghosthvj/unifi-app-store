@@ -3,6 +3,8 @@
 Description=Scoped LAN DNS for UCG Fiber
 After=network.target ucgf-adguard.service
 StartLimitIntervalSec=0
+# Drop managed rules at process exit, also during systemd's automatic restart delay.
+BindsTo=ucgf-adguard.service
 PartOf=ucgf-adguard.service
 ConditionPathExists=|/data/ucg-fiber/scope
 ConditionPathExists=|/data/ucg-fiber/lan.json

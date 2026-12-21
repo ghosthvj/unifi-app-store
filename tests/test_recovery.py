@@ -10,6 +10,40 @@ from unittest.mock import patch
 import ucg
 
 
+class PanelStartupTests(unittest.TestCase):
+    def render(self, panel, legacy=False):
+        script = (ucg.GATEWAY / 'manage').read_text()
+        start = script.index('render_adguard() {')
+        body = script[start:script.index('\n}', start) + 2]
+        unit = (ucg.GATEWAY / 'adguard.service').read_text()
+        if legacy:
+            unit = unit.replace('# @PANEL_WANTS@\n', '')
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root)
+            (data / 'adguard.service').write_text(unit)
+            if panel:
+                (data / 'panel.conf').write_text('192.168.9.1/24 192.168.9.2/32\n')
+            settings = 'set -eu\nC=$1 D=$1 WEB=ucgf-panel HTTP_PORT=13009\n'
+            result = sp.check_output(
+                ['bash', '-c', settings + body + '\nrender_adguard', 'test', root],
+                cwd=root, env={'PATH': '/usr/bin:/bin'}, text=True)
+        self.assertNotIn('@PANEL_WANTS@', result)
+        self.assertIn('--web-addr 127.0.0.1:13009 ', result)
+        return result
+
+    def test_start_web_when_restoring_an_install_with_panel(self):
+        unit = self.render(panel=True)
+        self.assertIn('Wants=ucgf-panel.socket', unit.split('[Service]', 1)[0].splitlines())
+
+    def test_local_install_does_not_request_web_socket(self):
+        self.assertNotIn('ucgf-panel', self.render(panel=False))
+
+    def test_rollback_restores_the_original_unit(self):
+        old = (ucg.GATEWAY / 'adguard.service').read_text().replace('# @PANEL_WANTS@\n', '')
+        self.assertEqual(self.render(panel=True, legacy=True),
+                         old.replace('127.0.0.1:13000', '127.0.0.1:13009'))
+
+
 class SwitchTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()

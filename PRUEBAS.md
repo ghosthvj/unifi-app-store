@@ -1,4 +1,37 @@
-# Pruebas de UniFi App Store 1.4.4
+# Pruebas de UniFi App Store
+
+## Panel, arranque y recuperación del DNS en 1.4.5
+
+Revisión de laboratorio. La versión 1.4.4 se probó en un UCG Fiber físico con el mismo firmware y sin reiniciar. En una máquina virtual, al simular una versión de UniFi OS o Network no admitida, las aplicaciones quedaron detenidas. El DNS de referencia respondió por UDP y TCP, pero el puerto del panel aceptaba conexiones y devolvía HTTP 502. La corrección enlaza el arranque del panel con el estado de AdGuard.
+
+| Ensayo en una máquina virtual aislada | Qué se comprobó |
+| --- | --- |
+| Siete arranques sobre un mismo disco | Instalación, pérdida de los archivos de inicio, reparación manual, restauración con un mecanismo de arranque ya presente, cambio de OS y de Network por separado, retorno a versiones compatibles y desinstalación. Al simular incompatibilidad, el puerto HTTPS se cerró y el DNS de referencia respondió por UDP y TCP en dos redes. |
+| Cuatro arranques para probar la vuelta atrás | Se pasó de 1.4.4 a 1.4.5, se reinició la máquina, se recuperó la 1.4.4 y se comprobó que los enlaces de inicio coincidían con los originales. Se volvió a arrancar y a actualizar. Se comprobaron los datos, el certificado, los puertos, las listas y las reescrituras. |
+| Parada y arranque de AdGuard | Con AdGuard detenido se cerró el panel y respondió el DNS de referencia. Se recuperaron el panel, la restricción de acceso y el filtrado tras arrancar AdGuard. El proceso de Tailscale permaneció activo durante esta comprobación. |
+
+### Cierre inesperado de AdGuard
+
+Se forzó el cierre del proceso en máquinas desechables con dos redes. Se consultó el mismo dominio de bloqueo por UDP y TCP desde las dos redes. El DNS de respaldo devolvía una dirección de prueba diferente. Esto permite distinguir entre una respuesta filtrada, una respuesta de respaldo y una consulta sin respuesta.
+
+La 1.4.4 puede mantener la redirección al proceso que acaba de cerrarse hasta que llega el control periódico o se reinicia el servicio. En esta revisión, systemd detiene también el servicio de redirección. Al detenerse, este retira sus reglas. Una respuesta del DNS nativo durante la recuperación puede carecer del filtrado de AdGuard.
+
+Se repitió esta comparación cuatro veces por versión en Linux x86-64. Cada vez se arrancó el sistema desde el mismo disco y se provocó la salida del proceso a los 0, 4, 8 o 12 segundos de verificar su estado. Los tiempos indican la primera ronda en que las dos redes respondieron con ambos protocolos desde el cierre del proceso.
+
+| Tiempo de espera previo al cierre | Respaldo con 1.4.4 | Respaldo con 1.4.5 |
+| --- | --- | --- |
+| 0 s | Se observó directamente el filtrado a los 10,75 s | 0,47 s |
+| 4 s | 10,30 s | 0,44 s |
+| 8 s | 6,35 s | 0,47 s |
+| 12 s | 2,36 s | 0,47 s |
+
+El filtrado se recuperó en unos 10 a 11 segundos en ambas versiones. Son mediciones puntuales en un entorno virtual con una consulta por combinación cada 250 ms más el tiempo de respuesta. Pueden perderse consultas durante el cambio. Este ensayo comprueba la salida del proceso. Un proceso bloqueado que continúe en ejecución depende de la comprobación periódica.
+
+En una prueba adicional con dos máquinas virtuales se actualizó de 1.4.4 a 1.4.5 con el DNS de Tailscale activado. El segundo equipo probó el acceso a la subred y al nodo de salida. Se forzó una caída de AdGuard antes y después de reiniciar ambas máquinas. El cliente recibió respuestas del DNS nativo por UDP y TCP mientras se recuperaba AdGuard. El proceso de Tailscale conservó su identidad y siguió transportando tráfico. El filtrado remoto se reanudó automáticamente.
+
+### Qué queda fuera
+
+Se simularon los cambios de versión y de archivos del sistema. Una actualización de firmware real puede modificar otros componentes. El equipo físico conserva la versión 1.4.4.
 
 ## Recuperar una actualización interrumpida
 
@@ -16,6 +49,10 @@ Los cortes se simularon preparando los estados de disco en una máquina virtual 
 Si se interrumpe una actualización del gestor anterior, pega el comando de la versión nueva, elige **Reparar** y confirma con `REPARAR`. Elige después **Estado y diagnóstico**. Compara los servicios y la versión, comprueba el panel y el DNS, y vuelve a actualizar cuando la instalación esté operativa.
 
 ## Recorrido de usuario en 1.4.4
+
+En el Fiber físico se descargó la versión 1.4.4 desde GitHub, se actualizó desde 1.4.3, se abrió el menú instalado y se volvió a ejecutar el comando. Se verificaron los 29 archivos del paquete y se mantuvieron los procesos de los servicios, las listas, la configuración, el certificado y la identidad de Tailscale. Las 110 rondas de control durante la operación respondieron al DNS público, al marcador de bloqueo por UDP y TCP, al panel HTTPS y a la consola local. Se comprobó también el acceso por Site Manager.
+
+En máquinas virtuales ARM64 y ARMv7 se usaron los binarios de cada arquitectura para instalar ambas aplicaciones, solo AdGuard y solo Tailscale. También se ensayó la selección de redes. Las pruebas emulan el procesador y el entorno de UniFi. La compatibilidad con otros modelos de gateway requiere comprobaciones físicas.
 
 Se ejecutaron de nuevo los tres modos de instalación desde una terminal interactiva. El asistente recibió una respuesta solo al aparecer la pregunta correspondiente. En total se cubrieron 27 escenarios, con 179 ejecuciones y 507 respuestas. Se comprobaron los códigos de salida esperados, incluidos los rechazos deliberados. Se ensayaron los dos comandos de descarga contra un servidor HTTPS de laboratorio. Para los casos de vinculación se usó un controlador privado de prueba.
 

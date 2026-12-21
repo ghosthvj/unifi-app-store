@@ -1,13 +1,21 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.4
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.5 en preparación
 UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se actualizó de 1.4.2 a 1.4.3, se abrió el menú instalado y se repitió la descarga sin reiniciar. La versión 1.4.4 añade una corrección de recuperación para un corte durante la actualización. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se actualizó el gestor por etapas hasta la versión 1.4.4, se abrió el menú instalado y se repitió la descarga sin reiniciar. La 1.4.5 sigue en pruebas en máquinas virtuales. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
+
+## Estado de esta rama
+
+Esta revisión cierra el panel si AdGuard se detiene o no puede arrancar. Si el proceso termina de forma inesperada, el router empieza a retirar las reglas DNS del gestor sin esperar al siguiente control periódico. **Durante la recuperación, el DNS nativo de UniFi puede responder sin el filtrado de AdGuard.** El tiempo depende de la red y del equipo.
+
+Pasar de la 1.4.4 a esta revisión con AdGuard requiere reiniciar los servicios del gestor. Usa la consola desde la red local y reserva una ventana para la interrupción. Comprueba después el panel, el DNS y las conexiones de Tailscale.
+
+La descarga de esta revisión está pendiente. Las instrucciones con GitHub CLI de la rama principal obtienen la versión privada disponible. Comprueba el número de versión en el menú antes de continuar.
 
 ## Si ya lo instalaste
 
@@ -32,7 +40,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.4/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.5/install.sh) && bash -c "$instalador" )
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
@@ -137,7 +145,7 @@ Las dos primeras consultas deben devolver `0.0.0.0`. Conserva la regla de contro
 
 ## Reinicios, actualizaciones y recuperación
 
-El estado reside en `/data/ucg-fiber`. Los servicios se registran en systemd y comprueban las versiones al arrancar. Si cambia la IP o la interfaz, el DNS gestionado requiere revisión. El supervisor comprueba las direcciones, las zonas y el bloqueo local. Una caída del proveedor DNS externo después de instalar podría pasar inadvertida.
+El estado reside en `/data/ucg-fiber`. Los servicios se registran en systemd y comprueban las versiones al arrancar. Si cambia la IP o la interfaz, el DNS gestionado requiere revisión. El supervisor comprueba las direcciones, las zonas y el bloqueo local. Si AdGuard deja de responder pero su proceso sigue activo, la detección depende de los controles periódicos. Una caída del proveedor DNS externo después de instalar podría pasar inadvertida.
 
 ### Reinicio normal
 

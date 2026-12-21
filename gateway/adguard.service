@@ -2,6 +2,7 @@
 [Unit]
 Description=AdGuard Home (UCG Fiber)
 After=network.target ubnt-dpkg-restore.service
+# @PANEL_WANTS@
 StartLimitIntervalSec=0
 
 [Service]

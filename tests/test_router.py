@@ -55,6 +55,22 @@ class Native(unittest.TestCase):
         go=Mock()
         with patch('builtins.input',side_effect=['1']):router.w.maintenance([],go,before,'10.24.0.1',True)
         go.assert_called_once_with('status')
+    def test_restart_notice_before_confirmation(self):
+        for key, word in [('2', 'REPARAR'), ('3', 'ACTUALIZAR'), ('4', 'VOLVER')]:
+            with self.subTest(word=word):
+                go = Mock()
+                output = io.StringIO()
+
+                def cancel(prompt):
+                    self.assertIn('Para confirmar escribe ' + word, prompt)
+                    self.assertIn('Los servicios pueden reiniciarse', output.getvalue())
+                    return 'no'
+
+                with contextlib.redirect_stdout(output), patch.object(router.w, 'choice', return_value=int(key)), \
+                     patch('builtins.input', side_effect=cancel):
+                    router.w.maintenance([], go, facts(), '10.24.0.1')
+                go.assert_not_called()
+
     def test_automatic_link_validation(self):
         url='https://release-assets.githubusercontent.com/asset?exp=1&sig=a%2Bb'
         line=comando.command(url,'a'*64)

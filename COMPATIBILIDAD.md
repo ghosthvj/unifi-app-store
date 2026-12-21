@@ -1,4 +1,4 @@
-# Compatibilidad de UniFi Gateway 1.4.4
+# Compatibilidad de UniFi Gateway 1.4.5
 
 El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y UniFi Network **11.1.61** local. El asistente contrasta cada consola con sus requisitos. Coincidir en las dos versiones es insuficiente para certificar otros modelos o topologías.
 
@@ -18,6 +18,7 @@ El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y
 
 ## Dónde detenerse
 
+- Si necesitas que ninguna consulta salga sin filtrar, revisa la política de respaldo antes de instalar. Al fallar AdGuard, el gestor deja que UniFi atienda el DNS. Depende de que el DNS nativo funcione por separado y tenga servidores independientes de AdGuard.
 - Si el router requiere Network externo, solo usa IPv6, tiene una arquitectura desconocida, carece de systemd o tiene otra versión, no fuerces la instalación modificando el identificador de modelo.
 - Con varias WAN, VLAN, VPN, redes superpuestas, reglas de bloqueo propias o portales cautivos, revisa los orígenes permitidos y prueba cada red por separado. El asistente puede rechazar una configuración compleja aunque funcione con una adaptación manual.
 - La IP de administración debe estar en la red local desde la que se ejecuta el asistente de AdGuard. Un salto SSH, una VPN o un proxy pueden cambiar la IP observada por la consola.
