@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import http.client
 import ipaddress as ip
+import json
 import os
 from pathlib import Path
 import re
@@ -255,6 +256,49 @@ def ts_summary(info, *, proposal=False):
     else:
         print('  Hay ajustes externos. Revisa el nodo antes de hacer cambios.')
 
+def display_status(output, *, preparing=False):
+    """Render a successful status check. Keep unknown lines and warnings visible."""
+    for line in output.splitlines():
+        if preparing and line in ('ucgf-dns.service inactive / disabled',
+                                  '· Actualizaciones de aplicaciones en modo manual'):
+            # At this point neither the DNS rules nor the update policy has been applied.
+            continue
+        if re.fullmatch(r'UCG_LINK=(yes|unknown) (yes|unknown) (?:[0-9a-f]{64}|unknown) (?:[0-9a-f]{64}|unknown)',line):
+            tcp,web=line.partition('=')[2].split()[:2]
+            print('Conexión TCP 8883 · '+('detectada' if tcp=='yes' else 'sin confirmar')+
+                  ' · HTTPS · '+('correcto' if web=='yes' else 'sin confirmar'))
+            continue
+        if preparing and re.fullmatch(r'(?:udp|tcp) [0-9.]+(?:%[a-zA-Z0-9_.-]+)?:[0-9]+',line):
+            # Show individual socket bindings only in diagnostics.
+            continue
+        if line.startswith('{'):
+            try:info=ucg.ts_info(line)
+            except ValueError:pass
+            else:
+                ts_summary(info)
+                continue
+        if line.startswith('[{'):
+            try:
+                networks=json.loads(line)
+                if not all(isinstance(row,dict) and set(row)=={'dev','addr','src','zone'} and
+                           all(isinstance(v,str) for v in row.values()) for row in networks):raise ValueError()
+                pairs=[]
+                for row in networks:
+                    addr=ucg.lan(row['addr'])
+                    pairs.append(f"  {ucg.source(row['src'],addr)} → {addr.ip}")
+            except ValueError:pass
+            else:
+                print('Orígenes configurados para DNS en el puerto 53')
+                print(*pairs,sep='\n')
+                continue
+        print(line)
+
+
+def wizard_status(ssh, *, preparing=False):
+    print('Comprobando los servicios instalados…',flush=True)
+    ucg.execute(ssh,'status',status_view=lambda output:display_status(output,preparing=preparing))
+
+
 def ts_advanced(run,facts,host,info,new):
     name=node_name('unifi-gateway' if new else info['hostname'])
     print('Permitir entradas deja que los equipos autorizados por tu política de Tailscale inicien conexiones.')
@@ -301,7 +345,7 @@ def ts_advanced(run,facts,host,info,new):
 
 def ts_login(run,name):
     print('Si aparece el aviso «netfilter=off», es el modo previsto. UniFi gestiona el cortafuegos.')
-    print('Abre el enlace privado que mostrará esta terminal y autoriza el nodo. No compartas el enlace.')
+    print('Abre el enlace privado de esta terminal y autoriza el nodo. No compartas el enlace.')
     run('login','--hostname',name)
 
 def tailscale(run,facts,host,existing=False):
@@ -403,6 +447,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
 
 def wizard(host,port,apps,ssh):
     def run(*args):
+        if args==('status',):return wizard_status(ssh)
         return ucg.main(['--host',host,'--ssh-port',port,'--apps',apps,*args],connection=ssh)
     facts=run('doctor')
     if facts.existing:
@@ -432,7 +477,7 @@ def wizard(host,port,apps,ssh):
         print('Nueva cuenta de AdGuard Home · admin')
         print('Contraseña · '+password)
         print('Guárdala ahora. Esta contraseña solo se muestra una vez.')
-    run('status')
+    wizard_status(ssh,preparing=True)
     ensure_link(facts,run('doctor'))
     if facts.gateway_python:run('updates-on')
     if apps!='tailscale':

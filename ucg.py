@@ -334,19 +334,31 @@ def transport(ssh,cmd):
     if not ssh:raise ValueError('Conexión no definida')
     return [*ssh,shlex.join(cmd)]
 
-def execute(ssh, action, args=(), data=None):
+def ts_info(output):
+    obj=json.loads(output)
+    if (not isinstance(obj,dict) or set(obj)!={'state','hostname','incoming','exit_node','subnets','protected'}
+        or not isinstance(obj['hostname'],str) or not re.fullmatch('[a-z0-9-]{0,63}',obj['hostname'])
+        or not isinstance(obj['state'],str)
+        or obj['state'] not in ('Stopped','Starting','Running','NeedsMachineAuth','NeedsLogin','NoState')
+        or not isinstance(obj['subnets'],list) or not all(isinstance(s,str) for s in obj['subnets'])
+        or not all(type(obj[k]) is bool for k in ('incoming','exit_node','protected'))):
+        raise ValueError('Respuesta del nodo no reconocida')
+    advertised(obj['subnets'])
+    return obj
+
+
+def execute(ssh, action, args=(), data=None, *, status_view=None):
     cmd = ["bash", "-s", "--", "doctor", *args] if action == "doctor" else [REMOTE, action, *args]
     if action=='ts-info':
-        output=sp.check_output(transport(ssh,cmd),timeout=30)
-        obj=json.loads(output)
-        if (not isinstance(obj,dict) or set(obj)!={'state','hostname','incoming','exit_node','subnets','protected'}
-            or not isinstance(obj['hostname'],str) or not re.fullmatch('[a-z0-9-]{0,63}',obj['hostname'])
-            or obj['state'] not in ('Stopped','Starting','Running','NeedsMachineAuth','NeedsLogin','NoState')
-            or not isinstance(obj['subnets'],list)
-            or not all(type(obj[k]) is bool for k in ('incoming','exit_node','protected'))):
-            raise ValueError('Respuesta del nodo no reconocida')
-        advertised(obj['subnets'])
-        return obj
+        return ts_info(sp.check_output(transport(ssh,cmd),timeout=30))
+    if action=='status' and status_view is not None:
+        # Only the read-only status command is buffered. Login and error streams stay live.
+        proc=sp.run(transport(ssh,cmd),input=data,stdout=sp.PIPE)
+        output=proc.stdout.decode(errors='replace')
+        if proc.returncode:
+            print(output,end='',flush=True)
+            proc.check_returncode()
+        return status_view(output)
     if action in ("repair", "uninstall", "purge"):
         # A fresh installer must be able to repair an interrupted older
         # release with the recovery logic that came in the verified ZIP.

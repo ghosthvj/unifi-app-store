@@ -84,8 +84,10 @@ class Wizard(unittest.TestCase):
 
     def test_tailscale_flow_no_panel_or_dns(self):
         with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['INSTALAR','2','gateway-lab']), \
+            patch.object(w,'wizard_status') as status, \
             patch.object(w,'verify_https') as panel,patch.object(w,'enable_dns') as dns_on:
             w.wizard(HOST,'2222','tailscale',['ssh'])
+        status.assert_called_once_with(['ssh'],preparing=True)
         panel.assert_not_called()
         dns_on.assert_not_called()
         acts=[x.args[0][6:] for x in cli.call_args_list]

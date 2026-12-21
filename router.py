@@ -3,12 +3,14 @@
 from __future__ import annotations
 import argparse
 import getpass
+import hashlib
 import ipaddress as ip
 import os
 from pathlib import Path
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess as sp
 import sys
 import tempfile
@@ -72,7 +74,15 @@ def panel_details(new_password=None):
         print('  Guárdala ahora en un gestor de contraseñas. No grabes ni compartas esta pantalla.')
     else:
         print('  Se conservan el usuario y la contraseña de esta instalación.')
-    print('  Contrasta la huella del certificado y abre el enlace desde el ordenador autorizado.')
+    try:
+        der=ssl.PEM_cert_to_DER_cert((D/'tls/cert.pem').read_text(encoding='ascii'))
+        if not der:raise ValueError()
+    except (OSError,ValueError):
+        print('  No se pudo leer el certificado. Revisa Estado y diagnóstico antes de entrar.')
+    else:
+        print('  Huella SHA-256 del certificado')
+        print('  '+hashlib.sha256(der).hexdigest().upper())
+        print('  Comprueba que coincida en el navegador antes de iniciar sesión.')
 
 def apply_dns(scopes,before,run):
     ucg.execute([],'lan-preview',scopes)
@@ -87,7 +97,8 @@ def apply_dns(scopes,before,run):
         ucg.execute([],'dns-off')
         print('AdGuard sigue instalado. Tras revisar los servidores DNS en el panel, elige «Activar el DNS de las redes ya configuradas».')
         raise
-    print('El servicio y las reglas locales han pasado las pruebas. Comprueba el puerto 53 desde cada LAN.')
+    print('El servicio y las reglas locales han pasado las pruebas.')
+    print('Comprueba el puerto 53 desde cada LAN elegida.')
     for entry in scopes:
         if '=' not in entry:continue
         gateway,origin=entry.split('=')
@@ -133,12 +144,14 @@ def wizard(installed=False):
     if facts.existing:apps=facts.apps
     host=local_host(facts) if exists or apps=='tailscale' else select_admin(facts)
     def run(*args):
+        if args==('status',):return w.wizard_status([])
         return ucg.main(['--host',host,'--apps',apps,*args],connection=[])
     if facts.existing:return maintenance(run,facts,host,installed)
     opts,scopes=([],[]) if apps=='tailscale' else w.adguard_settings(facts,host)
     run('plan',*opts)
     verb='Se instalarán ' if apps=='both' else 'Se instalará '
-    print('\n'+verb+w.LABELS[apps]+'. Se comprobarán los archivos y se realizará una prueba aislada.')
+    print('\n'+verb+w.LABELS[apps]+'.')
+    print('Primero se comprobarán los archivos y se realizará una prueba aislada.')
     if scopes:print('Las consultas al puerto 53 de las redes elegidas pasarán por AdGuard.')
     print('Se mantienen la WAN, el DNS del gateway y la configuración de DHCP.')
     print('Actualizaciones estables automáticas cada 24 h. Puedes cambiarlas a manuales en el menú.')
@@ -146,21 +159,30 @@ def wizard(installed=False):
     if w.ask('Escribe INSTALAR para continuar')!='INSTALAR':
         print('Cancelado antes de instalar.')
         return
+    print('\n1 de 3 · Descarga, verificación y prueba aislada',flush=True)
+    if apps!='adguard':
+        print('El aviso «netfilter=off» es normal. UniFi gestiona el cortafuegos.',flush=True)
     run('trial')
     password=secrets.token_urlsafe(21) if apps!='tailscale' else None
     installed_here=False
     try:
+        print('\n2 de 3 · Instalación y comprobación de los servicios',flush=True)
         if password:ucg.generated_password=password
         run('install',*opts)
         installed_here=True
         ucg.generated_password=None
-        run('status')
+        w.wizard_status([],preparing=True)
         w.ensure_link(facts,run('doctor'))
+        print('\n3 de 3 · Actualizaciones y opciones de red',flush=True)
         run('updates-on')
         if scopes:apply_dns(scopes,facts,run)
         if apps!='adguard':
             w.tailscale(run,facts,host)
             w.ensure_link(facts,run('doctor'))
+            try:info=run('ts-info')
+            except (OSError,ValueError,sp.SubprocessError):
+                print('Estado de Tailscale sin confirmar. Revísalo en Estado y diagnóstico.')
+            else:w.ts_summary(info)
         print('\nInstalación finalizada en el gateway.')
     finally:
         ucg.generated_password=None

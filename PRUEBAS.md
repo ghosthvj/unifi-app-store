@@ -35,6 +35,8 @@ También se ensayó la suspensión temporal del proceso sin cerrarlo. En el labo
 
 Durante el recorrido visual se detectó que el resumen de la propuesta de Tailscale podía indicar «conectado» antes de la vinculación. La pantalla ahora identifica las opciones por confirmar. Al consultar un nodo ya vinculado se muestra su estado real por separado.
 
+En una instalación limpia, la comprobación de los servicios se ejecuta antes de activar las reglas DNS y las actualizaciones. El asistente distingue esas fases. El menú de diagnóstico conserva los avisos de servicios inactivos y modo manual. Cuando una comprobación falla, se muestran los detalles y se conserva el código de error. La pantalla final incluye la huella SHA-256 del certificado de AdGuard para compararla en el navegador.
+
 ### Qué queda fuera
 
 Se simularon los cambios de versión y de archivos del sistema. Una actualización de firmware real puede modificar otros componentes. El equipo físico conserva la versión 1.4.4.

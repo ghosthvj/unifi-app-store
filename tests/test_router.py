@@ -1,5 +1,5 @@
 """Pruebas de instalación nativa y de actualizaciones sin privilegios ni red."""
-import contextlib,io,json,os,subprocess as sp,sys,tempfile,unittest
+import contextlib,hashlib,io,json,os,ssl,subprocess as sp,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
 import comando,router,ucg
@@ -83,6 +83,72 @@ class Native(unittest.TestCase):
                     url+'$(echo 1)',url+'\n',url.split('?')[0]]:
             with self.assertRaises(ValueError):comando.command(bad,'f'*64)
         with self.assertRaises(ValueError):comando.command(url,'unknown')
+
+class ScreenOutput(unittest.TestCase):
+    def render(self,lines,**kwargs):
+        body=io.StringIO()
+        with contextlib.redirect_stdout(body):
+            router.w.display_status('\n'.join(lines),**kwargs)
+        return body.getvalue()
+
+    def test_only_hide_expected_intermediate_state(self):
+        pending=['ucgf-dns.service inactive / disabled','· Actualizaciones de aplicaciones en modo manual',
+                 'udp 127.0.0.1:1053','tcp 10.24.0.1%br0:13443']
+        alerts=['ucgf-dns.service failed / enabled','· El certificado HTTPS caduca en menos de 30 días',
+                '· Revisa el DNS por Tailscale. La verificación del túnel está pendiente.']
+        self.assertEqual(self.render(pending+alerts,preparing=True).splitlines(),alerts)
+        self.assertEqual(self.render(pending+alerts).splitlines(),pending+alerts)
+
+    def test_wizard_reports_real_settings(self):
+        ts=dict(state='Stopped',hostname='edge',incoming=True,exit_node=False,subnets=['10.24.0.0/23'],protected=True)
+        lans=[dict(dev='br0',addr='10.24.0.1/23',src='10.24.1.34/32',zone='UBIOS_LAN_LOCAL_USER')]
+        result=self.render([json.dumps(ts),json.dumps(lans),'UCG_LINK=unknown yes '+'a'*64+' '+'b'*64])
+        for text in ['en pausa · edge','10.24.0.0/23','10.24.1.34/32 → 10.24.0.1',
+                     'TCP 8883 · sin confirmar','HTTPS · correcto']:
+            self.assertIn(text,result)
+        self.assertNotIn('UCG_LINK',result)
+        self.assertNotIn('conectado',result)
+
+    def test_unrecognized_diagnostics_survive(self):
+        lines=['[{"missing":"value"}]','{"state":"Running"}','[{','UCG_LINK=unavailable',
+               'unexpected alert','[{"dev":"x","src":"y","addr":null,"zone":"z"}]']
+        self.assertEqual(self.render(lines,preparing=True).splitlines(),lines)
+
+    def test_status_failure_keeps_output(self):
+        body=io.StringIO()
+        fail=sp.CompletedProcess(['manage','status'],9,stdout=b'ucgf-dns.service inactive / disabled\n')
+        with patch.object(ucg.sp,'run',return_value=fail) as run,contextlib.redirect_stdout(body),self.assertRaises(sp.CalledProcessError) as err:
+            router.w.wizard_status([],preparing=True)
+        self.assertEqual(err.exception.returncode,9)
+        self.assertIn('inactive / disabled',body.getvalue())
+        self.assertEqual(run.call_args.args[0],[ucg.REMOTE,'status'])
+        self.assertNotIn('stderr',run.call_args.kwargs)
+
+    def test_status_success_displays_summary_only_in_wizard(self):
+        body=io.StringIO()
+        ok=sp.CompletedProcess(['manage','status'],0,stdout=b'preflight\nucgf-dns.service inactive / disabled\n')
+        with patch.object(ucg.sp,'run',return_value=ok) as run,contextlib.redirect_stdout(body):
+            router.w.wizard_status(['ssh','example'],preparing=True)
+            self.assertEqual(run.call_args.args[0],['ssh','example',ucg.REMOTE+' status'])
+            self.assertIn('preflight',body.getvalue())
+            self.assertNotIn('inactive',body.getvalue())
+            ucg.execute([],'status')
+            self.assertNotIn('stdout',run.call_args.kwargs)
+
+    def test_fingerprint_in_final_screen(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)):
+            (Path(d)/'panel.conf').write_text('10.24.0.1/23 10.24.1.43/32')
+            (Path(d)/'ports.conf').write_text('1053 13000 13443')
+            (Path(d)/'tls').mkdir()
+            cer=Path(d)/'tls/cert.pem'
+            for content in ['broken',ssl.DER_cert_to_PEM_cert(b'test-certificate')]:
+                cer.write_text(content)
+                out=io.StringIO()
+                with contextlib.redirect_stdout(out):router.panel_details('EPHEMERAL')
+                self.assertEqual(out.getvalue().count('EPHEMERAL'),1)
+                if content=='broken':self.assertIn('Revisa Estado',out.getvalue())
+                else:self.assertIn(hashlib.sha256(b'test-certificate').hexdigest().upper(),out.getvalue())
+
 
 class Vendor(unittest.TestCase):
     def test_interval(self):
