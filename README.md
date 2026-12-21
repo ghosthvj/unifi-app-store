@@ -1,7 +1,8 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.5 en preparación
-UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.5 de prueba
+
+Para equipos con UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el propio gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
@@ -9,13 +10,24 @@ El asistente se ejecuta en el router. Descarga los programas elegidos y los vali
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
-## Estado de esta rama
+## Documentación con capturas
+
+La [guía visual](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) muestra las preguntas reales del instalador, las respuestas de ejemplo y cómo comprobar el resultado. Las IP de las imágenes pertenecen al laboratorio. Usa las de tu red.
+
+| Quiero… | Guía |
+| --- | --- |
+| Instalar las dos aplicaciones o solo una | [Primera instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md) |
+| Vincular el router, compartir una red o usar un nodo de salida | [Tailscale paso a paso](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) |
+| Revisar el estado, actualizar o cambiar la frecuencia | [Mantenimiento](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md) |
+| Recuperar el servicio o retirarlo sin perder los datos | [Recuperación y retirada](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md) |
+
+## Antes de cambiar desde la 1.4.4
 
 Esta revisión cierra el panel si AdGuard se detiene o no puede arrancar. Si el proceso termina de forma inesperada, el router empieza a retirar las reglas DNS del gestor sin esperar al siguiente control periódico. **Durante la recuperación, el DNS nativo de UniFi puede responder sin el filtrado de AdGuard.** El tiempo depende de la red y del equipo.
 
 Pasar de la 1.4.4 a esta revisión con AdGuard requiere reiniciar los servicios del gestor. Usa la consola desde la red local y reserva una ventana para la interrupción. Comprueba después el panel, el DNS y las conexiones de Tailscale.
 
-La descarga de esta revisión está pendiente. Las instrucciones con GitHub CLI de la rama principal obtienen la versión privada disponible. Comprueba el número de versión en el menú antes de continuar.
+Comprueba el número de versión en el menú antes de continuar. Mientras el repositorio sea privado, utiliza el comando temporal del propietario para descargar el gestor.
 
 ## Si ya lo instalaste
 

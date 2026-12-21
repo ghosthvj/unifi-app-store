@@ -29,6 +29,12 @@ El filtrado se recuperó en unos 10 a 11 segundos en ambas versiones. Son medici
 
 En una prueba adicional con dos máquinas virtuales se actualizó de 1.4.4 a 1.4.5 con el DNS de Tailscale activado. El segundo equipo probó el acceso a la subred y al nodo de salida. Se forzó una caída de AdGuard antes y después de reiniciar ambas máquinas. El cliente recibió respuestas del DNS nativo por UDP y TCP mientras se recuperaba AdGuard. El proceso de Tailscale conservó su identidad y siguió transportando tráfico. El filtrado remoto se reanudó automáticamente.
 
+### Cambios de interfaz y diagnóstico
+
+También se ensayó la suspensión temporal del proceso sin cerrarlo. En el laboratorio, el primer control completo por UDP y TCP con el DNS de respaldo llegó a los 16,82 segundos con la 1.4.4 y a los 15,51 segundos con esta revisión. Al reanudar el proceso, el filtrado volvió en las dos redes. Es un caso distinto de la terminación inesperada.
+
+Durante el recorrido visual se detectó que el resumen de la propuesta de Tailscale podía indicar «conectado» antes de la vinculación. La pantalla ahora identifica las opciones por confirmar. Al consultar un nodo ya vinculado se muestra su estado real por separado.
+
 ### Qué queda fuera
 
 Se simularon los cambios de versión y de archivos del sistema. Una actualización de firmware real puede modificar otros componentes. El equipo físico conserva la versión 1.4.4.

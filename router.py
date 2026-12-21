@@ -137,7 +137,8 @@ def wizard(installed=False):
     if facts.existing:return maintenance(run,facts,host,installed)
     opts,scopes=([],[]) if apps=='tailscale' else w.adguard_settings(facts,host)
     run('plan',*opts)
-    print('\nSe instalará '+w.LABELS[apps]+'. Se comprobarán los archivos y se realizará una prueba aislada.')
+    verb='Se instalarán ' if apps=='both' else 'Se instalará '
+    print('\n'+verb+w.LABELS[apps]+'. Se comprobarán los archivos y se realizará una prueba aislada.')
     if scopes:print('Las consultas al puerto 53 de las redes elegidas pasarán por AdGuard.')
     print('Se mantienen la WAN, el DNS del gateway y la configuración de DHCP.')
     print('Actualizaciones estables automáticas cada 24 h. Puedes cambiarlas a manuales en el menú.')
@@ -187,6 +188,7 @@ def main():
     print('UniFi App Store · '+ucg.VERSION+' · instalación desde el gateway')
     print('Guarda una copia de UniFi. La instalación por consola puede afectar a la garantía.')
     print('No compartas en vídeo contraseñas, huellas privadas ni enlaces de autenticación.')
+    print('Pulsa Intro para aceptar el valor entre corchetes.')
     with tempfile.TemporaryDirectory(prefix='.unifi-app-',dir='/data') as tmp:
         tempfile.tempdir=tmp
         ucg.CACHE=Path(tmp)/'downloads'

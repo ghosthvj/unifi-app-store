@@ -241,11 +241,12 @@ def share_selection(text,nets):
     ucg.advertised(result)
     return result
 
-def ts_summary(info):
+def ts_summary(info, *, proposal=False):
     def yes(v):return 'sí' if v else 'no'
     state={'Running':'conectado','NeedsLogin':'sin vincular','Stopped':'en pausa',
            'NeedsMachineAuth':'pendiente de aprobación','Starting':'conectando','NoState':'iniciando'}
-    print('\nTailscale · '+state.get(info['state'],'desconocido')+' · '+(info['hostname'] or 'nombre automático'))
+    label='opciones por confirmar' if proposal else state.get(info['state'],'desconocido')
+    print('\nTailscale · '+label+' · '+(info['hostname'] or 'nombre automático'))
     print('  Permitir conexiones entrantes · '+yes(info['incoming']))
     print('  Compartir redes locales · '+(', '.join(info['subnets']) or 'ninguna'))
     print('  Ofrecer salida a Internet · '+yes(info['exit_node']))
@@ -270,9 +271,10 @@ def ts_advanced(run,facts,host,info,new):
             selected=ask_valid('Números de red separados por comas o 0 para ninguna',default or '0',
                                lambda raw:share_selection(raw,nets))
         exit_node=yn('¿Ofrecer el gateway como nodo de salida a Internet?',info['exit_node'])
-    wanted=dict(info,hostname=name,subnets=selected,exit_node=exit_node,incoming=incoming,state='Running')
+    wanted=dict(info,hostname=name,subnets=selected,exit_node=exit_node,incoming=incoming)
     print('\nConfiguración propuesta')
-    ts_summary(wanted)
+    if new:print('El nodo se vinculará cuando apruebes el enlace de Tailscale.')
+    ts_summary(wanted,proposal=True)
     if not new and wanted==info:
         print('Las opciones ya coinciden.')
         return
@@ -298,6 +300,7 @@ def ts_advanced(run,facts,host,info,new):
         print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
 def ts_login(run,name):
+    print('Si aparece el aviso «netfilter=off», es el modo previsto. UniFi gestiona el cortafuegos.')
     print('Abre el enlace privado que mostrará esta terminal y autoriza el nodo. No compartas el enlace.')
     run('login','--hostname',name)
 

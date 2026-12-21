@@ -91,6 +91,29 @@ class Settings(unittest.TestCase):
             with patch('builtins.input',side_effect=['3','edge','2','1',flag,confirm]):
                 w.tailscale(run,facts(),HOST)
             run.assert_called_with('ts-options','--hostname','edge','--allow-incoming',*extra)
+    def test_proposed_node_is_not_shown_as_connected(self):
+        run=Mock()
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=['3','edge','2','2','1','2','NO']):
+            w.tailscale(run,facts(),HOST)
+        text=output.getvalue()
+        self.assertIn('opciones por confirmar · edge',text)
+        self.assertIn('apruebes el enlace',text)
+        self.assertNotIn('Tailscale · conectado',text)
+        run.assert_not_called()
+
+    def test_existing_state_is_distinct_from_edited_options(self):
+        run=Mock(return_value=current())
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=['2','nuevo','1','NO']):
+            w.tailscale(run,facts(),HOST,True)
+        text=output.getvalue()
+        self.assertIn('Tailscale · conectado · gateway',text)
+        self.assertIn('opciones por confirmar · nuevo',text)
+        self.assertNotIn('conectado · nuevo',text)
+        self.assertNotIn('apruebes el enlace',text)
+        run.assert_called_once_with('ts-info')
+
     def test_cancel_before_login(self):
         run=Mock()
         with patch('builtins.input',side_effect=['3','edge','2','2','1','2','NO']):
