@@ -60,7 +60,17 @@ Selecciona **Instalar versiones estables ahora** y escribe `ACTUALIZAR` si tiene
 
 </details>
 
-**Listas y software tienen ciclos separados.** Puedes gestionar las listas desde la web de AdGuard. El gestor se encarga de los ejecutables y sus verificaciones. La sustitución del programa desde AdGuard y el actualizador propio de Tailscale quedan desactivados para evitar que dos procesos modifiquen los mismos archivos.
+### Actualizar las listas desde el panel web
+
+En AdGuard, abre **Suscripciones a filtros → Listas de bloqueo** y pulsa **Buscar actualizaciones**. El gestor se encarga por separado de las versiones de AdGuard Home y Tailscale. Sus actualizadores internos quedan desactivados para evitar que dos procesos modifiquen los mismos archivos.
+
+![Lista de prueba con 1002 reglas antes de pulsar Buscar actualizaciones](capturas/46b-actualizar-listas.png)
+
+En esta prueba añadimos una regla al servidor de listas del laboratorio. El botón actualizó la lista de 1002 a 1003 reglas. Verificamos el cambio por UDP y TCP. La regla siguió funcionando al ejecutar de nuevo el instalador y después de reiniciar el servicio de AdGuard.
+
+![Confirmación de una lista actualizada y recuento de 1003 reglas en el panel](capturas/46c-listas-actualizadas.png)
+
+**Si esperabas un cambio y el panel dice que todo está al día**, revisa el origen de la lista, la fecha y una regla que sepas que ha cambiado. En una prueba sin resolución del servidor de listas apareció ese mensaje y el servidor no recibió la descarga. Con el DNS del laboratorio disponible, el mismo botón descargó y aplicó la nueva regla. El número de reglas puede mantenerse igual si se sustituye una por otra.
 
 ## 3. Comprueba qué pasa si repites el comando
 

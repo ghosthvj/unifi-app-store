@@ -157,6 +157,14 @@ Pulsa **Intro** para dejarlo instalado y pendiente. Puedes recuperarlo en **Conf
 
 Desde el ordenador autorizado, abre la URL HTTPS exacta. La del ejemplo es `https://10.30.0.1:13443/`. Compara la huella SHA-256 del certificado con la que muestra la consola. Al comparar puedes ignorar los dos puntos y el uso de mayúsculas. Si difieren, detente. Después inicia sesión con `admin` y tu clave.
 
+En la pantalla de acceso puedes cambiar el idioma arriba a la derecha. Si ya tenías una cuenta importada, usa sus credenciales.
+
+![Acceso al panel de AdGuard Home en español con los dos campos vacíos](capturas/10a-acceso-web.png)
+
+Comprueba que **Protección** esté activa y mira si tu ordenador aparece entre los clientes cuando hagas las consultas del siguiente paso. Los porcentajes de la captura proceden de consultas sintéticas de bloqueo.
+
+![Panel de control en la red de prueba con la protección activada y clientes de laboratorio](capturas/10b-panel-de-control.png)
+
 Una instalación nueva incluye una lista inicial. Configura tus filtros, servidores DNS, clientes y reescrituras en el panel o consulta la [importación avanzada](../AVANZADO.md) antes de migrar una instalación anterior.
 
 ## 9. Prueba antes de cambiar DHCP
@@ -173,6 +181,16 @@ dig @10.30.0.1 unifi.ui.com A +short
 - Las dos primeras deben devolver `0.0.0.0`. Conserva la regla de control `ucg-block.test`. Los otros nombres deben resolver a direcciones utilizables.
 - Abre el registro de consultas de AdGuard y confirma que recibió las peticiones. Prueba también tus dominios internos. Repite desde **un cliente de cada red elegida**, con la IP del router de esa red.
 - Comprueba que puedes abrir la consola en Site Manager y acceder a las sedes y VPN que utilizas. Si algo falla, revisa [cómo recuperar el DNS](recuperacion.md) antes de continuar.
+
+Así se ven las cuatro consultas en el cliente de laboratorio. Al estar aislado de Internet usamos dos reescrituras de prueba para `example.org` y `unifi.ui.com`. En tu red verás sus direcciones reales. No copies las reescrituras ni las IP de la captura.
+
+![Consultas de bloqueo por UDP y TCP y dos respuestas de prueba desde el cliente](capturas/10c-dns-del-cliente.png)
+
+En **Registro de consultas**, busca la IP del ordenador de prueba. Aquí se ven las cuatro consultas ordenadas de más reciente a más antigua. Las dos de `ucg-block.test` aparecen como **Bloqueado**. Las otras dos indican **Reescrito** por las condiciones de la prueba.
+
+![Registro de AdGuard filtrado por la IP del cliente con los dos bloqueos y las dos reescrituras](capturas/10d-registro-de-consultas.png)
+
+Si el registro está activo y no aparece tu equipo, revisa el DNS que ha recibido, la IP de destino, el alcance elegido y el DNS cifrado. Haz esa comprobación antes de ampliar el cambio.
 
 Si elegiste redes completas y las pruebas salen bien, puedes anunciar a los clientes por DHCP la IP de **su propio gateway** como DNS. Empieza por una red y renueva un cliente. Mantén la WAN y el DNS interno del gateway como estaban. Si habilitaste SSH para esta prueba, ciérralo al terminar.
 
