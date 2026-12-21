@@ -197,7 +197,12 @@ class DNSPolicy(unittest.TestCase):
     def test_unknown_boot_version_skips_services(self):
         for name in ('adguard','tailscale','dns'):
             unit=(ucg.GATEWAY/(name+'.service')).read_text()
-            self.assertIn('ExecCondition=/data/ucg-fiber/current/manage startup '+name,unit)
+            prefix='+' if name in ('adguard','tailscale') else ''
+            self.assertIn('ExecCondition='+prefix+'/data/ucg-fiber/current/manage startup '+name,unit)
+            self.assertNotIn('ExecStart=+',unit)
+            if prefix:
+                self.assertIn('ProtectSystem=strict',unit)
+                self.assertIn('CapabilityBoundingSet=\n',unit)
             self.assertNotIn(r'\n',unit)
 
 if __name__=='__main__':unittest.main()

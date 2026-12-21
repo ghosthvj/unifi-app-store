@@ -25,7 +25,8 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
+generated_password = None
 COMPONENTS = ("both", "adguard", "tailscale")
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -74,12 +75,31 @@ def fetch(arch="arm64", apps="both"):
         print(f"SHA-256 OK · {name}", flush=True)
 
 
+def linux_bcrypt(password):
+    """Use libxcrypt on UniFi OS. No password is passed in the argument list."""
+    import ctypes as ct
+    try:
+        lib=ct.CDLL('libcrypt.so.1')
+        salt=ct.create_string_buffer(128)
+        lib.crypt_gensalt_rn.argtypes=[ct.c_char_p,ct.c_ulong,ct.c_char_p,ct.c_int,ct.c_char_p,ct.c_int]
+        lib.crypt_gensalt_rn.restype=ct.c_char_p
+        lib.crypt.argtypes=[ct.c_char_p,ct.c_char_p]
+        lib.crypt.restype=ct.c_char_p
+        if not lib.crypt_gensalt_rn(b'$2b$',11,os.urandom(16),16,salt,len(salt)):
+            raise ValueError('El router no admite bcrypt con libxcrypt')
+        digest=lib.crypt(password.encode(),salt.value)
+        if not digest or not re.fullmatch(rb'\$2[aby]\$11\$[./a-zA-Z0-9]{53}',digest):
+            raise ValueError('Fallo al preparar la contraseña de AdGuard')
+        return digest.decode('ascii')
+    except (OSError,AttributeError) as err:
+        raise ValueError('Se necesita libxcrypt con bcrypt o htpasswd. Puedes instalar desde el ordenador.') from err
+
 def credentials(trial, temporary=None):
     tool = shutil.which("htpasswd") or "/usr/sbin/htpasswd"
-    if not os.path.isfile(tool):
-        raise ValueError("Falta htpasswd en este ordenador (apache2-utils en Debian)")
     if trial:
         pw = temporary or secrets.token_urlsafe(32)
+    elif generated_password is not None:
+        pw=generated_password
     else:
         if not sys.stdin.isatty():
             raise ValueError("Para elegir la contraseña de AdGuard abre una terminal interactiva")
@@ -88,6 +108,9 @@ def credentials(trial, temporary=None):
             raise ValueError("Contraseña no válida")
         if pw != getpass.getpass("Repítela: "):
             raise ValueError("Las contraseñas no coinciden")
+    if not os.path.isfile(tool):
+        if sys.platform.startswith("linux"):return linux_bcrypt(pw)
+        raise ValueError("Falta htpasswd en este ordenador (apache2-utils en Debian)")
     raw = sp.run([tool, "-niB", "-C", "11", "admin"], input=(pw + "\n").encode(),
                  stdout=sp.PIPE, check=True).stdout.decode().strip()
     if not re.fullmatch(r"admin:\$2[aby]\$11\$[./a-zA-Z0-9]{53}", raw):
@@ -215,10 +238,8 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                 hashes.append(hashlib.sha256(body).hexdigest() + "  " + name + "\n")
 
         for file, (_, pin, members) in selected_sources(arch, apps).items():
-            raw = (CACHE / file).read_bytes()
-            if hashlib.sha256(raw).hexdigest() != pin:
-                raise ValueError(f"Archivo alterado durante la preparación: {file}")
-            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as src:
+            verified(CACHE/file,pin)
+            with tarfile.open(CACHE/file, mode="r:gz") as src:
                 for name, member in members.items():
                     candidates = [m for m in src if m.name.removeprefix("./") == member.removeprefix("./")]
                     if len(candidates) != 1 or not candidates[0].isreg() or candidates[0].size > 128 << 20:
@@ -226,7 +247,8 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     body = src.extractfile(candidates[0]).read()
                     check_binary(body, arch, name)
                     add(name, body, 0o700)
-        files = ["manage", "on-boot"]
+                    del body
+        files = ["manage", "on-boot", "updates.py", "updates.service"]
         versions = [f"UniFi Gateway {VERSION}", arch]
         if apps != 'tailscale':
             files += ["adguard.service","dns.service","panel.service","panel.socket","lan.py"]
@@ -241,6 +263,10 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             versions.append(f"Tailscale {TS}")
         for file in files:
             add(file, (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
+        add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
+        for file in ('router.py','instalar.py','compat.py','profile_import.py','ucg.py',
+                     'gateway/manage','gateway/__init__.py','gateway/lan.py'):
+            add('ui/'+file,(ROOT/file).read_bytes())
         add("architecture", (arch + "\n").encode())
         add("components", (apps + "\n").encode())
         add("versions", (" · ".join(versions)+"\n").encode())
@@ -272,10 +298,17 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                 add(f"list-{fid}.txt", body, track=False)
 
 
+def transport(ssh,cmd):
+    # Only an explicitly empty list selects the local router. Missing SSH
+    # arguments must never make a desktop invocation run a root command locally.
+    if ssh==[]:return cmd
+    if not ssh:raise ValueError('Conexión no definida')
+    return [*ssh,shlex.join(cmd)]
+
 def execute(ssh, action, args=(), data=None):
     cmd = ["bash", "-s", "--", "doctor", *args] if action == "doctor" else [REMOTE, action, *args]
     if action=='ts-info':
-        output=sp.check_output([*ssh,shlex.join(cmd)],timeout=30)
+        output=sp.check_output(transport(ssh,cmd),timeout=30)
         obj=json.loads(output)
         if (not isinstance(obj,dict) or set(obj)!={'state','hostname','incoming','exit_node','subnets','protected'}
             or not isinstance(obj['hostname'],str) or not re.fullmatch('[a-z0-9-]{0,63}',obj['hostname'])
@@ -290,7 +323,7 @@ def execute(ssh, action, args=(), data=None):
         cmd = ["bash", "-s", "--", action]
         data = (GATEWAY / "manage").read_bytes()
     if action == "doctor":
-        proc = sp.run([*ssh, shlex.join(cmd)], input=data, stdout=sp.PIPE)
+        proc = sp.run(transport(ssh,cmd), input=data, stdout=sp.PIPE)
         output = proc.stdout.decode(errors="replace")
         for line in output.splitlines():
             if line.startswith("UCG_LAN="):
@@ -306,13 +339,16 @@ def execute(ssh, action, args=(), data=None):
         if facts.custom:
             print("Este equipo utiliza reglas personalizadas. La actualización automática está bloqueada.")
         return facts
-    sp.run([*ssh, shlex.join(cmd)], input=data, check=True)
+    sp.run(transport(ssh,cmd), input=data, check=True)
 
 
 def upload(ssh, action, archive):
     if action not in ("trial", "install", "update", "exercise"):
         raise ValueError("Operación de carga desconocida")
-    verified_sum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    digest=hashlib.sha256()
+    with archive.open('rb') as src:
+        for chunk in iter(lambda:src.read(1024*1024),b''):digest.update(chunk)
+    verified_sum=digest.hexdigest()
     run = f"""set -eu
 umask 077
 cd /data
@@ -328,7 +364,7 @@ sha256sum --quiet -c SHA256SUMS
 ./manage {action}
 """
     with archive.open('rb') as f:
-        sp.run([*ssh, shlex.join(["bash", "-c", run])], stdin=f, check=True)
+        sp.run(transport(ssh,["bash","-c",run]),stdin=f,check=True)
 
 
 def main(argv=None, connection=None):
@@ -352,6 +388,10 @@ def main(argv=None, connection=None):
         ("ts-info", "ver solo las opciones del nodo Tailscale"),
         ("ts-pause", "pausar Tailscale sin borrar su identidad"),
         ("ts-resume", "reanudar Tailscale con las opciones guardadas"),
+        ("updates-check", "buscar versiones estables sin instalarlas"),
+        ("updates-apply", "buscar e instalar actualizaciones verificadas de las aplicaciones"),
+        ("updates-on", "activar las actualizaciones de las aplicaciones cada 24 horas"),
+        ("updates-off", "desactivar las actualizaciones automáticas"),
     ):
         sub=actions.add_parser(action, help=description)
         if action=='trial':

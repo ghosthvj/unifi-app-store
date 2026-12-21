@@ -7,5 +7,8 @@ if ! command -v python3 >/dev/null || ! python3 -c 'import sys; sys.exit(sys.ver
     echo "Instala Python 3.9 o posterior desde https://www.python.org/downloads/ y vuelve a abrir el asistente." >&2
     exit 1
 fi
+if [ "$(uname -s)" = Linux ] && [ -d /run/systemd/system ] && [ -d /data ] && command -v ubnt-device-info >/dev/null; then
+    exec /bin/bash ./instalar-router.sh
+fi
 exec python3 -B ./instalar.py
 

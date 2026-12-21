@@ -133,6 +133,7 @@ class Facts:
     zones: dict = field(default_factory=dict)
     ts_options: bool = False
     gateway_python: bool = True
+    updates: bool = False
 
     @classmethod
     def parse(cls, output):
@@ -177,7 +178,7 @@ class Facts:
             zones[dev]=zone if dev not in zones else None
         return cls(arch[0], interfaces, set(map(int,busy)), values("EXISTS") == ["1"],
                    apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
-                   values("PYTHON") in ([],["1"]))
+                   values("PYTHON") in ([],["1"]),values("UPDATES")==["1"])
 
     def resolve(self, value, host):
         if value == "auto":

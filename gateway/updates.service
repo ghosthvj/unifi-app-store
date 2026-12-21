@@ -1,0 +1,19 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=UniFi App Store daily application updates
+After=network-online.target ubnt-dpkg-restore.service
+ConditionPathExists=/data/ucg-fiber/enabled
+ConditionPathExists=/data/ucg-fiber/autoupdate
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+ExecCondition=/data/ucg-fiber/current/manage startup updates
+ExecStart=/data/ucg-fiber/current/manage updates-watch
+Restart=on-failure
+RestartSec=10min
+UMask=0077
+Nice=12
+IOSchedulingClass=idle
+MemoryMax=270M
+[Install]
+WantedBy=multi-user.target

@@ -14,6 +14,7 @@ SOCK=/run/ucg-fiber/ts.sock
 SIG='# ucg-fiber-tools v1'
 TEST=0
 WEB=ucgf-panel
+UPD=ucgf-updates.service
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "· $*"; }
 need() { local i; for i; do command -v "$i" >/dev/null || die "Falta $i"; done; }
@@ -130,7 +131,7 @@ platform() {
 check_units() {
     local name fragment overrides path
     if [[ -e $D || -L $D ]]; then marked || die "$D preexistente y ajeno"; fi
-    for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket"; do
+    for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD"; do
         path=$UNITS/$name
         if [[ -e $path || -L $path ]]; then
             if ! marked || ! owned "$path"; then die "Fichero ajeno: $path"; fi
@@ -181,6 +182,7 @@ doctor() {
     if command -v python3 >/dev/null && python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))'; then
         printf 'UCG_PYTHON=1\n'
         if [[ -f $C/ts_options.py ]]; then printf 'UCG_TS_OPTIONS=1\n'; fi
+        if [[ -f $C/updates.py ]]; then printf 'UCG_UPDATES=1\n'; fi
     else
         printf 'UCG_PYTHON=0\n'
     fi
@@ -214,7 +216,11 @@ dns_check() {
     ' _ "$1" "${2:-block}" "${3:-00000000}" "$DNS_PORT"
 }
 ts() { "$C/tailscale" --socket="$SOCK" "$@"; }
-state() { ts status --json 2>/dev/null | sed -n 's/^ *"BackendState": *"\([^"]*\)".*/\1/p'; }
+state() {
+    [[ -S $SOCK ]] || return 1
+    timeout 4 "$C/tailscale" --socket="$SOCK" status --json 2>/dev/null |
+        sed -n 's/^ *"BackendState": *"\([^"]*\)".*/\1/p'
+}
 ts_policy() {
     # Before registration the daemon discards prefs on restart. After login,
     # preserve the operator's explicit announcements and inbound policy.
@@ -243,6 +249,15 @@ check() {
     selected_units
     for _ in {1..20}; do
         ok=yes
+        if [[ $C == "$D/current" ]]; then
+            local unit
+            for unit in "${ACTIVE[@]}"; do
+                if [[ $(systemctl show -p Result --value "$unit") == exec-condition ]]; then
+                    echo "La comprobación de inicio impide arrancar $unit. Revisa la versión y el registro de la unidad." >&2
+                    return 1
+                fi
+            done
+        fi
         if has_ts; then
             backend=$(state || true)
             [[ $backend =~ ^(Running|NeedsLogin|NeedsMachineAuth|Stopped)$ ]] || ok=no
@@ -302,6 +317,10 @@ show() {
     if has_ts && [[ -f $C/ts_options.py ]] && command -v python3 >/dev/null; then
         python3 -IB "$C/ts_options.py" ts-info || log 'No se pudieron leer las preferencias públicas del nodo.'
     fi
+    if [[ -f $D/autoupdate ]]; then
+        log "Actualizaciones cada 24 horas · $(systemctl is-active "$UPD" || true)"
+        python3 -IB "$C/updates.py" status || true
+    else log 'Actualizaciones de aplicaciones en modo manual'; fi
     connectivity
 }
 # The LAN option never captures requests addressed to other DNS servers.
@@ -467,6 +486,9 @@ restore_units() {
     marked || die 'No instalado'
     selected_units
     if has_ts; then place "$C/tailscale.service" "$UNITS/$TS" 644; fi
+    if [[ $TEST = 0 && -f $D/autoupdate && -f $C/updates.service ]]; then
+        place "$C/updates.service" "$UNITS/$UPD" 644
+    fi
     if has_ag; then
     sed "s|127.0.0.1:13000|127.0.0.1:$HTTP_PORT|g" "$C/adguard.service" > "$D/adguard.service"
     place "$D/adguard.service" "$UNITS/$AG" 644
@@ -495,6 +517,7 @@ restore_units() {
         panel_status
     fi
     if [[ -f $D/scope || -f $D/lan.json ]]; then systemctl enable --now "$LAN"; fi
+    if [[ -f $D/autoupdate && -f $C/updates.service ]]; then systemctl enable --now "$UPD"; fi
 }
 halt_pair() {
     if [[ -f $D/panel.conf ]]; then systemctl stop "$WEB.socket" "$WEB.service"; fi
@@ -504,7 +527,9 @@ halt_pair() {
 }
 remove_units() {
     local name
-    for name in "$WEB.socket" "$WEB.service" "$LAN" "$TS" "$AG"; do
+    local names=("$WEB.socket" "$WEB.service" "$LAN" "$TS" "$AG")
+    if [[ $TEST = 0 ]]; then names=("$UPD" "${names[@]}"); fi
+    for name in "${names[@]}"; do
         if owned "$UNITS/$name"; then
             if [[ $TEST = 1 || $name = "$WEB.service" ]]; then
                 systemctl stop "$name"
@@ -552,18 +577,26 @@ restore_previous() {
     verify_release "$D/$prev"
     if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Desactiva primero el DNS multirred con dns-off'; fi
     halt_pair
+    if [[ -f $D/autoupdate && ! -f $D/$prev/updates.service ]]; then
+        if owned "$UNITS/$UPD"; then systemctl disable --now "$UPD"; rm -f "$UNITS/$UPD"; fi
+        rm -f "$D/autoupdate"
+    fi
     link_release "$prev"
     if has_ag; then cp -p "$backup/before.yaml" "$D/agh/AdGuardHome.yaml"; fi
+    if [[ $backup == "$D/pending" && -f $backup/ts.state ]]; then
+        cp -p "$backup/ts.state" "$D/ts/tailscaled.state"
+    fi
     restore_units
     check
     rm -f "$backup/previous" "$backup/before.yaml"
+    if [[ $backup == "$D/pending" ]]; then rm -f "$backup/ts.state"; fi
     if [[ $backup == "$D/pending" ]]; then rmdir "$backup"; fi
     if [[ $failed != "$prev" && $failed =~ ^rel\.[a-zA-Z0-9]+$ && ! -L $D/$failed && -f $D/$failed/SHA256SUMS ]]; then
         rm -r -- "${D:?}/${failed:?}"
     fi
 }
 deploy() {
-    local mode=$1 rel old='' seed snapshot
+    local mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated
     preflight
     [[ -s components && ! -L components ]] || die "Paquete sin selección"
     [[ -s architecture && $(cat architecture) == "$ARCH" ]] || die 'Arquitectura de paquete incorrecta'
@@ -615,23 +648,32 @@ deploy() {
         [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Actualiza conservando la misma selección'
         old=$(readlink "$C")
         [[ $old =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'Instalación no reconocida'
+        [[ -z ${2:-} || $2 == "$old" ]] || die 'Otra actualización está en curso'
+        [[ ! -e $D/pending ]] || die 'Una actualización anterior se interrumpió. Usa repair'
+        verify_release "$C"
+        if command -v python3 >/dev/null; then
+            python3 -IB ./updates.py retain
+        elif [[ -e $D/autoupdate ]]; then die 'Se necesita Python 3 para actualizar'; fi
         if cmp -s SHA256SUMS "$C/SHA256SUMS"; then
             log 'Paquete idéntico. Comprobando el servicio'
             verify_release "$C"
             check
             return
         fi
-        [[ ! -e $D/pending ]] || die 'Una actualización anterior se interrumpió. Usa repair'
-        verify_release "$C"
+        baseline=$(connectivity)
+        if has_ts; then ts_before=$(state || true); fi
         snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
         if has_ag; then cp -p "$D/agh/AdGuardHome.yaml" "$snapshot/before.yaml"; fi
         echo "$old" > "$snapshot/previous"
         mv -T "$snapshot" "$D/pending"
         trap 'if [[ $? != 0 ]]; then log "Restaurando versión anterior"; restore_previous "$D/pending"; fi' EXIT
         halt_pair
+        if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
     fi
     rel=$(mktemp -d "$D/rel.XXXXXXXX")
-    cp -p architecture components on-boot versions manage SHA256SUMS "$rel/"
+    cp -p architecture components on-boot versions manage SHA256SUMS updates.py updates.service "$rel/"
+    cp -p abrir "$rel/"
+    cp -a ui "$rel/"
     if has_ag; then cp -p AdGuardHome ucg-helper adguard.service dns.service panel.service panel.socket lan.py "$rel/"; fi
     if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
     verify_release "$rel"
@@ -642,6 +684,18 @@ deploy() {
     check
     if [[ $mode == install && $TEST == 0 ]]; then wait_lists; fi
     if [[ $mode == update ]]; then
+        if [[ $ts_before == Running ]]; then
+            for _ in {1..30}; do
+                [[ $(state || true) == Running ]] && break
+                sleep 1
+            done
+            [[ $(state || true) == Running ]] || die 'Tailscale no recuperó la conexión'
+        fi
+        updated=$(connectivity)
+        local bcloud bweb broutes bdns newcloud newweb newroutes newdns
+        read -r bcloud bweb broutes bdns <<< "$baseline"
+        read -r newcloud newweb newroutes newdns <<< "$updated"
+        [[ $broutes == "$newroutes" && $bdns == "$newdns" && ( $bcloud != UCG_LINK=yes || $newcloud == UCG_LINK=yes ) && ( $bweb != yes || $newweb == yes ) ]] || die 'La conexión de UniFi ha cambiado. Se revierte la instalación'
         # Keep the complete pending snapshot until the fallback is committed.
         if has_ag; then
             cp -p "$D/pending/before.yaml" "$D/.before.tmp"
@@ -651,7 +705,7 @@ deploy() {
         mv -f "$D/.previous.tmp" "$D/previous"
         mv -T "$D/pending" "$snapshot"
         trap - EXIT
-        rm -f "$snapshot/previous" "$snapshot/before.yaml"
+        rm -f "$snapshot/previous" "$snapshot/before.yaml" "$snapshot/ts.state"
         rmdir "$snapshot"
     fi
     trap - EXIT
@@ -727,7 +781,39 @@ case "${1:-}" in
     ts-policy)
         C=${0%/*}; SOCK=${RUNTIME_DIRECTORY:-/run/ucg-fiber}/ts.sock
         ts_policy ;;
-    install|update) lock; deploy "$1" ;;
+    install|update) lock; deploy "$1" "${2:-}" ;;
+    updates-check|updates-apply|updates-daily)
+        platform
+        marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'Falta una instalación activa compatible'
+        exec 8>/run/ucg-fiber.updates.lock
+        flock -n 8 || die 'Hay otra comprobación de versiones en curso'
+        python3 -IB "$C/updates.py" "${1#updates-}" ;;
+    updates-watch)
+        sleep 90
+        while [[ -f $D/autoupdate && -f $D/enabled && -x $C/manage ]]; do
+            "$C/manage" updates-daily || log 'Actualización pendiente de revisión'
+            sleep 900
+        done ;;
+    updates-on)
+        lock; platform; check_units
+        marked && [[ -f $D/enabled && -f $C/updates.service && ! -e $D/site-dns ]] || die 'Esta instalación necesita revisión'
+        python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Se necesita Python 3.9 o posterior'
+        verify_release "$C"
+        place "$C/updates.service" "$UNITS/$UPD" 644
+        systemctl daemon-reload
+        touch "$D/autoupdate"
+        if ! systemctl enable --now "$UPD" || ! systemctl is-active --quiet "$UPD"; then
+            rm -f "$D/autoupdate"
+            systemctl disable --now "$UPD" || true
+            die 'No se ha podido activar el servicio de actualizaciones'
+        fi
+        log 'Comprobación de versiones estables cada 24 horas activada' ;;
+    updates-off)
+        lock; check_units
+        marked || die 'Falta una instalación'
+        rm -f "$D/autoupdate"
+        if owned "$UNITS/$UPD"; then systemctl disable --now "$UPD"; fi
+        log 'Actualizaciones manuales' ;;
     status) show ;;
     repair)
         lock; preflight; marked || die 'No existe estado previo'

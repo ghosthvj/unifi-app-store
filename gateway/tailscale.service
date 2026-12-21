@@ -5,7 +5,8 @@ After=network.target ubnt-dpkg-restore.service
 StartLimitIntervalSec=0
 
 [Service]
-ExecCondition=/data/ucg-fiber/current/manage startup tailscale
+# ubnt-device-info checks /etc writability. Run only the version check outside ProtectSystem.
+ExecCondition=+/data/ucg-fiber/current/manage startup tailscale
 Type=simple
 WorkingDirectory=/data/ucg-fiber/ts
 ExecStart=/data/ucg-fiber/current/tailscaled --tun=userspace-networking --state=/data/ucg-fiber/ts/tailscaled.state --statedir=/data/ucg-fiber/ts --socket=/run/ucg-fiber/ts.sock --port=0 --no-logs-no-support

@@ -7,6 +7,7 @@ import ipaddress as ip
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -149,14 +150,14 @@ def ensure_link(before,after):
     else:
         print('La sesión TCP 8883 y el acceso HTTPS siguen disponibles. Verifica tu sesión en https://unifi.ui.com/.')
 
-def check_domain(host,name):
+def check_domain(host,name,port=53):
     """Confirm a positive answer in addition to the deterministic local marker."""
     xid=os.urandom(2)
     labels=b''.join(bytes([len(part)])+part.encode('ascii') for part in name.split('.'))
     query=xid+b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00'+labels+b'\x00\x00\x01\x00\x01'
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
         sock.settimeout(4)
-        sock.connect((host,53))
+        sock.connect((host,port))
         sock.sendall(query)
         data=sock.recv(4096)
     if (len(data)<len(query) or data[:2]!=xid or not data[2]&0x80 or data[3]&15 or
@@ -307,18 +308,32 @@ def tailscale(run,facts,host,existing=False):
         ts_advanced(run,facts,host,info,False)
 
 
-def maintenance(ssh,run,facts,host):
+def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     print('\nHay una instalación de '+LABELS[facts.apps]+'.')
     menu=[('Estado y diagnóstico','status',''),('Reparar después de un reinicio o actualización','repair','REPARAR')]
     if not facts.custom:
-        menu.extend([('Actualizar conservando selección y datos','update','ACTUALIZAR'),
-                     ('Volver a la versión anterior','rollback','VOLVER'),
+        if not offline:menu.append(('Actualizar conservando selección y datos','update','ACTUALIZAR'))
+        menu.extend([('Volver a la versión anterior','rollback','VOLVER'),
                      ('Desinstalar y conservar datos','uninstall','DESINSTALAR')])
         if facts.apps!='tailscale':menu.append(('Retirar las reglas DNS del puerto 53','dns-off','RETIRAR'))
     if facts.apps!='adguard':menu.append(('Configuración de Tailscale','ts',''))
+    if not facts.custom and dns_setup:menu.append(('Activar el DNS de las redes ya configuradas','activate',''))
+    if not facts.custom and facts.updates:menu.append(('Actualizar aplicaciones y elegir frecuencia','apps',''))
+    if offline:print('Para actualizar el programa, usa el comando de instalación de la versión nueva.')
     menu.append(('Salir','exit',''))
     label,act,word=menu[choice('¿Qué quieres hacer?',[m[0] for m in menu])-1]
     if act=='exit':return
+    if act=='activate':return dns_setup()
+    if act=='apps':
+        selected=choice('Actualizaciones de los componentes instalados',
+            ['Buscar versiones sin instalar','Instalar versiones estables ahora','Automáticas cada 24 horas','Solo manuales','Volver sin cambios'])
+        if selected==5:return
+        if selected==2 and ask('Puede haber una interrupción breve. Para continuar escribe ACTUALIZAR')!='ACTUALIZAR':return
+        run(('updates-check','updates-apply','updates-on','updates-off')[selected-1])
+        if selected==2:
+            run('status')
+            ensure_link(facts,run('doctor'))
+        return
     if act=='ts':
         tailscale(run,facts,host,True)
         ensure_link(facts,run('doctor'))
@@ -346,16 +361,28 @@ def wizard(host,port,apps,ssh):
         print('El puerto 53 se activará solo para las redes elegidas. Se mantienen las políticas previas de UniFi.')
         print('En invitados se permite el DNS traducido tras la regla nativa del puerto 53.')
     print('No se modifican los ajustes de WAN, el DNS de la consola ni DHCP.')
+    if facts.gateway_python:print('Las aplicaciones se actualizarán cada 24 h. Puedes pasar a modo manual desde el menú.')
+    if apps!='tailscale':print('Se generará una contraseña para admin. Evita grabar la pantalla.')
     if ask('Escribe INSTALAR para continuar')!='INSTALAR':
         print('Cancelado antes de instalar.')
         return
     run('trial')
-    run('install',*opts)
+    password=secrets.token_urlsafe(21) if apps!='tailscale' else None
+    try:
+        ucg.generated_password=password
+        run('install',*opts)
+    finally:
+        ucg.generated_password=None
+    if password:
+        print('Nueva cuenta de AdGuard Home · admin')
+        print('Contraseña · '+password)
+        print('Guárdala ahora. Esta contraseña solo se muestra una vez.')
     run('status')
     ensure_link(facts,run('doctor'))
     if apps!='tailscale':
         verify_https(ssh,host)
         if scopes:enable_dns(ssh,host,scopes,facts,lambda:run('doctor'))
+    if facts.gateway_python:run('updates-on')
     if apps!='adguard':
         tailscale(run,facts,host)
         ensure_link(facts,run('doctor'))

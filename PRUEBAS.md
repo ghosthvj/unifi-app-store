@@ -1,4 +1,4 @@
-# Pruebas de UniFi App Store 1.3.0
+# Pruebas de UniFi App Store 1.4.0
 
 ## UCG Fiber físico
 
@@ -22,6 +22,10 @@ Se utilizó Debian con systemd en una máquina virtual desechable y sin interfaz
 | Arranque | Instalación inicial y tres arranques posteriores del mismo disco de prueba. Se verificaron el certificado, el panel, Tailscale y las consultas DNS tras el arranque. |
 | Sustitución del sistema | Eliminación simulada de las unidades con los datos conservados. Se probó el archivo de recuperación en un entorno con mecanismo de inicio compatible simulado. |
 | Versión desconocida | Con OS simulado 6.0.20 se detuvo la activación. Al restablecer 6.0.19 se comprobó la reparación y el servicio. |
+
+## Consola del gateway y actualización de las aplicaciones
+
+Se probaron los tres recorridos del asistente dentro de la máquina virtual, el acceso al panel con la contraseña generada, la segunda ejecución sin sobrescribir cuentas, la retirada y el arranque del servicio de actualizaciones. Se ensayó la descarga con un servidor local HTTPS de pruebas y binarios reales verificados. Las versiones de AdGuard Home pasaron de 1.0.2 a 1.0.3 y las de Tailscale de 1.106.4 a 1.106.6. Se probaron un archivo con huella incorrecta, la repetición sin reinstalar, la vuelta atrás y la actualización posterior. Al cambiar de versión AdGuard normalizó algunos valores predeterminados en YAML. Se mantuvieron el acceso, la contraseña, la lista de orígenes permitidos, el certificado y el DNS.
 
 ## Comprobaciones locales repetibles
 

@@ -4,7 +4,7 @@ El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documen
 
 ## Comprobar el archivo
 
-En macOS utiliza `shasum -a 256 -c UniFi-Gateway-1.3.0.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-Gateway-1.3.0.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
+En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.0.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.0.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
 
 ## Dependencias
 

@@ -1,24 +1,58 @@
 # UniFi App Store
 
-**1.3.0 · AdGuard Home y Tailscale para gateways UniFi**  
-UniFi OS 6.0.19 y Network 11.1.61 instalado en el gateway.
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.0
+UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
 
-Este asistente instala AdGuard Home, Tailscale o ambos. Se ejecuta en tu ordenador y utiliza SSH para gestionar el gateway. Permite probar el filtrado con un solo ordenador antes de cambiar el DNS de una red completa.
+El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-> Proyecto comunitario independiente. Ubiquiti advierte de que los cambios por consola fuera del uso previsto pueden afectar a la garantía. Consulta sus [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi y apunta el DNS actual antes de empezar. Ten acceso local al router, incluso si se pierde Internet.
+> Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
-## Instalar
+## Si ya lo instalaste
 
-1. Descomprime la carpeta completa. Necesitas macOS o Linux, Python 3.9 o posterior, OpenSSH y curl. Para AdGuard se utiliza `htpasswd` con bcrypt. En Debian o Ubuntu lo proporciona `apache2-utils`.
-2. Desde un ordenador en la red local, habilita temporalmente el SSH **de la consola**. Mantén cerrado el acceso desde Internet. Comprueba la huella al conectar por primera vez.
-3. En macOS abre **Instalar.command**. En Linux o desde Terminal en macOS, abre la carpeta y ejecuta `sh instalar.sh`. Si has descargado el ZIP de Internet, comprueba antes la suma publicada y revisa el código.
-4. Confirma la IP sugerida o introduce otra IP y el puerto SSH. Por ejemplo, `192.168.1.1:2222`. Elige ambos programas, solo AdGuard o solo Tailscale.
-5. Con AdGuard, elige el alcance del filtrado. Para empezar recomendamos **solo este ordenador**. Para una instalación definitiva puedes elegir la LAN principal o varias redes por número. Comprueba los prefijos y las interfaces. El panel HTTPS se limita al ordenador de administración. Reserva su IP en UniFi.
-6. Revisa el resumen. Escribe `INSTALAR` para iniciar el ensayo aislado y la instalación. Si elegiste AdGuard, elige una contraseña exclusiva para `admin` de 12 a 72 bytes. Las contraseñas no aparecen mientras escribes.
-7. Si elegiste Tailscale, puedes dejarlo pendiente, vincularlo con el enlace que aparece en tu terminal o elegir las opciones avanzadas de conexión, subredes y salida a Internet. El enlace de acceso es privado. Evita mostrarlo en grabaciones.
-8. Vuelve a abrir el asistente para consultar el estado o reparar. El panel HTTPS y los servicios siguen disponibles con SSH cerrado.
+Abre Debug o una sesión SSH en el gateway. Pega esta línea para volver al menú incluso con el repositorio privado o sin acceso al servidor de descargas.
 
-El asistente descarga en el ordenador los archivos oficiales de [AdGuard Home v1.0.3](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.3) y [Tailscale 1.106.6](https://pkgs.tailscale.com/stable/) que correspondan a tu selección y arquitectura. Comprueba sus huellas SHA-256 antes de ejecutarlos. Las listas de filtros son contenidos actualizables que se obtienen por HTTPS. La instalación sencilla usa AdGuard DNS filter, 4 MiB de caché y registro de consultas en memoria.
+```sh
+/data/ucg-fiber/current/abrir
+```
+
+Puedes consultar los servicios, reparar el arranque, cambiar las opciones de Tailscale, buscar versiones, configurar las actualizaciones automáticas o desinstalar conservando los datos. Para sustituir el propio instalador, usa el comando de la versión nueva y elige **Actualizar conservando selección y datos**.
+
+## Instalar con una línea desde Debug o SSH
+
+**Mientras el repositorio sea privado**, el propietario puede generar una línea de un solo uso práctico desde un Mac con GitHub CLI ya conectado. En Terminal ejecuta lo siguiente. El comando definitivo quedará en el portapapeles. No hace falta descargar un ZIP manualmente.
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
+```
+
+También puedes abrir `Copiar-comando.command` desde una copia local. En Linux usa `python3 -IB comando.py`. El comando contiene un enlace temporal de descarga del ZIP privado. Quien tenga ese enlace podrá descargarlo mientras dure. Evita compartirlo, grabarlo o publicarlo. Si caduca, genera otro. El token de tu cuenta se queda en el ordenador.
+
+**Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
+
+```bash
+bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.0/install.sh)
+```
+
+1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
+2. Pega **una sola línea** en la terminal del router. Si el gateway ya tiene la aplicación, verás las opciones de mantenimiento directamente.
+3. En una instalación nueva elige los programas. Si incluyes AdGuard y Debug no identifica la IP del ordenador, escribe la IP local del equipo desde el que administrarás el panel. El asistente localiza su red. Reserva esa IP en UniFi.
+4. Elige el alcance del DNS. Puedes probar con tu equipo, elegir la red principal, indicar varias redes por número o mantener el servicio local. DHCP permanece intacto.
+5. Comprueba el resumen y escribe `INSTALAR`. El router prueba los binarios en una red temporal aislada. El asistente registra los servicios seleccionados, habilita las actualizaciones diarias y verifica la instalación.
+6. Si eliges Tailscale, puedes dejarlo pendiente, vincularlo o elegir las opciones avanzadas. Abre el enlace privado en tu navegador y aprueba el nodo en tu cuenta.
+7. Si instalas AdGuard, al finalizar verás la URL HTTPS, el usuario `admin` y una contraseña aleatoria. Guárdala en un gestor de contraseñas. **Se muestra una sola vez**. La reinstalación conserva la cuenta existente sin recuperar ni revelar su contraseña original.
+8. Abre el panel desde tu equipo. Prueba DNS y Site Manager antes de modificar el DHCP. Si utilizaste SSH temporal, puedes cerrarlo.
+
+## Opción desde un ordenador
+
+Descomprime el ZIP completo. Con SSH temporal activo en la consola, abre `Instalar.command` en macOS o ejecuta `sh instalar.sh` en macOS o Linux. Esta ruta necesita Python 3.9 o posterior, OpenSSH y curl. Para AdGuard se utiliza bcrypt a través de `htpasswd` o la biblioteca del sistema en Linux. Revisa la huella SSH, confirma la IP sugerida y elige los componentes. El asistente por SSH puede comprobar el panel y el DNS desde ese cliente.
+
+## Actualizaciones de las aplicaciones
+
+El gestor consulta los canales estables oficiales cada 24 horas. Si encuentra versiones nuevas, comprueba los archivos y la arquitectura, ensaya la configuración de AdGuard y conserva la versión previa para recuperar el servicio si falla la comprobación de inicio. Hay una interrupción breve cuando se sustituyen los binarios. Una comprobación sin novedades mantiene los procesos en servicio. Si falla la consulta se vuelve a intentar después de una hora. Un cambio de versión principal requiere revisión.
+
+Desde el menú **Actualizar aplicaciones y elegir frecuencia** puedes comprobar sin instalar, instalar ahora, activar el modo diario o pasar a manual. Las listas de AdGuard siguen su propia frecuencia. Para proteger los binarios, el actualizador web de AdGuard se mantiene desactivado. El panel sí permite gestionar listas, reglas, clientes y configuración. Las actualizaciones del instalador y de UniFi OS son independientes.
+
+
 
 ## Elegir las funciones de Tailscale
 

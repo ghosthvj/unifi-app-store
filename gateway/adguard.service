@@ -5,7 +5,8 @@ After=network.target ubnt-dpkg-restore.service
 StartLimitIntervalSec=0
 
 [Service]
-ExecCondition=/data/ucg-fiber/current/manage startup adguard
+# ubnt-device-info checks /etc writability. Run only the version check outside ProtectSystem.
+ExecCondition=+/data/ucg-fiber/current/manage startup adguard
 ExecStartPre=/data/ucg-fiber/current/manage check-lan
 Type=simple
 WorkingDirectory=/data/ucg-fiber/agh
