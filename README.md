@@ -1,6 +1,6 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.1
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.2
 UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
@@ -32,7 +32,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.1/install.sh)
+bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.2/install.sh)
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
@@ -67,6 +67,17 @@ Con el modo avanzado revisa el resumen antes de aprobar. Para compartir redes o 
 Al ejecutar el asistente de nuevo, entra en **Configuración de Tailscale**. Puedes cambiar el nombre, las entradas, las redes compartidas o la salida, retirar los anuncios o pausar y reanudar el nodo sin desvincularlo. Pausar interrumpe el acceso remoto. Gestiona estos cambios desde la LAN. El menú avanzado requiere Python 3.9 o posterior en el gateway.
 
 Para comprobar la conexión utiliza `tailscale ping nombre-del-gateway` desde otro equipo de la misma cuenta. Una respuesta de diagnóstico no garantiza que tengas permiso para usar un servicio de la LAN. Consulta los [tipos de ping](https://tailscale.com/docs/reference/ping-types) y el [modo de red en espacio de usuario](https://tailscale.com/docs/reference/kernel-vs-userspace-routers).
+
+### Usar AdGuard desde Tailscale
+
+Si un cliente remoto consulta la IP de gestión del gateway a través de una subred anunciada, [Tailscale abre una conexión local](https://tailscale.com/docs/reference/kernel-vs-userspace-routers). Esa consulta puede llegar al DNS interno de UniFi aunque los clientes físicos ya reciban el filtrado de AdGuard.
+
+1. Comprueba que instalaste las dos aplicaciones y activaste AdGuard para toda la LAN de gestión. Anuncia esa LAN, apruébala en Tailscale y confirma que el cliente remoto acepta la ruta.
+2. Desde la LAN abre `/data/ucg-fiber/current/abrir`. Elige **DNS de Tailscale con AdGuard → Activar filtrado por Tailscale** y escribe `FILTRAR`. El cambio reinicia brevemente Tailscale y conserva la identidad del nodo.
+3. En otro equipo conectado por Tailscale consulta la IP de gestión por UDP y TCP con los ejemplos de [verificación](#verificar-adguard-y-cambiar-dhcp). Comprueba el bloqueo y un dominio permitido. Confirma que el cliente utiliza el túnel. Si ambas redes tienen el mismo prefijo podría consultar un equipo de su red local.
+4. Para desactivarlo, elige **Retirar este filtrado** y confirma con `RETIRAR`. Se mantienen las reglas de las LAN. Al retirar todo el DNS del puerto 53 también se elimina el filtrado remoto.
+
+La opción viene desactivada. Solo cubre consultas al puerto 53 de esa IPv4. En AdGuard pueden aparecer agrupadas bajo la dirección del gateway. La opción mantiene los ajustes DNS de la cuenta y de UniFi. Revisa por separado [qué DNS usan los clientes con nodo de salida](https://tailscale.com/docs/reference/dns-in-tailscale) y los dispositivos con DNS privado. Si el filtro deja de estar disponible, la consulta puede volver al DNS nativo sin bloqueo.
 
 ### Si sustituyes otro router de Tailscale
 
@@ -117,7 +128,7 @@ Los servicios elegidos deben arrancar solos. Comprueba la URL del panel, el DNS 
 
 ### Actualizar este proyecto
 
-Ejecuta el comando de la versión nueva y selecciona **Actualizar conservando selección y datos**. Se mantienen los programas elegidos y los datos. La versión 1.4.1 admite actualizar solo el gestor entre versiones compatibles de la serie 1.4 sin reiniciar los servicios. El instalador comprueba que coincidan los binarios, las unidades de arranque, la arquitectura y el programa de red. Si hay otros cambios, reserva una ventana para la interrupción. Un paquete idéntico solo vuelve a comprobar los servicios.
+Ejecuta el comando de la versión nueva y selecciona **Actualizar conservando selección y datos**. Se mantienen los programas elegidos y los datos. Desde 1.4.1 puedes actualizar solo el gestor entre versiones compatibles de la serie 1.4 sin reiniciar los servicios. El instalador comprueba que coincidan los binarios, las unidades de arranque, la arquitectura y el programa de red. En 1.4.2 el componente opcional de DNS por Tailscale se entrega inactivo. Si hay otros cambios, reserva una ventana para la interrupción. Un paquete idéntico solo vuelve a comprobar los servicios.
 
 El gestor conserva una versión anterior y una copia de la configuración de AdGuard para volver atrás. El historial y la identidad de Tailscale no forman parte de esa instantánea.
 
@@ -135,4 +146,3 @@ Accede localmente por IP. Devuelve primero el DNS anterior a DHCP y renueva un c
 - [Pruebas realizadas y cómo repetirlas](PRUEBAS.md)
 - [Opciones avanzadas y recuperación por terminal](AVANZADO.md)
 - [Dependencias y distribución](DISTRIBUCION.md)
-

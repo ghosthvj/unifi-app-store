@@ -1,4 +1,4 @@
-# Compatibilidad de UniFi Gateway 1.4.1
+# Compatibilidad de UniFi Gateway 1.4.2
 
 El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y UniFi Network **11.1.61** local. El asistente contrasta cada consola con sus requisitos. Coincidir en las dos versiones es insuficiente para certificar otros modelos o topologías.
 
@@ -14,6 +14,7 @@ El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y
 | Redirección | Orígenes IPv4 entre /16 y /32 dentro de la red elegida. Una LAN mayor permite acotar un cliente o una subred. Se rechazan prefijos solapados y direcciones de red, broadcast o gateway como clientes individuales. |
 | Clientes con otros DNS | DNS cifrado, IPv6 y servidores ajenos al router siguen su propio recorrido. Las políticas anteriores de filtrado de UniFi tienen prioridad. |
 | Tailscale | Se comprueba que no haya otro daemon de Tailscale en el propio gateway al incluir ese componente. Un nodo independiente en otro equipo puede seguir funcionando. |
+| DNS de Tailscale con AdGuard | Opcional. Requiere las dos aplicaciones, una LAN de gestión IPv4 privada entre /16 y /30 que no sea de invitados, cobertura completa de esa red y su anuncio en Tailscale. Requiere `setpriv`, el grupo numérico 60441 libre, soporte para el módulo `owner` y la salida NAT reconocida de UniFi. El asistente verifica las condiciones antes de activar la integración. |
 
 ## Dónde detenerse
 
@@ -30,4 +31,3 @@ El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y
 3. Verifica DHCP, Wi-Fi, servicios de cámaras, VLAN, VPN entre sedes y políticas de rutas que utilices. La comparación automática es parcial.
 4. Observa memoria disponible, intercambio, CPU, temperatura y latencia durante 24 a 48 horas, incluida una actualización de listas.
 5. Con el DNS anterior disponible y una ventana de mantenimiento, prueba un reinicio de tu modelo y revisa el estado. Consulta [las pruebas realizadas](PRUEBAS.md).
-

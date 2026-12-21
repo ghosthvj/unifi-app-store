@@ -4,7 +4,7 @@ El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documen
 
 ## Comprobar el archivo
 
-En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.1.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.1.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
+En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.2.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.2.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
 
 ## Dependencias
 
@@ -17,4 +17,3 @@ En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.1.zip.sha256` desde la ca
 ## Para una demostración pública
 
 Muestra primero las versiones, el diagnóstico y el alcance seleccionado. Oculta direcciones públicas, números de serie, MAC, nombres reales de las sedes, credenciales, enlaces de autorización y consultas privadas. Utiliza nombres de ejemplo para demostrar las reescrituras. Muestra también cómo volver al DNS anterior y cómo verificar Site Manager. Distingue el ensayo del Fiber físico de los reinicios simulados en laboratorio.
-

@@ -100,6 +100,20 @@ python3 ucg.py --host 192.168.1.1 ts-resume
 
 Puedes repetir `--subnet` hasta 16 veces y añadir `--exit-node` de forma independiente. Las rutas han de pertenecer a una única LAN reconocida del gateway. Se rechazan prefijos duplicados, solapados o públicos. La aprobación y la política de acceso corresponden al administrador de Tailscale. El cambio se verifica leyendo las preferencias aplicadas. Se conserva la configuración DNS y de rutas de UniFi. Consulta la [referencia de Tailscale](https://tailscale.com/docs/reference/tailscale-cli).
 
+### DNS de la LAN de gestión por Tailscale
+
+Con ambas aplicaciones instaladas y la LAN de gestión completa filtrada, comprueba los [requisitos](COMPATIBILIDAD.md) y ejecuta desde la red local la acción que corresponda. Activar o retirar la integración puede interrumpir Tailscale unos segundos.
+
+| Acción de `python3 ucg.py --host IP` | Efecto |
+| --- | --- |
+| `tsdns-status` | Comprueba el proceso, el anuncio local, las reglas y la respuesta DNS. Comprueba aparte la aprobación en la cuenta y el recorrido desde el cliente. |
+| `tsdns-on` | Activa el filtrado de consultas a la IP de gestión procedentes del proceso Tailscale de este gateway. |
+| `tsdns-off` | Retira esa integración y devuelve al proceso su configuración de arranque original. |
+
+El gestor usa un grupo primario numérico exclusivo para el proceso y comprueba que no conserve capacidades de Linux. No crea cuentas. Dos reglas de la tabla NAT se aplican tras el salto de salida de UniFi. Solo coinciden con el identificador de usuario y grupo del servicio, la interfaz de retorno local, la misma IP de gestión como origen y destino, y el puerto 53 en UDP y TCP. Se utiliza el puerto real de AdGuard elegido en la instalación.
+
+El supervisor revisa la ruta, el proceso, la IP de la LAN y el filtrado local. Si se pausa Tailscale o se retira el anuncio de esa LAN, retira las dos reglas en la siguiente comprobación. Vuelve a evaluarlas cuando se recuperan las condiciones. La retirada de la opción es permanente. Para recuperar un equipo en el que el grupo ha dejado de estar disponible, entra localmente, retira la opción y comprueba el estado de Tailscale.
+
 ## Mantenimiento y recuperación
 
 | Acción de `python3 ucg.py --host IP` | Efecto |
@@ -121,4 +135,3 @@ La acción `exercise` es exclusiva de equipos sin instalación previa. Requiere 
 ```sh
 python3 ucg.py --host 192.168.1.1 exercise --lists listas --lan 192.168.1.1/24 --panel-from 192.168.1.20
 ```
-

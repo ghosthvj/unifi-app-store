@@ -268,6 +268,8 @@ def ts_advanced(run,facts,host,info,new):
     run('ts-options',*options)
     if selected or exit_node:
         print('Comprueba las aprobaciones en https://login.tailscale.com/admin/machines y prueba desde fuera de tu LAN.')
+    if selected:
+        print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
 def ts_login(run,name):
     print('Abre el enlace privado que mostrará esta terminal y autoriza el nodo. No compartas el enlace.')
@@ -308,6 +310,22 @@ def tailscale(run,facts,host,existing=False):
         ts_advanced(run,facts,host,info,False)
 
 
+def remote_dns(run):
+    print('Solo para clientes de Tailscale que consultan el puerto 53 de la IP de gestión del gateway.')
+    print('Comprueba primero la subred en Tailscale. El DNS de la cuenta y el de UniFi se mantienen.')
+    choice_id=choice('DNS de Tailscale con AdGuard',[
+        'Consultar estado','Activar filtrado por Tailscale','Retirar este filtrado','Volver sin cambios'])
+    if choice_id==4:return
+    if choice_id==1:
+        run('tsdns-status')
+        return
+    print('Esta operación puede reiniciar Tailscale unos segundos. Hazla desde la LAN.')
+    if choice_id==2:
+        print('Se verificarán la red anunciada y el grupo del proceso. Solo se redirige el DNS de ese proceso al gateway.')
+    word='FILTRAR' if choice_id==2 else 'RETIRAR'
+    if ask('Para confirmar escribe '+word)==word:
+        run('tsdns-on' if choice_id==2 else 'tsdns-off')
+
 def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     print('\nHay una instalación de '+LABELS[facts.apps]+'.')
     menu=[('Estado y diagnóstico','status',''),('Reparar después de un reinicio o actualización','repair','REPARAR')]
@@ -319,11 +337,17 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if facts.apps!='adguard':menu.append(('Configuración de Tailscale','ts',''))
     if not facts.custom and dns_setup:menu.append(('Activar el DNS de las redes ya configuradas','activate',''))
     if not facts.custom and facts.updates:menu.append(('Actualizar aplicaciones y elegir frecuencia','apps',''))
+    if not facts.custom and facts.apps=='both' and facts.tsdns:
+        menu.append(('DNS de Tailscale con AdGuard','tsdns',''))
     if offline:print('Para actualizar el programa, usa el comando de instalación de la versión nueva.')
     menu.append(('Salir','exit',''))
     label,act,word=menu[choice('¿Qué quieres hacer?',[m[0] for m in menu])-1]
     if act=='exit':return
     if act=='activate':return dns_setup()
+    if act=='tsdns':
+        remote_dns(run)
+        ensure_link(facts,run('doctor'))
+        return
     if act=='apps':
         selected=choice('Actualizaciones de los componentes instalados',
             ['Buscar versiones sin instalar','Instalar versiones estables ahora','Automáticas cada 24 horas','Solo manuales','Volver sin cambios'])

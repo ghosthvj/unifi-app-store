@@ -25,7 +25,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 generated_password = None
 COMPONENTS = ("both", "adguard", "tailscale")
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
@@ -261,6 +261,8 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         if apps != 'adguard':
             files += ["tailscale.service","ts_options.py"]
             versions.append(f"Tailscale {TS}")
+        if apps == 'both':
+            files += ["tsdns.py", "tsdns.service"]
         for file in files:
             add(file, (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
         add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
@@ -388,6 +390,9 @@ def main(argv=None, connection=None):
         ("ts-info", "ver solo las opciones del nodo Tailscale"),
         ("ts-pause", "pausar Tailscale sin borrar su identidad"),
         ("ts-resume", "reanudar Tailscale con las opciones guardadas"),
+        ("tsdns-on", "filtrar el DNS de la IP de gestión recibido por Tailscale"),
+        ("tsdns-off", "retirar solo el filtrado de DNS por Tailscale"),
+        ("tsdns-status", "comprobar la integración de DNS por Tailscale"),
         ("updates-check", "buscar versiones estables sin instalarlas"),
         ("updates-apply", "buscar e instalar actualizaciones verificadas de las aplicaciones"),
         ("updates-on", "activar las actualizaciones de las aplicaciones cada 24 horas"),

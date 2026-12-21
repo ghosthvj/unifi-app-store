@@ -146,7 +146,6 @@ def menu_only(installed,target):
     """Only update administration files live. A daemon, unit or network change needs a restart."""
     old=set(inventory(installed))
     new=set(inventory(target))
-    if old!=new:return False
     before=(installed/'versions').read_text()
     after=(target/'versions').read_text()
     if versions(before)!=versions(after):return False
@@ -156,6 +155,17 @@ def menu_only(installed,target):
     if not a or not b:return False
     previous,candidate=version(a[1]),version(b[1])
     if previous[:2]!=(1,4) or candidate[:2]!=(1,4) or candidate<previous:return False
+    # The first delivery of the optional Tailscale DNS integration is inert.
+    # Its activation is a separate, explicitly confirmed operation.
+    optional={'tsdns.py','tsdns.service'}
+    added=(previous < (1,4,2) and candidate == (1,4,2) and
+           set(versions(before))=={'adguard','tailscale'} and new-old==optional
+           and not old-new and not old & optional and not (D/'tsdns.json').exists())
+    if old!=new and not added:return False
+    if previous >= (1,4,2) and set(versions(before))=={'adguard','tailscale'} and not optional<=old:
+        return False
+    if candidate >= (1,4,2) and set(versions(after))=={'adguard','tailscale'} and not optional<=new:
+        return False
     management={'abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
                 'ui/ucg.py','ui/instalar.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
     required={'architecture','components','manage','versions','updates.service','on-boot','abrir'}

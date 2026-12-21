@@ -1,4 +1,4 @@
-# Pruebas de UniFi App Store 1.4.1
+# Pruebas de UniFi App Store 1.4.2
 
 ## UCG Fiber físico
 
@@ -40,6 +40,20 @@ Se probaron los tres recorridos del asistente dentro de la máquina virtual, el 
 
 Con el actualizador web de AdGuard deshabilitado, su API autenticada informó de esta restricción y devolvió HTTP 400 al solicitar el cambio de binario. El gestor del proyecto realizó la actualización. Se ensayó también el paso del gestor 1.4.0 al 1.4.1 con los tres perfiles de instalación. Se conservaron los identificadores de los procesos y el estado. Se verificaron la repetición y el retorno a 1.4.0.
 
+En 1.4.2 se repitieron los tres perfiles desde SSH y desde el asistente dentro de la consola. Se comprobó el salto de 1.4.0 a 1.4.2 en cada perfil sin cambiar los procesos. Se volvió a la versión anterior después de repetir el mismo paquete.
+
+El ensayo del ciclo diario utilizó el servicio real de systemd y adelantó la antigüedad del registro de última comprobación en el laboratorio. El reloj del equipo se mantuvo intacto. Se comprobó que la descarga no comenzaba antes de 86 400 segundos de antigüedad, que un archivo incorrecto mantenía el programa anterior y que tras el umbral de reintento de una hora se instalaban los dos binarios nuevos. El ensayo verifica estos límites con registros simulados.
+
+## DNS por Tailscale en 1.4.2
+
+Se reprodujo la diferencia entre las consultas locales de UniFi, las de una LAN y las recibidas por Tailscale. El DNS de prueba del gateway y AdGuard devolvían respuestas distintas para el mismo dominio. El cliente de Tailscale se alojó en otro espacio de red. Se utilizó un controlador privado para las pruebas de registro y de reanudación.
+
+- Se verificó el cambio desde 1.4.1 con los dos servicios en marcha y la opción aún desactivada. El asistente rechazó la activación antes de vincular el nodo y cuando otro proceso usaba el grupo reservado.
+- Tras activar la opción, la LAN y el cliente de Tailscale recibieron la respuesta de AdGuard por UDP y TCP. Una consulta local del sistema siguió llegando al DNS nativo. Se comprobaron también la salida y el acceso a un servicio de la LAN.
+- Se retiró deliberadamente una de las dos reglas en la máquina virtual y se comprobó su recuperación. Se verificaron la segunda activación sin cambios, la pausa y reanudación, el reinicio del servicio y la retirada del filtro.
+- Se reinició la máquina virtual con el mismo disco, identidad de nodo y configuración. Se validaron de nuevo los dos trayectos de DNS, la salida, la retirada y el restablecimiento del anuncio de la LAN. La eliminación del DNS del puerto 53 retiró también la integración remota.
+- Antes de volver a 1.4.1, el control previo detectó el segundo proceso Tailscale del propio laboratorio. Se detuvo ese cliente de prueba, se volvió a la versión anterior y se comprobó desde el cliente que desaparecieron las reglas remotas y se conservó el filtro de la LAN.
+
 ## Prueba de rutas con dos nodos aislados
 
 Se usaron los binarios reales de Tailscale, un controlador Headscale temporal y espacios de red separados para el cliente, el gateway y los destinos. No había salida física a Internet. La pasarela funcionaba en espacio de usuario y el cliente usaba una interfaz TUN.
@@ -64,4 +78,3 @@ El conjunto local no requiere SSH, privilegios administrativos ni acceso a Inter
 ## Límites
 
 Las respuestas de modelos adicionales son simuladas. El arranque en otras familias, las aplicaciones de UniFi ajenas a las comprobaciones anteriores, el rendimiento de larga duración y las futuras actualizaciones de UniFi requieren validación independiente. Se han omitido las direcciones, los dominios y los identificadores de la red utilizada.
-
