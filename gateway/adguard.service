@@ -1,0 +1,26 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=AdGuard Home (UCG Fiber)
+After=network.target ubnt-dpkg-restore.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecCondition=/data/ucg-fiber/current/manage startup adguard
+ExecStartPre=/data/ucg-fiber/current/manage check-lan
+Type=simple
+WorkingDirectory=/data/ucg-fiber/agh
+ExecStart=/data/ucg-fiber/current/AdGuardHome --config /data/ucg-fiber/agh/AdGuardHome.yaml --work-dir /data/ucg-fiber/agh --web-addr 127.0.0.1:13000 --no-check-update
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+MemoryMax=230M
+Environment=GOMEMLIMIT=145MiB
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/data/ucg-fiber/agh
+
+[Install]
+WantedBy=multi-user.target

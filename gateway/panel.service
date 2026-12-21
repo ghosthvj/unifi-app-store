@@ -1,0 +1,21 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=AdGuard HTTPS on trusted LAN
+After=ucgf-adguard.service
+BindsTo=ucgf-panel.socket
+After=ucgf-panel.socket
+Requires=ucgf-adguard.service
+PartOf=ucgf-adguard.service
+JoinsNamespaceOf=ucgf-adguard.service
+[Service]
+Type=simple
+Environment=UCG_WEB_PORT=@HTTP@
+ExecStart=/data/ucg-fiber/current/ucg-helper panel @ADDR@:@HTTPS@ @SOURCE@ /data/ucg-fiber/tls/cert.pem /data/ucg-fiber/tls/key.pem
+MemoryMax=52M
+Environment=GOMEMLIMIT=32MiB
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077

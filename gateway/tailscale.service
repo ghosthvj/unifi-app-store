@@ -1,0 +1,28 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=Tailscale userspace (UCG Fiber)
+After=network.target ubnt-dpkg-restore.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecCondition=/data/ucg-fiber/current/manage startup tailscale
+Type=simple
+WorkingDirectory=/data/ucg-fiber/ts
+ExecStart=/data/ucg-fiber/current/tailscaled --tun=userspace-networking --state=/data/ucg-fiber/ts/tailscaled.state --statedir=/data/ucg-fiber/ts --socket=/run/ucg-fiber/ts.sock --port=0 --no-logs-no-support
+ExecStartPost=/data/ucg-fiber/current/manage ts-policy
+RuntimeDirectory=ucg-fiber
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+MemoryMax=192M
+Environment=GOMEMLIMIT=115MiB
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/data/ucg-fiber/ts /run/ucg-fiber
+
+[Install]
+WantedBy=multi-user.target

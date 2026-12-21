@@ -1,0 +1,197 @@
+"""Reglas de compatibilidad y artefactos fijados. No realiza operaciones remotas."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import ipaddress
+import re
+
+TS = "1.106.6"
+AGH = "v1.0.3"
+OS_VERSION = "6.0.19"
+NETWORK_VERSION = "11.1.61"
+PRIVATE = tuple(map(ipaddress.ip_network, ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]))
+
+
+@dataclass(frozen=True)
+class Platform:
+    agh_arch: str
+    bits: int
+    machine: int
+    agh_digest: str
+    ts_digest: str
+    helper_digest: str
+
+
+PLATFORMS = {
+    "arm64": Platform("arm64", 64, 183,
+        "87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45",
+        "76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28",
+        "97827cb71d365e62fc11728906ed8a511d503faeca1f8b049096aaa57b8ccba5"),
+    "amd64": Platform("amd64", 64, 62,
+        "a0c599480f511178abec1fe1c05a7a7656a9772611618f1968243bd62ccabd2e",
+        "c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7",
+        "4b9e0f57f0b7305178021bed31ab2bf997ae6a8d05394bf031790dfb3450f5d7"),
+    "arm": Platform("armv7", 32, 40,
+        "08616f8bc62a696c9b7fc0514a217fbdfcf6114c194f7e6ce2e009c2367e37b7",
+        "ea9d0c86cc5018233ad4a0669e0ddda5de9b38c97d86782ff59cbfee04d620fc",
+        "c52178e9385003c039ce81809e9d6cd13043352491fc3cdb04fb92f5ed5ef7f6"),
+}
+
+
+def artifacts(arch):
+    target = PLATFORMS[arch]
+    ag = f"AdGuardHome_linux_{target.agh_arch}.tar.gz"
+    ts = f"tailscale_{TS}_{arch}"
+    return {
+        ag: (f"https://github.com/AdguardTeam/AdGuardHome/releases/download/{AGH}/{ag}",
+             target.agh_digest, {"AdGuardHome": "AdGuardHome/AdGuardHome"}),
+        ts + ".tgz": (f"https://pkgs.tailscale.com/stable/{ts}.tgz", target.ts_digest,
+                      {k: f"{ts}/{k}" for k in ("tailscale", "tailscaled")}),
+    }
+
+
+def check_binary(body, arch, name):
+    target = PLATFORMS[arch]
+    header = b"\x7fELF" + bytes([2 if target.bits == 64 else 1, 1])
+    if len(body) < 52 or not body.startswith(header) or int.from_bytes(body[18:20], "little") != target.machine:
+        raise ValueError(f"{name} no es un ejecutable Linux {arch} compatible")
+
+
+def lan(value):
+    a = ipaddress.IPv4Interface(value)
+    if not any(a.network.subnet_of(n) for n in PRIVATE) or a.network.prefixlen > 30:
+        raise ValueError("Se necesita una LAN IPv4 privada con IP y prefijo válidos")
+    if a.ip in (a.network.network_address, a.network.broadcast_address):
+        raise ValueError("La IP debe pertenecer al gateway, sin usar la red ni el broadcast")
+    return a
+
+
+def source(value, address):
+    n = ipaddress.IPv4Network(value, strict=True)
+    if not n.subnet_of(address.network):
+        raise ValueError("El origen debe pertenecer a la LAN indicada")
+    if n.prefixlen < 16:
+        raise ValueError("Acota los clientes a una IP o una red /16 o más específica")
+    if n.prefixlen == 32 and n.network_address in (
+        address.ip, address.network.network_address, address.network.broadcast_address
+    ):
+        raise ValueError("Elige la IP de un cliente, no la del router, red o broadcast")
+    return str(n)
+
+
+def advertised(values):
+    nets = [ipaddress.IPv4Network(v, strict=True) for v in values]
+    if any(n.prefixlen < 16 or not any(n.subnet_of(p) for p in PRIVATE) for n in nets):
+        raise ValueError("Solo se pueden anunciar rutas privadas IPv4 /16 o más específicas")
+    for i, n in enumerate(nets):
+        if any(n.overlaps(other) for other in nets[:i]):
+            raise ValueError("Anuncios duplicados o solapados")
+    return ",".join(map(str, nets))
+
+
+def port(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", str(value)) or not 1024 <= int(value) <= 65535:
+        raise ValueError("El puerto debe estar entre 1024 y 65535")
+    return int(value)
+
+
+def choose_ports(requested, busy, panel):
+    # Reserve manually selected ports first. A conflict with an explicit request
+    # fails visibly, and a conflict with a default uses the first free alternative.
+    selected = [port(p) if p is not None else None for p in requested]
+    explicit = [p for p in selected if p is not None]
+    if len(set(explicit)) != len(explicit):
+        raise ValueError("Los puertos de los servicios deben ser distintos")
+    occupied = set(busy)
+    if occupied.intersection(explicit):
+        raise ValueError(f"Puerto solicitado ocupado: {sorted(occupied.intersection(explicit))}")
+    if not panel and selected[2] is not None:
+        raise ValueError("--panel-port requiere --panel-from")
+    occupied.update(explicit)
+    for i, start in enumerate((1053, 13000, 13443)):
+        if selected[i] is None:
+            for n in range(start, start + 128):
+                if n not in occupied:
+                    selected[i] = n
+                    occupied.add(n)
+                    break
+            else:
+                raise ValueError("No hay puertos libres en el intervalo automático")
+    return tuple(selected)
+
+
+@dataclass
+class Facts:
+    arch: str
+    addresses: dict
+    busy: set
+    existing: bool
+    apps: str = 'both'
+    peer: str = ''
+    link: tuple = ()
+    custom: bool = False
+    zones: dict = field(default_factory=dict)
+    ts_options: bool = False
+    gateway_python: bool = True
+
+    @classmethod
+    def parse(cls, output):
+        lines = output.splitlines()
+        def values(name):
+            return [x.split("=", 1)[1] for x in lines if x.startswith("UCG_" + name + "=")]
+        arch = values("ARCH")
+        if len(arch) != 1 or arch[0] not in PLATFORMS:
+            raise ValueError("No se pudo determinar la arquitectura del gateway")
+        if values("OS") != [OS_VERSION] or values("NETWORK") != [NETWORK_VERSION]:
+            raise ValueError("No se han verificado las dos versiones de UniFi")
+        if values("EXISTS") not in (["0"], ["1"]) or len(values("BUSY")) != 1:
+            raise ValueError("Diagnóstico incompleto")
+        interfaces = {}
+        for record in values("LAN"):
+            dev, raw = record.split(" ", 1)
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", dev):
+                raise ValueError("Interfaz no válida")
+            try:
+                addr = lan(raw)
+            except ValueError:
+                continue
+            interfaces.setdefault(str(addr), []).append(dev)
+        busy = values("BUSY")[0].split()
+        if any(not p.isascii() or not p.isdecimal() or not 1 <= int(p) <= 65535 for p in busy):
+            raise ValueError("Inventario de puertos incorrecto")
+        apps=values("APPS") or ["both"]
+        if len(apps)!=1 or apps[0] not in ("both","adguard","tailscale"):
+            raise ValueError("No se reconoce la selección del gateway")
+        peer=(values("PEER") or [""])[0]
+        if peer:
+            try: peer=str(ipaddress.IPv4Address(peer))
+            except ValueError: peer=""
+        link=tuple((values("LINK") or [""])[0].split())
+        if link and (len(link)!=4 or not all(v in ("yes","unknown") for v in link[:2])):
+            raise ValueError("Comprobación de conectividad incompleta")
+        zones={}
+        for record in values("ZONE"):
+            dev,_,zone=record.partition(" ")
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",dev) or not re.fullmatch(r"UBIOS_(?:LAN|GUEST|CUSTOM[0-9]+)_LOCAL_USER",zone):
+                raise ValueError("No se reconoce la zona local")
+            zones[dev]=zone if dev not in zones else None
+        return cls(arch[0], interfaces, set(map(int,busy)), values("EXISTS") == ["1"],
+                   apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
+                   values("PYTHON") in ([],["1"]))
+
+    def resolve(self, value, host):
+        if value == "auto":
+            found = [lan(k) for k in self.addresses if lan(k).ip == host]
+            if len(found) != 1:
+                raise ValueError("No hay un prefijo LAN único en la IP de gestión. Indica --lan IP/prefijo")
+            value = found[0]
+        if len(self.addresses.get(str(value), [])) != 1:
+            raise ValueError(f"La LAN {value} no está configurada de forma inequívoca en este gateway")
+        return value
+
+
+def validate_lans(addresses):
+    for i, addr in enumerate(addresses):
+        if any(addr.network.overlaps(other.network) for other in addresses[:i]):
+            raise ValueError("Redes LAN duplicadas o solapadas")
+

@@ -1,0 +1,14 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=LAN HTTPS socket for AdGuard Home
+DefaultDependencies=no
+After=network.target
+Before=shutdown.target
+Conflicts=shutdown.target
+[Socket]
+ListenStream=@ADDR@:@HTTPS@
+BindToDevice=@DEV@
+FreeBind=true
+Accept=no
+[Install]
+WantedBy=@DEVICEUNIT@

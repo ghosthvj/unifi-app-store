@@ -1,0 +1,22 @@
+# ucg-fiber-tools v1
+[Unit]
+Description=Scoped LAN DNS for UCG Fiber
+After=network.target ucgf-adguard.service
+StartLimitIntervalSec=0
+PartOf=ucgf-adguard.service
+ConditionPathExists=|/data/ucg-fiber/scope
+ConditionPathExists=|/data/ucg-fiber/lan.json
+
+[Service]
+ExecCondition=/data/ucg-fiber/current/manage startup dns
+Type=simple
+ExecStart=/data/ucg-fiber/current/manage watch
+ExecStopPost=/data/ucg-fiber/current/manage clear
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+UMask=0077
+
+[Install]
+WantedBy=ucgf-adguard.service

@@ -1,0 +1,7 @@
+#!/bin/bash
+# ucg-fiber-tools v1
+set -eu
+# Optional UniFi Common recovery. Do not block unrelated on_boot.d scripts.
+if [[ -x /data/ucg-fiber/current/manage && -f /data/ucg-fiber/enabled ]]; then
+    systemd-run --no-block --unit=ucgf-recover /data/ucg-fiber/current/manage repair
+fi

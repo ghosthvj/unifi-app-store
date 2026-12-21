@@ -1,0 +1,82 @@
+#!/bin/bash
+# Sourced only by manage exercise in a unique, temporary directory.
+# TEST, SOCK, LAN and HOOK are consumed by the parent manager.
+# shellcheck disable=SC2034
+temp_unit() {
+    local file=$1 dst=$2
+    sed -e "/manage startup /d" -e "/manage check-lan/d" -e "s|/data/ucg-fiber|$D|g" -e "s|/run/ucg-fiber|/run/$RDIR|g" \
+        -e "s|RuntimeDirectory=ucg-fiber|RuntimeDirectory=$RDIR|" \
+        -e "s|ucgf-panel.socket|$WEB.socket|g" \
+        -e "s|ucgf-adguard.service|$AG|g" -e "s|^Restart=on-failure|Restart=no|" \
+        "$file" > "$PWD/unit.tmp"
+    if [[ $dst == *.service ]]; then
+        printf '\n[Service]\nPrivateNetwork=yes\nRuntimeMaxSec=170s\nCPUQuota=100%%\nExecStartPre=%s/manage isolated-net\n' "$C" >> "$PWD/unit.tmp"
+        if [[ $dst == "$UNITS/$AG" ]]; then
+            printf 'Environment=SSL_CERT_FILE=%s/origin.pem\n' "$PWD" >> "$PWD/unit.tmp"
+        fi
+    else
+        printf '\n[Unit]\nBindsTo=%s\nAfter=%s\n' "$AG" "$AG" >> "$PWD/unit.tmp"
+    fi
+    install -m 644 "$PWD/unit.tmp" "$dst"
+}
+
+host_snapshot() {
+    ip -4 route show table all | sort | sha256sum
+    ip rule | sha256sum
+    sha256sum /etc/resolv.conf
+    ss -H -lntu | awk '$5 ~ /:53$/ {print $1,$5}' | sort | sha256sum
+}
+exercise() {
+    need nsenter openssl getconf sort
+    [[ -s panel.conf && ! -e address && ! -e /data/ucg-fiber ]] || die 'Se necesita una prueba independiente'
+    [[ $(awk '{print $2}' panel.conf) =~ ^[0-9.]+/32$ ]] || die 'Solo se permite un cliente'
+    [[ -z $(ss -H -lnt 'sport = :13443') ]] || die 'Puerto 13443 ocupado'
+    TEST=1
+    D=$PWD/installed
+    C=$D/current
+    UNITS=/run/systemd/system
+    RDIR=ucgft-${PWD##*.}
+    SOCK=/run/$RDIR/ts.sock
+    AG=$RDIR-adguard.service
+    TS=$RDIR-tailscale.service
+    WEB=$RDIR-panel
+    LAN=$RDIR-dns.service
+    HOOK=$PWD/no-boot
+    local pid ts_pid web_pid unit before
+    before=$(host_snapshot)
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+        -keyout origin.key -out origin.pem -subj '/CN=127.0.0.1' \
+        -addext "subjectAltName=IP:127.0.0.1" -addext 'extendedKeyUsage=serverAuth' 2>/dev/null
+    printf 'MemAvailable inicial (KiB) '
+    awk '/^MemAvailable:/{print $2}' /proc/meminfo
+    trap 'exit 1' INT TERM HUP
+    deploy install
+    trap 'if marked; then uninstall purge; fi' EXIT
+    pid=$(systemctl show -p MainPID --value "$AG")
+    ts_pid=$(systemctl show -p MainPID --value "$TS")
+    web_pid=$(systemctl show -p MainPID --value "$WEB.service")
+    [[ $pid -gt 1 && $ts_pid -gt 1 && $web_pid -gt 1 ]] || die 'Faltan servicios de prueba'
+    [[ $(readlink "/proc/$web_pid/ns/net") == "$(readlink "/proc/$pid/ns/net")" ]] || die 'Panel fuera de la red privada'
+    nsenter -t "$ts_pid" -n -- "$C/manage" isolated-net
+    log "Servicios temporales activos. AdGuard $pid, Tailscale $ts_pid, HTTPS $web_pid"
+    awk -v hz="$(getconf CLK_TCK)" '{ printf "AdGuard CPU hasta comprobación inicial %.2f segundos\n", ($14+$15)/hz }' "/proc/$pid/stat" | tee "$PWD/cpu.log"
+    wc -l "$D"/agh/data/filters/*.txt
+    panel_status
+    log 'Comienza la carga local de 30 s. El panel se retirará automáticamente.'
+    nsenter -t "$pid" -n -- "$C/ucg-helper" bench "$pid" "$(getconf CLK_TCK)" "$PWD/origin.pem" "$PWD/origin.key" | tee "$PWD/bench.log"
+    panel_status
+    log 'Panel disponible 70 segundos para comprobar el acceso'
+    sleep 70
+    ps -o comm=,rss= -p "$pid,$ts_pid,$web_pid" > "$PWD/mem.log"
+    uninstall purge
+    trap - EXIT
+    for unit in "$AG" "$TS" "$WEB.socket" "$WEB.service"; do
+        if [[ -e $UNITS/$unit ]] || systemctl is-active --quiet "$unit"; then die "Queda $unit"; fi
+    done
+    [[ ! -e $D && ! -e /run/$RDIR && -z $(ss -H -lnt 'sport = :13443') ]] || die 'Revisar limpieza'
+    cat "$PWD/cpu.log" "$PWD/bench.log" "$PWD/mem.log"
+    log 'Unidades retiradas, panel cerrado y datos borrados'
+    [[ $(host_snapshot) == "$before" ]] || die 'Varió el estado de red durante la prueba. Revisar.'
+    log 'Rutas, reglas de política, resolv.conf y escuchas en el puerto 53 sin cambios'
+}
+

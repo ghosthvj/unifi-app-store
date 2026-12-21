@@ -1,0 +1,124 @@
+# Instalación y mantenimiento desde Terminal
+
+Ejecuta cada comando en la carpeta descomprimida, en tu ordenador. Cambia las IP de ejemplo por las de tu red. Las opciones generales van antes de la acción. El menú anterior de macOS se conserva en `UCG-Fiber.command` para los ajustes avanzados. Para una instalación sencilla usa `Instalar.command` o `sh instalar.sh`.
+
+## Diagnóstico y selección
+
+```sh
+python3 ucg.py --help
+python3 ucg.py --host 192.168.1.1 doctor
+python3 ucg.py --host 192.168.1.1 --apps adguard trial
+python3 ucg.py --host 192.168.1.1 --apps tailscale plan
+python3 ucg.py --host 192.168.1.1 --apps both trial
+```
+
+Elige una sola instalación. Usa `--apps tailscale` para omitir los binarios, el panel y la contraseña de AdGuard. Usa `--apps adguard` para omitir Tailscale. El valor predeterminado es `both`. `trial --repeat` permite un ensayo aislado de los binarios con servicios activos si queda suficiente memoria. `--ssh-port` y `--identity` permiten indicar otro puerto o una clave local.
+
+## Instalar AdGuard en varias redes
+
+```sh
+python3 ucg.py --host 10.30.0.1 --apps adguard plan \
+  --lan auto --panel-from 10.30.1.34 --extra-lan 172.21.9.33/27 --four-lists
+```
+
+Verifica el resultado y sustituye `plan` por `install` para instalar. La acción `install` de la línea de comandos deja el DNS en el puerto alternativo. Activa el puerto 53 como paso independiente.
+
+```sh
+python3 ucg.py --host 10.30.0.1 lan-preview \
+  --scope 10.30.0.1/23=10.30.0.0/23 --scope 172.21.9.33/27=172.21.9.32/27
+python3 ucg.py --host 10.30.0.1 lan-on \
+  --scope 10.30.0.1/23=10.30.0.0/23 --scope 172.21.9.33/27=172.21.9.32/27
+python3 ucg.py --host 10.30.0.1 status
+```
+
+La parte izquierda de cada alcance es la IP del router con su prefijo real. La derecha selecciona una subred o un único cliente. Para retirar los alcances usa `dns-off`. Esta operación conserva AdGuard, el panel y las reglas de UniFi. Antes de cambiar el DNS de DHCP prueba UDP, TCP, el panel y la resolución desde cada red.
+
+## Probar un equipo y pasar a una LAN
+
+Si quieres ampliar el alcance sin reinstalar, durante la instalación selecciona las LAN en las que escuchará AdGuard, omite `--dns-from` y usa el puerto 53 inicialmente solo para un equipo. El puerto alternativo quedará accesible desde las LAN autorizadas.
+
+```sh
+python3 ucg.py --host 192.168.1.1 --apps adguard install --lan auto --panel-from 192.168.1.20
+python3 ucg.py --host 192.168.1.1 dns-on --lan 192.168.1.1/24 --from 192.168.1.20
+```
+
+Después de verificar ese cliente, cambia el alcance del puerto 53.
+
+```sh
+python3 ucg.py --host 192.168.1.1 dns-off
+python3 ucg.py --host 192.168.1.1 dns-on --lan 192.168.1.1/24 --from 192.168.1.0/24
+```
+
+El modo **solo este ordenador** del asistente también limita el acceso en AdGuard. En ese caso el supervisor rechaza una ampliación a más clientes. Para una instalación definitiva con otros permisos es necesario preparar una instalación nueva. Guarda primero los ajustes, certificados y estado de Tailscale en una copia privada. Actualizar conserva el alcance y la selección originales. Una desinstalación normal conserva los datos y evita sobrescribirlos por accidente.
+
+## Opciones de AdGuard
+
+| Opción | Uso |
+| --- | --- |
+| `--lan auto` | Detectar la red de la IP de gestión. También se puede indicar `IP/prefijo`. |
+| `--extra-lan IP/prefijo` | Añadir otra IP LAN del router. Repetible. |
+| `--panel-from IP` | Permitir el acceso HTTPS desde el cliente indicado. Reserva su dirección. |
+| `--dns-from IP` o `--dns-from red/prefijo` | Limitar los clientes admitidos por AdGuard. Repetible. |
+| `--local-dns` | Mantener solo el DNS de loopback y el panel autorizado. |
+| `--dns-port`, `--web-port` y `--panel-port` | Elegir puertos distintos entre 1024 y 65535. Los valores automáticos comienzan en 1053, 13000 y 13443. |
+| `--upstream IP` o `--upstream https://IP/dns-query` | Elegir servidores externos. Se puede repetir. Por defecto se usa Cloudflare por HTTPS. Evita cualquier reenvío que vuelva al mismo gateway. |
+| `--zone casa.example=192.168.1.20` | Delegar un dominio en un DNS privado independiente. |
+| `--four-lists` | Añadir 1Hosts Lite, OISD Small y Steven Black a AdGuard DNS filter. |
+| `--import-adguard RUTA` | Usar un archivo propio de esquema 35 en YAML o JSON. Alternativa a `--four-lists`. |
+
+**Importación.** Las listas HTTPS de un perfil importado se descargarán desde el propio router. El lector local de YAML necesita PyYAML o Ruby. Se copian ajustes admitidos de filtrado, reescrituras, reglas personales, clientes, caché y retención. El administrador, el DNS de salida, la red y los permisos de escucha se definen en la instalación nueva. No se transfieren contraseñas de la copia, historial, certificados, rutas de archivos ni servidores DHCP. El importador rechaza ajustes incompatibles. Revisa las escrituras en disco si el perfil incluye registro persistente.
+
+## Escucha compartida entre redes
+
+Para conservar un perfil de AdGuard que ya escucha en la IP de gestión y permite clientes de varias redes, añade `--shared-listener` a `lan-preview` y `lan-on`. Incluye primero el alcance de gestión y luego los de las LAN secundarias registradas. El destino interno siempre es la IP principal del propio gateway. No se admiten destinos externos. La vista previa comprueba cada zona y el servicio de destino antes de activar reglas. Una instalación con una integración externa requiere revisar esa integración por separado.
+
+## Tailscale
+
+```sh
+python3 ucg.py --host 192.168.1.1 --apps tailscale install
+python3 ucg.py --host 192.168.1.1 login --hostname gateway-casa
+```
+
+El nodo se registra al aprobar el enlace de la terminal. Si quieres compartir una subred, comprueba los permisos, posibles solapamientos y anuncios de otros equipos. La orden sustituye los anuncios existentes de este nodo.
+
+```sh
+python3 ucg.py --host 192.168.1.1 routes --subnet 192.168.1.0/24 --allow-incoming
+```
+
+Aprueba la red en la [consola de Tailscale](https://login.tailscale.com/admin/machines). `--exit-node` añade la oferta de salida a Internet y también exige `--allow-incoming`. Para retirar anuncios y volver a bloquear el tráfico entrante ejecuta `routes` sin opciones. No grabes los enlaces de autenticación ni la lista de dispositivos personales.
+
+### Opciones de un nodo ya vinculado
+
+La primera orden muestra solo el estado y las preferencias de red. La segunda conserva el nombre si omites `--hostname` y sustituye los anuncios. En este ejemplo permite las conexiones entrantes sin anunciar redes. Ejecuta las órdenes de pausa y reanudación únicamente cuando quieras interrumpir y recuperar la conexión.
+
+```sh
+python3 ucg.py --host 192.168.1.1 ts-info
+python3 ucg.py --host 192.168.1.1 ts-options --hostname gateway-casa --allow-incoming
+python3 ucg.py --host 192.168.1.1 ts-pause
+python3 ucg.py --host 192.168.1.1 ts-resume
+```
+
+Puedes repetir `--subnet` hasta 16 veces y añadir `--exit-node` de forma independiente. Las rutas han de pertenecer a una única LAN reconocida del gateway. Se rechazan prefijos duplicados, solapados o públicos. La aprobación y la política de acceso corresponden al administrador de Tailscale. El cambio se verifica leyendo las preferencias aplicadas. Se conserva la configuración DNS y de rutas de UniFi. Consulta la [referencia de Tailscale](https://tailscale.com/docs/reference/tailscale-cli).
+
+## Mantenimiento y recuperación
+
+| Acción de `python3 ucg.py --host IP` | Efecto |
+| --- | --- |
+| `status` | Revisa servicios, DNS, certificado y Tailscale según corresponda. |
+| `repair` | Recupera desde `/data` en versiones admitidas. Puede reactivar servicios desinstalados que conserven sus datos. |
+| `update` | Instala el paquete verificado de la carpeta manteniendo la selección existente. No gestiona el firmware de UniFi. |
+| `rollback` | Recupera la versión anterior y los ajustes de AdGuard de la instantánea. Se pierden los cambios posteriores a esa copia. |
+| `dns-off` | Retira solo las reglas DNS administradas por el proyecto. |
+| `uninstall` | Detiene los servicios y conserva datos y claves. |
+| `purge --confirm BORRAR` | Elimina los datos, el estado de Tailscale y las configuraciones del proyecto. Es irreversible sin una copia. Evita esta acción salvo que quieras eliminar deliberadamente la instalación. |
+
+Si no carga el panel, comprueba primero la IP reservada del cliente y el certificado con `status`. La acción `panel` abre un túnel de diagnóstico a la interfaz HTTP local. Si el gateway utiliza un puerto interno distinto, indícalo con `--web-port`. Al desinstalar revisa también los dispositivos registrados en Tailscale.
+
+## Carga de laboratorio
+
+La acción `exercise` es exclusiva de equipos sin instalación previa. Requiere cuatro archivos propios de listas con nombres `1.txt`, `24.txt`, `5.txt` y `33.txt`. El panel temporal utiliza el puerto 13443 y solo se permite una IP. Usa una contraseña exclusiva para el ensayo.
+
+```sh
+python3 ucg.py --host 192.168.1.1 exercise --lists listas --lan 192.168.1.1/24 --panel-from 192.168.1.20
+```
+
