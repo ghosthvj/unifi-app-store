@@ -2,7 +2,7 @@
 
 [Guía visual](README.md) · [Tailscale](tailscale.md) · [Mantenimiento](mantenimiento.md) · [Recuperación](recuperacion.md)
 
-**Para una primera prueba**, instala las dos aplicaciones, limita AdGuard a tu ordenador y deja Tailscale sin vincular. Los valores predeterminados sirven para ese recorrido. Si ya sabes qué redes van a usar el DNS, lee el paso 4 antes de confirmar.
+**Para una primera prueba**, instala las dos aplicaciones, limita AdGuard a tu ordenador y deja Tailscale sin vincular. Marca ambas casillas. En los pasos siguientes puedes aceptar las opciones propuestas. Si ya sabes qué redes van a usar el DNS, lee el paso 4 antes de confirmar.
 
 Las capturas muestran una [instalación de laboratorio](README.md). En el ejemplo, el ordenador tiene la IP `10.30.1.34`, el router de esa red tiene la `10.30.0.1` y el de invitados tiene la `172.21.9.33`. Sustituye esas IP por las tuyas.
 
@@ -18,7 +18,9 @@ gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-stor
 
 La terminal puede mostrar la línea en dos renglones. El texto `Mac %` forma parte de la terminal. Cuando aparezca **Comando temporal copiado**, pasa al gateway sin copiar nada más.
 
-![Terminal del Mac tras generar la línea temporal con GitHub CLI](capturas/00-preparar-en-mac.png)
+Si has descargado el ZIP y ya lo has descomprimido en el Mac, también puedes entrar en su carpeta y ejecutar `python3 -IB comando.py --copiar`. Se obtiene la misma línea temporal. Elige solo uno de los dos métodos.
+
+![Terminal del Mac tras generar la línea temporal desde la carpeta del ZIP con GitHub CLI](capturas/00-preparar-en-mac.png)
 
 El comando que se copia es para el **gateway**. Contiene un enlace temporal al ZIP privado. No lo compartas ni lo grabes. Si caduca, genera uno nuevo. Si ya tienes el proyecto, también puedes abrir `Copiar-comando.command`. En Linux, desde la carpeta del proyecto, usa `python3 -IB comando.py`.
 
@@ -28,16 +30,59 @@ Si el proyecto y la versión se hacen públicos, podrás usar [la línea públic
 
 ## 2. Elige las aplicaciones
 
-Pulsa **Intro** para instalar ambas. El valor entre corchetes es el que se usa al pulsar Intro. Escribe `2` para instalar solo AdGuard Home o `3` para instalar solo Tailscale.
+El selector se abre con todas las casillas vacías. Mueve el cursor con **↑** y **↓**, marca o desmarca con **Espacio** y pulsa **Intro** para continuar. La línea **Selección** muestra todo lo que vas a instalar. Mientras estás en esta pantalla puedes salir con `q` e Intro sin descargar las aplicaciones.
 
-Esta es la primera pantalla al usar el comando privado.
+![Selector individual sin ninguna aplicación marcada con el comando privado](capturas/01a-menu-privado.png)
 
-![El script privado ofrece las dos aplicaciones juntas o por separado](capturas/01a-menu-privado.png)
+También puedes escribir el número o el nombre y pulsar Intro. Funciona incluso en una consola sin color ni flechas. Esta tabla parte de una selección vacía.
+
+| Quiero instalar | Escribo y pulso Intro | Para continuar |
+| --- | --- | --- |
+| Solo AdGuard Home | `1` o `adguard` | Compruebo que solo AdGuard esté marcado y pulso Intro |
+| Solo Tailscale | `2` o `tailscale` | Compruebo que solo Tailscale esté marcado y pulso Intro |
+| Las dos | `1,2` | Compruebo las dos casillas y pulso Intro |
+
+![Solo AdGuard Home marcado antes de confirmar la selección](capturas/01b-selector-adguard.png)
+
+![Solo Tailscale marcado con la flecha abajo y la barra espaciadora](capturas/01c-selector-tailscale.png)
+
+![AdGuard Home y Tailscale marcados en el mismo selector](capturas/01d-selector-ambas.png)
+
+Si te equivocas, vuelve a marcar el mismo número para quitarlo. Si pulsas Intro sin elegir nada, el menú espera a que marques al menos una aplicación. La instalación definitiva requiere escribir `INSTALAR` más adelante.
+
+En catálogos grandes, `n` y `p` cambian de página. Escribe `/vpn` para buscar por nombre o categoría, `*` para ver solo las marcadas o `/` para volver a ver todo. Pulsa Intro después de cada comando. Los números y las casillas se conservan al buscar. Cada aplicación nueva empieza sin marcar. En una terminal pequeña, revisa la selección completa con `*` si se acorta la línea de resumen.
+
+<details>
+<summary>Practicar sin conectar al router y recorrer un catálogo de 20 fichas</summary>
+
+Desde una copia del proyecto en macOS o Linux, ejecuta `sh instalar.sh --demo` para ver las aplicaciones disponibles. Necesitas Python 3.9 o posterior. El modo de prueba termina al revisar tu selección.
+
+Para practicar con un catálogo grande, ejecuta esta variante en la misma carpeta.
+
+```sh
+sh instalar.sh --demo 20
+```
+
+La vista previa incluye las dos aplicaciones reales y 18 fichas ficticias. El número de filas por página se adapta al tamaño de la terminal.
+
+![Catálogo de demostración con veinte fichas repartidas en cinco páginas](capturas/01e-catalogo-ampliado.png)
+
+Marca AdGuard Home con Espacio, escribe `/vpn` y pulsa Intro. Tailscale conserva el número 2. Márcalo con Espacio. AdGuard Home se mantiene en el resumen aunque ya no se vea su ficha.
+
+![Resultado de buscar VPN con AdGuard Home y Tailscale aún seleccionados](capturas/01f-busqueda-vpn.png)
+
+Escribe `/` para recuperar el catálogo y `p` para saltar a la última página. Pulsa Intro después de cada comando. Marca la ficha `20`, revisa las marcadas con `*` y pulsa Intro de nuevo para salir del ensayo.
+
+![Vista de las tres casillas seleccionadas en páginas diferentes de la demostración](capturas/01g-revisar-marcadas.png)
+
+Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprueba que la combinación elegida esté admitida antes de iniciar las descargas.
+
+</details>
 
 <details>
 <summary>Qué se vería al usar la futura descarga pública</summary>
 
-En el ensayo de la descarga pública se mostró además el aviso de descarga. Las tres opciones son las mismas. Mientras el repositorio sea privado, sigue los pasos del Mac.
+En el ensayo de la descarga pública se mostró además el aviso de descarga. El selector es el mismo. Mientras el repositorio sea privado, sigue los pasos del Mac.
 
 ![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)
 
@@ -157,7 +202,7 @@ Pulsa **Intro** para dejarlo instalado y pendiente. Puedes recuperarlo en **Conf
 
 Desde el ordenador autorizado, abre la URL HTTPS exacta. La del ejemplo es `https://10.30.0.1:13443/`. Compara la huella SHA-256 del certificado con la que muestra la consola. Al comparar puedes ignorar los dos puntos y el uso de mayúsculas. Si difieren, detente. Después inicia sesión con `admin` y tu clave.
 
-En la pantalla de acceso puedes cambiar el idioma arriba a la derecha. Si ya tenías una cuenta importada, usa sus credenciales.
+En la pantalla de acceso puedes cambiar el idioma arriba a la derecha. Si ya usabas el panel en el router, se mantienen sus credenciales.
 
 ![Acceso al panel de AdGuard Home en español con los dos campos vacíos](capturas/10a-acceso-web.png)
 
@@ -193,5 +238,44 @@ En **Registro de consultas**, busca la IP del ordenador de prueba. Aquí se ven 
 Si el registro está activo y no aparece tu equipo, revisa el DNS que ha recibido, la IP de destino, el alcance elegido y el DNS cifrado. Haz esa comprobación antes de ampliar el cambio.
 
 Si elegiste redes completas y las pruebas salen bien, puedes anunciar a los clientes por DHCP la IP de **su propio gateway** como DNS. Empieza por una red y renueva un cliente. Mantén la WAN y el DNS interno del gateway como estaban. Si habilitaste SSH para esta prueba, ciérralo al terminar.
+
+## Qué hace cada DNS
+
+Elige una red y usa la IP de su gateway. En el ejemplo, la red de gestión usa `10.30.0.1`.
+
+| Desde dónde | Destino de la consulta | Quién contesta |
+| --- | --- | --- |
+| Equipo incluido en el filtrado | IP del gateway de su red, puerto 53 UDP o TCP | AdGuard si las reglas nativas de UniFi dejan pasar la consulta y el filtrado está activo |
+| Equipo de la misma red fuera de la selección | IP del gateway, puerto 53 | El servicio de UniFi, según la política de esa red |
+| Equipo de Tailscale | IP del gateway de gestión, puerto 53 | AdGuard si se activó el DNS remoto, el equipo usa esa IP y tiene acceso a la subred |
+| Comprobación directa desde la LAN de gestión autorizada | Puerto de AdGuard que indica el asistente, normalmente 1053 | AdGuard directamente, si la política local permite llegar a ese puerto |
+| Navegador del equipo administrador | URL HTTPS que muestra el asistente | Panel de AdGuard |
+
+El puerto 53 está ocupado por el servidor de UniFi. El asistente deja ese servidor en funcionamiento y añade una redirección para las consultas seleccionadas. **En DHCP se indica solo la IP del gateway de cada red.** No escribas `:1053` ni el puerto web. La redirección cubre IPv4 con DNS convencional. Un navegador con DNS cifrado o un equipo que consulta otro servidor pueden seguir otro camino.
+
+Cuando AdGuard se detiene o el supervisor detecta un fallo, intenta retirar la redirección. El DNS de UniFi puede volver a responder mientras se recupera AdGuard. En ese intervalo puedes perder el filtrado y las reescrituras de AdGuard. No existe un segundo intento automático en UniFi para cada consulta que agota su tiempo de espera.
+
+Los [nombres guardados en el gateway](https://help.ui.com/hc/en-us/articles/15179064940439-UniFi-DNS-Records-and-Local-Hostnames) y las reescrituras guardadas en AdGuard son configuraciones independientes. Prueba los nombres internos que utilizas antes de cambiar DHCP. Evita que ambos servidores se reenvíen la misma consulta.
+
+### Cómo acotar una pérdida de respuestas
+
+Comprueba primero el bloqueo desde el cliente autorizado. Si el puerto 53 falla, prueba el puerto directo **que muestre tu instalación** desde la LAN de gestión. El puerto puede variar. No abras accesos para esta prueba.
+
+```sh
+dig @10.30.0.1 ucg-block.test A +notcp +time=2 +tries=1 +short
+dig @10.30.0.1 ucg-block.test A +tcp +time=2 +tries=1 +short
+dig @10.30.0.1 -p 1053 ucg-block.test A +notcp +time=2 +tries=1 +short
+dig @10.30.0.1 -p 1053 ucg-block.test A +tcp +time=2 +tries=1 +short
+```
+
+La respuesta de control es `0.0.0.0`. Si funciona en el puerto directo y falla en el 53, comprueba el origen seleccionado, la zona y las reglas de DNS. Si falla por UDP en los dos puertos y TCP sigue funcionando, revisa los límites, la carga y los descartes de red antes de atribuir la causa a la redirección. Un puerto directo inaccesible por la política del gateway no demuestra por sí solo un fallo de AdGuard.
+
+### Límite por IPv4 en AdGuard
+
+En **Ajustes → DNS**, comprueba el límite por segundo y la longitud del prefijo IPv4. En inglés aparecen como **Rate limit** y **Subnet prefix length for IPv4 addresses**. Con `50` y `24`, todos los equipos del mismo bloque IPv4 /24 comparten 50 consultas UDP por segundo. Con `50` y `32`, cada IPv4 tiene su propia cuota. Los equipos que lleguen a AdGuard desde una misma IP seguirán compartiéndola.
+
+En la 1.4.6, una instalación nueva parte de `50` y `32`, incluso si importas las listas de otro AdGuard. Actualizar una instalación existente conserva su ajuste. Con `0`, AdGuard deja de limitar las consultas. Un equipo en bucle puede generar más carga, así que revisa la CPU y la memoria del router. Los controles que restringen el acceso por red siguen vigentes.
+
+El registro de consultas no cuenta todos los paquetes recibidos. [AdGuard limita el tráfico UDP](https://adguard-dns.io/kb/adguard-home/configuration/) y puede descartar consultas sin responder. En la [versión 1.0.3](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.3/internal/dnsforward/config.go) la comprobación de cuota ocurre antes de algunas comprobaciones de acceso. Una consulta que no aparece en el historial puede haber consumido cuota.
 
 [Seguir con Tailscale →](tailscale.md) · [Volver al menú y actualizar →](mantenimiento.md)

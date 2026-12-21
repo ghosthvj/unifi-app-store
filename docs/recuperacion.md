@@ -123,7 +123,7 @@ Selecciona **Volver a la versión anterior** y escribe `VOLVER`. Se reinician lo
 
 ![Avisos de reinicio y restauración de ajustes al volver atrás](capturas/55-volver.png)
 
-En este ensayo, el menú 1.4.5 recuperó la instalación 1.4.4 tras reiniciar la máquina de prueba. La línea **UniFi Gateway** indica la versión que se ha activado.
+En este ensayo, el menú 1.4.6 recuperó la instalación 1.4.4 tras reiniciar la máquina de prueba. La línea **UniFi Gateway** indica la versión que se ha activado.
 
 ![La comprobación confirma la versión 1.4.4 y el bloqueo por UDP y TCP tras volver atrás](capturas/55b-regreso-a-144.png)
 

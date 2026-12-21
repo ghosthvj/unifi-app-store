@@ -86,9 +86,9 @@ Guarda una copia antes de empezar. Usa [el procedimiento de descarga](instalacio
 
 ![Elección de actualización del gestor y aviso de posible reinicio de los servicios](capturas/43-actualizar-gestor.png)
 
-**Al pasar de la 1.4.4 a la 1.4.5 con AdGuard**, cambian las unidades de arranque. El gestor reinicia los servicios afectados. La captura muestra la comprobación de la 1.4.5 tras actualizar una máquina que tenía la 1.4.4.
+**Al pasar de la 1.4.4 a la 1.4.6 con AdGuard**, cambian las unidades de arranque. El gestor reinicia los servicios afectados. La captura muestra la comprobación de la 1.4.6 tras actualizar una máquina que tenía la 1.4.4.
 
-![Activación de la versión 1.4.5 con el bloqueo y las dos redes verificados](capturas/43b-gestor-actualizado.png)
+![Activación de la versión 1.4.6 con el bloqueo y las dos redes verificados](capturas/43b-gestor-actualizado.png)
 
 Accede con la cuenta que tenías. Si ha cambiado la huella del certificado sin que lo esperases, detente y comprueba la instalación antes de introducir credenciales.
 
