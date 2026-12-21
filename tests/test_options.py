@@ -126,10 +126,18 @@ class Settings(unittest.TestCase):
             wait.assert_called_once_with({'state':'Stopped'})
             info.return_value=current(state='Stopped')
             ts.change('ts-resume')
-            self.assertEqual(go.call_args.args[0],'up')
-            self.assertIn('--shields-up=true',go.call_args.args)
-            self.assertIn('--advertise-routes=',go.call_args.args)
+            up_call=go.call_args_list[-2].args
+            self.assertEqual(up_call[0],'up')
+            self.assertIn('--shields-up=true',up_call)
+            self.assertIn('--advertise-routes=',up_call)
+            go.assert_called_with('set','--auto-update=false')
             wait.assert_called_with(current())
+    def test_failed_resume_undoes_partial_connection(self):
+        with patch.object(ts,'info',return_value=current(state='Stopped')),patch.object(ts,'wait') as wait,\
+                patch.object(ts,'ts',side_effect=['',ValueError('set'), '']) as go:
+            with self.assertRaisesRegex(ValueError,'sigue en pausa'):ts.change('ts-resume')
+            go.assert_called_with('down')
+            wait.assert_called_once_with({'state':'Stopped'})
     def test_no_relogin_on_change(self):
         with patch.object(ts,'info',return_value=current()),patch.object(ts,'wait') as wait,patch.object(ts,'ts') as go:
             ts.change('ts-options','','false','true','')

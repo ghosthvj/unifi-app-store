@@ -1,9 +1,11 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.0
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.1
 UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
+
+**Equipo probado** · UCG Fiber ARM64. Se verificaron un reinicio físico, el acceso a través de Site Manager, el DNS de varias redes, el anuncio de una subred y la salida a Internet con otro equipo. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
@@ -19,7 +21,7 @@ Puedes consultar los servicios, reparar el arranque, cambiar las opciones de Tai
 
 ## Instalar con una línea desde Debug o SSH
 
-**Mientras el repositorio sea privado**, el propietario puede generar una línea de un solo uso práctico desde un Mac con GitHub CLI ya conectado. En Terminal ejecuta lo siguiente. El comando definitivo quedará en el portapapeles. No hace falta descargar un ZIP manualmente.
+**Mientras el repositorio sea privado**, el propietario puede generar una línea temporal desde un Mac con GitHub CLI ya conectado. En Terminal ejecuta lo siguiente. El comando para pegar en el router quedará en el portapapeles. El router descargará el ZIP automáticamente.
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
@@ -30,7 +32,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.0/install.sh)
+bash <(curl -q -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.1/install.sh)
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
@@ -50,9 +52,7 @@ Descomprime el ZIP completo. Con SSH temporal activo en la consola, abre `Instal
 
 El gestor consulta los canales estables oficiales cada 24 horas. Si encuentra versiones nuevas, comprueba los archivos y la arquitectura, ensaya la configuración de AdGuard y conserva la versión previa para recuperar el servicio si falla la comprobación de inicio. Hay una interrupción breve cuando se sustituyen los binarios. Una comprobación sin novedades mantiene los procesos en servicio. Si falla la consulta se vuelve a intentar después de una hora. Un cambio de versión principal requiere revisión.
 
-Desde el menú **Actualizar aplicaciones y elegir frecuencia** puedes comprobar sin instalar, instalar ahora, activar el modo diario o pasar a manual. Las listas de AdGuard siguen su propia frecuencia. Para proteger los binarios, el actualizador web de AdGuard se mantiene desactivado. El panel sí permite gestionar listas, reglas, clientes y configuración. Las actualizaciones del instalador y de UniFi OS son independientes.
-
-
+Desde el menú **Actualizar aplicaciones y elegir frecuencia** puedes comprobar sin instalar, instalar ahora, activar el modo diario o pasar a manual. Las listas de AdGuard siguen su propia frecuencia. El gestor desactiva la sustitución del binario desde el panel de AdGuard y la actualización propia de Tailscale. Así mantiene las dos aplicaciones y sus sumas de comprobación en la misma versión. El panel permite gestionar listas, reglas, clientes y configuración. Las actualizaciones del instalador y de UniFi OS son independientes.
 
 ## Elegir las funciones de Tailscale
 
@@ -67,6 +67,15 @@ Con el modo avanzado revisa el resumen antes de aprobar. Para compartir redes o 
 Al ejecutar el asistente de nuevo, entra en **Configuración de Tailscale**. Puedes cambiar el nombre, las entradas, las redes compartidas o la salida, retirar los anuncios o pausar y reanudar el nodo sin desvincularlo. Pausar interrumpe el acceso remoto. Gestiona estos cambios desde la LAN. El menú avanzado requiere Python 3.9 o posterior en el gateway.
 
 Para comprobar la conexión utiliza `tailscale ping nombre-del-gateway` desde otro equipo de la misma cuenta. Una respuesta de diagnóstico no garantiza que tengas permiso para usar un servicio de la LAN. Consulta los [tipos de ping](https://tailscale.com/docs/reference/ping-types) y el [modo de red en espacio de usuario](https://tailscale.com/docs/reference/kernel-vs-userspace-routers).
+
+### Si sustituyes otro router de Tailscale
+
+1. Anota los prefijos aprobados del nodo anterior, su política de acceso y si ofrece salida a Internet. Mantén ese nodo disponible durante la validación. Cada equipo conserva su identidad y sus claves.
+2. En **Opciones avanzadas**, selecciona solo las redes necesarias. El gateway mantiene el DNS y las rutas de UniFi. La aceptación de DNS y rutas de otros nodos, Tailscale SSH y la gestión del cortafuegos por Tailscale quedan desactivadas.
+3. En [Machines](https://login.tailscale.com/admin/machines) abre el menú del gateway. En **Edit subnet routes** marca los prefijos y guarda. En **Edit exit node** permite la salida si la pediste. Revisa también la [caducidad de la clave](https://tailscale.com/docs/features/access-control/key-expiry). Desactivarla evita el vencimiento pero mantiene válido el acceso hasta revocarlo.
+4. En **Estado y diagnóstico** revisa la ruta principal y la aprobación de salida. Si dos equipos ofrecen el mismo prefijo, comprueba [cómo selecciona Tailscale la ruta](https://tailscale.com/docs/features/route-selection). Desde otra red, prueba un servicio de la LAN por su IP real.
+5. Si un cliente utilizaba el nodo de salida anterior, elige el nuevo por su nombre en ese cliente. Comprueba navegación, DNS y acceso local. La aprobación de salida incluye IPv4 e IPv6. Cada protocolo necesita conectividad en el gateway.
+6. Detén el nodo anterior cuando termines las comprobaciones y conserva una forma de volver a arrancarlo. Verifica los clientes de nuevo. Si el equipo anterior tiene arranque automático, puede volver a aparecer tras un reinicio de su servidor.
 
 ## Qué cambia en la red
 
@@ -108,7 +117,9 @@ Los servicios elegidos deben arrancar solos. Comprueba la URL del panel, el DNS 
 
 ### Actualizar este proyecto
 
-Descarga y comprueba la nueva carpeta y ejecuta el asistente. Selecciona Actualizar. Se mantienen los servicios elegidos y los datos. El gestor conserva una versión anterior y una copia de la configuración de AdGuard para volver atrás. El historial y la identidad de Tailscale no forman parte de esa instantánea.
+Ejecuta el comando de la versión nueva y selecciona **Actualizar conservando selección y datos**. Se mantienen los programas elegidos y los datos. La versión 1.4.1 admite actualizar solo el gestor entre versiones compatibles de la serie 1.4 sin reiniciar los servicios. El instalador comprueba que coincidan los binarios, las unidades de arranque, la arquitectura y el programa de red. Si hay otros cambios, reserva una ventana para la interrupción. Un paquete idéntico solo vuelve a comprobar los servicios.
+
+El gestor conserva una versión anterior y una copia de la configuración de AdGuard para volver atrás. El historial y la identidad de Tailscale no forman parte de esa instantánea.
 
 ### Actualizar UniFi
 

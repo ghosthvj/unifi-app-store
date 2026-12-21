@@ -142,10 +142,39 @@ def refresh_manifest(base,names):
     with tmp.open('x') as out:out.write(body)
     tmp.replace(base/'SHA256SUMS')
 
+def menu_only(installed,target):
+    """Only update administration files live. A daemon, unit or network change needs a restart."""
+    old=set(inventory(installed))
+    new=set(inventory(target))
+    if old!=new:return False
+    before=(installed/'versions').read_text()
+    after=(target/'versions').read_text()
+    if versions(before)!=versions(after):return False
+    # Do not let a stale installer silently replace a later management program.
+    prefix=r'^UniFi Gateway (\d+\.\d+\.\d+) · '
+    a,b=(re.match(prefix,v) for v in (before,after))
+    if not a or not b:return False
+    previous,candidate=version(a[1]),version(b[1])
+    if previous[:2]!=(1,4) or candidate[:2]!=(1,4) or candidate<previous:return False
+    management={'abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
+                'ui/ucg.py','ui/instalar.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
+    required={'architecture','components','manage','versions','updates.service','on-boot','abrir'}
+    for app in versions(before):
+        required.update(NAMES[app])
+        required.update({'ucg-helper','adguard.service','dns.service','panel.socket','panel.service','lan.py'}
+                        if app=='adguard' else {'tailscale.service','ts_options.py'})
+    if not required.issubset(old):return False
+    return all(sha(installed/p)==sha(target/p) for p in old-management)
+
 def retain_newer(installed,target):
     """Keep later vendor binaries when updating the installer from a pinned ZIP."""
     a=(installed/'versions').read_text()
     b=(target/'versions').read_text()
+    declared=r'^UniFi Gateway (\d+\.\d+\.\d+) · '
+    source,destination=(re.match(declared,v) for v in (a,b))
+    if source and destination:
+        require(version(destination[1])>=version(source[1]),
+                'El instalador es anterior al instalado. Para volver atrás utiliza el menú de recuperación')
     old=versions(a)
     new=versions(b)
     require(old.keys()==new.keys(),'Las aplicaciones del paquete no coinciden')
@@ -202,17 +231,21 @@ def record(ok,message):
     tmp.write_text(json.dumps(status))
     tmp.replace(D/'last-update.json')
 
-def due(now,entry):
-    if not entry:return True
+def remaining(now,entry):
+    if not isinstance(entry,dict):return 0
     when=entry.get('time')
-    if not isinstance(when,int) or when>now:return True
-    return now-when>=(86400 if entry.get('ok') else 3600)
+    if type(when) is not int or when<0 or when>now or type(entry.get('ok')) is not bool:return 0
+    return max(0,when+(86400 if entry['ok'] else 3600)-int(now))
+
+def due(now,entry):
+    return remaining(now,entry)==0
 
 def last():
     if not (D/'last-update.json').exists():return {}
     try:
         data=json.loads((D/'last-update.json').read_text())
-        if isinstance(data,dict):return data
+        if (isinstance(data,dict) and type(data.get('time')) is int and
+            0<=data['time']<253402300800 and type(data.get('ok')) is bool):return data
     except (ValueError,OSError):pass
     return {}
 
@@ -248,6 +281,11 @@ if __name__=='__main__':
     os.umask(0o077)
     try:
         if sys.argv[1]=='retain':retain_newer(C,Path.cwd())
+        elif sys.argv[1]=='menu-only':
+            print('yes' if menu_only(C,Path.cwd()) else 'no')
+        elif sys.argv[1]=='delay':
+            delay=remaining(time.time(),last())
+            print(min(900,delay) if delay>0 else 60)
         elif sys.argv[1]=='status':
             entry=last()
             if entry:

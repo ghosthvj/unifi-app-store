@@ -225,7 +225,8 @@ ts_policy() {
     # Before registration the daemon discards prefs on restart. After login,
     # preserve the operator's explicit announcements and inbound policy.
     local backend
-    local -a prefs=(--accept-dns=false --accept-routes=false --netfilter-mode=off --ssh=false)
+    # Only the project updater may replace the paired binaries and their manifest.
+    local -a prefs=(--accept-dns=false --accept-routes=false --netfilter-mode=off --ssh=false --auto-update=false)
     for _ in {1..15}; do
         backend=$(state || true)
         case "$backend" in
@@ -315,7 +316,7 @@ show() {
     fi
     check
     if has_ts && [[ -f $C/ts_options.py ]] && command -v python3 >/dev/null; then
-        python3 -IB "$C/ts_options.py" ts-info || log 'No se pudieron leer las preferencias públicas del nodo.'
+        python3 -IB "$C/ts_options.py" report || log 'No se pudieron leer las preferencias públicas del nodo.'
     fi
     if [[ -f $D/autoupdate ]]; then
         log "Actualizaciones cada 24 horas · $(systemctl is-active "$UPD" || true)"
@@ -437,7 +438,7 @@ trial() {
         log 'Respuesta DNS local 192.0.2.123 correcta (UDP/TCP)'
     fi
     if has_ts; then
-        ts set --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false --hostname=ucg-fiber
+        ts set --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false --hostname=ucg-fiber --auto-update=false
         [[ $(state) = NeedsLogin ]] || die 'Se esperaba un nodo nuevo sin autenticar'
     fi
     [[ -z $(ip route show) ]] || die 'Se detectaron rutas en la red temporal'
@@ -596,7 +597,7 @@ restore_previous() {
     fi
 }
 deploy() {
-    local mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated
+    local mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated menu_only=no
     preflight
     [[ -s components && ! -L components ]] || die "Paquete sin selección"
     [[ -s architecture && $(cat architecture) == "$ARCH" ]] || die 'Arquitectura de paquete incorrecta'
@@ -660,6 +661,13 @@ deploy() {
             check
             return
         fi
+        if [[ $TEST = 0 && -f $C/updates.py ]] && command -v python3 >/dev/null; then
+            menu_only=$(python3 -IB ./updates.py menu-only)
+            if [[ $menu_only == yes ]]; then
+                check
+                log 'Solo cambia el gestor. Se mantienen los servicios en ejecución.'
+            fi
+        fi
         baseline=$(connectivity)
         if has_ts; then ts_before=$(state || true); fi
         snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
@@ -667,8 +675,10 @@ deploy() {
         echo "$old" > "$snapshot/previous"
         mv -T "$snapshot" "$D/pending"
         trap 'if [[ $? != 0 ]]; then log "Restaurando versión anterior"; restore_previous "$D/pending"; fi' EXIT
-        halt_pair
-        if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
+        if [[ $menu_only != yes ]]; then
+            halt_pair
+            if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
+        fi
     fi
     rel=$(mktemp -d "$D/rel.XXXXXXXX")
     cp -p architecture components on-boot versions manage SHA256SUMS updates.py updates.service "$rel/"
@@ -678,9 +688,13 @@ deploy() {
     if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
     verify_release "$rel"
     link_release "${rel##*/}"
-    if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
-    touch "$D/enabled"
-    restore_units
+    if [[ $menu_only == yes ]]; then
+        if has_ts; then ts set --auto-update=false; fi
+    else
+        if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
+        touch "$D/enabled"
+        restore_units
+    fi
     check
     if [[ $mode == install && $TEST == 0 ]]; then wait_lists; fi
     if [[ $mode == update ]]; then
@@ -792,7 +806,9 @@ case "${1:-}" in
         sleep 90
         while [[ -f $D/autoupdate && -f $D/enabled && -x $C/manage ]]; do
             "$C/manage" updates-daily || log 'Actualización pendiente de revisión'
-            sleep 900
+            delay=$(python3 -IB "$C/updates.py" delay) || delay=900
+            [[ $delay =~ ^[1-9][0-9]{0,2}$ ]] || delay=900
+            sleep "$delay"
         done ;;
     updates-on)
         lock; platform; check_units
@@ -839,7 +855,8 @@ case "${1:-}" in
         [[ $(state) == NeedsLogin ]] || die 'El nodo ya está asociado o no está listo. Comprueba status.'
         [[ ${2:-ucg-fiber} =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die 'Nombre de nodo no válido'
         ts up --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false \
-            --hostname="${2:-ucg-fiber}" --advertise-exit-node=false --advertise-routes= --timeout=15m ;;
+            --hostname="${2:-ucg-fiber}" --advertise-exit-node=false --advertise-routes= --timeout=15m
+        ts set --auto-update=false ;;
     ts-info)
         need python3
         python3 -IB "$C/ts_options.py" ts-info ;;

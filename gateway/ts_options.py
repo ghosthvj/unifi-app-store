@@ -66,15 +66,47 @@ def public(state,prefs):
     exit_routes=set(raw)&DEFAULTS
     require(not exit_routes or exit_routes==DEFAULTS,'El nodo tiene un anuncio de salida incompleto.')
     routes=checked_networks([s for s in raw if s not in DEFAULTS])
+    connector=prefs.get('AppConnector',{})
     protected=(not prefs['CorpDNS'] and not prefs['RouteAll'] and not prefs['RunSSH'] and
-               prefs.get('NetfilterMode')==0 and not prefs.get('ExitNodeID') and
-               not prefs.get('ExitNodeIP') and not prefs.get('AdvertiseConnector'))
+               type(prefs.get('NetfilterMode')) is int and prefs['NetfilterMode']==0 and
+               not prefs.get('ExitNodeID') and not prefs.get('ExitNodeIP') and
+               not prefs.get('AdvertiseConnector') and isinstance(connector,dict) and
+               connector.get('Advertise',False) is False)
     return dict(state=state, hostname=name, incoming=not prefs['ShieldsUp'],
                 subnets=[str(n) for n in routes], exit_node=bool(exit_routes), protected=protected)
 
 def info():
     status=json.loads(ts('status','--json'))
     return public(status.get('BackendState'),json.loads(ts('debug','prefs')))
+
+def report():
+    """Separate what we advertise from the access seen by this node. Avoid peer data."""
+    status=json.loads(ts('status','--json'))
+    prefs=json.loads(ts('debug','prefs'))
+    cur=public(status.get('BackendState'),prefs)
+    print(json.dumps(cur))
+    if cur['state']!='Running':return
+    node=status.get('Self') or {}
+    if node.get('Online') is not True:
+        print('Conexión al servicio de Tailscale pendiente de confirmar.')
+    if cur['subnets']:
+        primary=set(node.get('PrimaryRoutes') or [])
+        for route in cur['subnets']:
+            role='principal' if route in primary else 'sin confirmar como principal · comprueba aprobación o respaldo'
+            print('Red anunciada ·',route,'·',role)
+    if cur['exit_node']:
+        ok=node.get('ExitNodeOption') is True
+        print('Salida anunciada ·', 'aprobada' if ok else 'pendiente de confirmar en el panel')
+        try:
+            if not run('ip','-6','route','show','default').strip():
+                print('No hay ruta IPv6 predeterminada en la tabla principal. Comprueba la salida IPv6 por separado.')
+        except (OSError,ValueError,sp.SubprocessError):
+            print('Salida IPv6 sin comprobar.')
+    if node.get('KeyExpiry'):
+        print('La clave del nodo tiene fecha de caducidad. Revísala en Tailscale.')
+    if (prefs.get('AutoUpdate') or {}).get('Apply') is True:
+        print('Hay otro actualizador de Tailscale activo. Revisa las preferencias del nodo.')
+    if not cur['protected']:print('Revisa los ajustes externos antes de cambiar las opciones.')
 
 def args_for(name, nets, exit_node, incoming):
     require(not name or re.fullmatch(HOST,name),'Nombre de nodo no válido.')
@@ -107,8 +139,18 @@ def change(action,*args):
         require(old['state']=='Stopped','El nodo no está en pausa.')
         nets=checked_networks(old['subnets'])
         connected(nets)
-        ts('up', *args_for(old['hostname'],nets,old['exit_node'],old['incoming']), '--timeout=35s', timeout=40)
-        wait(dict(old,state='Running'))
+        try:
+            ts('up', *args_for(old['hostname'],nets,old['exit_node'],old['incoming']), '--timeout=35s', timeout=40)
+            # 'up' resets AutoUpdate.Apply to the account default on some clients.
+            ts('set','--auto-update=false')
+            wait(dict(old,state='Running'))
+        except (ValueError,OSError,sp.SubprocessError) as err:
+            try:
+                ts('down')
+                wait({'state':'Stopped'})
+            except (ValueError,OSError,sp.SubprocessError):
+                raise ValueError('Reanudación incompleta. Revisa el estado del nodo y sus anuncios.') from err
+            raise ValueError('No se pudo verificar la reanudación. El nodo sigue en pausa.') from err
         print('Nodo conectado con sus preferencias anteriores.')
         return
     require(action in ('routes','ts-options') and old['state']=='Running','Vincula o reanuda el nodo primero.')
@@ -149,8 +191,10 @@ def change(action,*args):
     print('Opciones de Tailscale verificadas.')
 
 if __name__=='__main__':
-    try:change(*sys.argv[1:])
-    except (ValueError,OSError,sp.SubprocessError,KeyError,TypeError) as exc:
+    try:
+        if sys.argv[1:]==['report']:report()
+        else:change(*sys.argv[1:])
+    except (ValueError,OSError,sp.SubprocessError,KeyError,TypeError,AttributeError) as exc:
         sys.exit('Tailscale · '+(str(exc) if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError)
                                  else 'No se pudo confirmar la configuración.'))
 

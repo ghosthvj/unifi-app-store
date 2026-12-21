@@ -4,7 +4,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1
-echo 'UniFi App Store 1.4.0   ·   AdGuard Home y Tailscale'
+echo 'UniFi App Store 1.4.1   ·   AdGuard Home y Tailscale'
 echo 'Para UniFi OS 6.0.19 y Network 11.1.61. Abrir el menú no modifica el router.'
 echo 'La gestión requiere SSH. El panel HTTPS directo funciona con SSH cerrado.'
 python3 -c 'import sys; sys.exit(sys.version_info < (3,9))' || { echo 'Hace falta Python 3.9 o posterior.'; exit 1; }
