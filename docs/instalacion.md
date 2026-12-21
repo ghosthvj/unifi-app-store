@@ -10,11 +10,15 @@ Las capturas muestran una [instalación de laboratorio](README.md). En el ejempl
 
 1. Revisa [los requisitos del gateway](../COMPATIBILIDAD.md). Esta versión está preparada para UniFi OS **6.0.19** y UniFi Network **11.1.61** local. Guarda una copia de UniFi, apunta el DNS que usas y asegúrate de poder entrar al router por su IP.
 2. En UniFi Network abre **Dispositivos**, selecciona el **gateway** y abre **Ajustes → Debug**. También puedes usar SSH local como administrador. Lee el aviso de garantía y las [indicaciones de Ubiquiti](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
-3. **Mientras el repositorio sea privado**, genera el comando en el Mac con [GitHub CLI](https://cli.github.com/) conectado a una cuenta con acceso al borrador. Ejecuta esta línea en Terminal del **Mac**.
+3. **Mientras el repositorio sea privado**, genera el comando en el Mac con [GitHub CLI](https://cli.github.com/) conectado a una cuenta con acceso al borrador. Copia el siguiente bloque en Terminal del **Mac** y pulsa Intro una sola vez.
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
 ```
+
+La terminal puede mostrar la línea en dos renglones. El texto `Mac %` forma parte de la terminal. Cuando aparezca **Comando temporal copiado**, pasa al gateway sin copiar nada más.
+
+![Terminal del Mac tras generar la línea temporal con GitHub CLI](capturas/00-preparar-en-mac.png)
 
 El comando que se copia es para el **gateway**. Contiene un enlace temporal al ZIP privado. No lo compartas ni lo grabes. Si caduca, genera uno nuevo. Si ya tienes el proyecto, también puedes abrir `Copiar-comando.command`. En Linux, desde la carpeta del proyecto, usa `python3 -IB comando.py`.
 
@@ -26,7 +30,18 @@ Si el proyecto y la versión se hacen públicos, podrás usar [la línea públic
 
 Pulsa **Intro** para instalar ambas. El valor entre corchetes es el que se usa al pulsar Intro. Escribe `2` para instalar solo AdGuard Home o `3` para instalar solo Tailscale.
 
-![La primera pregunta ofrece las dos aplicaciones juntas o por separado](capturas/01-aplicaciones.png)
+Esta es la primera pantalla al usar el comando privado.
+
+![El script privado ofrece las dos aplicaciones juntas o por separado](capturas/01a-menu-privado.png)
+
+<details>
+<summary>Qué se vería al usar la futura descarga pública</summary>
+
+En el ensayo de la descarga pública se mostró además el aviso de descarga. Las tres opciones son las mismas. Mientras el repositorio sea privado, sigue los pasos del Mac.
+
+![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)
+
+</details>
 
 <details>
 <summary>Qué cambia con una sola aplicación</summary>

@@ -29,10 +29,11 @@ Elige **Estado y diagnóstico**. Las opciones dependen de las aplicaciones insta
 
 ## Cómo leer las capturas
 
-Cada imagen muestra la salida de una sesión interactiva real del script en un equipo virtual desechable. El texto explica qué se escribió después de cada pregunta. Al pulsar **Intro** se selecciona el valor entre corchetes. La barra superior identifica el laboratorio y queda fuera del programa.
+Las capturas del gateway proceden de sesiones interactivas reales del script en equipos virtuales desechables. La captura del Mac muestra el generador real con un portapapeles de prueba para evitar guardar el enlace privado. El texto explica qué se escribió después de cada pregunta. Al pulsar **Intro** se selecciona el valor entre corchetes. La barra superior identifica el laboratorio y queda fuera del programa.
 
 - Se reprodujo el terminal con xterm.js a 92 columnas y se recortó cada captura al tramo relevante. Se ocultaron la contraseña, la huella y los enlaces privados. Las imágenes se pueden abrir a tamaño completo en [capturas](capturas/).
-- Las direcciones, nombres y filtros son de prueba. Se simularon los datos del gateway y las descargas HTTPS en una red aislada. Para probar los recorridos con autorización se dirigió el inicio de sesión de Tailscale a un servidor Headscale de laboratorio.
+- El comando del Mac descargó desde GitHub el generador y obtuvo el enlace temporal. Se comprobó que la descarga real del ZIP privado coincidía byte por byte con el paquete de prueba.
+- Las direcciones, nombres y filtros del gateway son de prueba. Se simularon los datos del gateway y las descargas HTTPS en una red aislada. Para probar los recorridos con autorización se dirigió el inicio de sesión de Tailscale a un servidor Headscale de laboratorio.
 - Por eso aparece `Linux amd64` junto al modelo simulado y la conexión a Site Manager puede figurar como **sin confirmar**. En tu consola real revisa [Site Manager](https://unifi.ui.com/). Detente si falla el acceso o cambia la conectividad.
 - El UCG Fiber físico se comprobó hasta la 1.4.4. El reinicio físico se probó con la 1.4.0. Las pruebas de la 1.4.5, los fallos forzados y los cambios de firmware simulados se describen en [Resultados y límites](../PRUEBAS.md).
 
