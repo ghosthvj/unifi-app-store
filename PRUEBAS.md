@@ -1,4 +1,33 @@
-# Pruebas de UniFi App Store 1.4.3
+# Pruebas de UniFi App Store 1.4.4
+
+## Recuperar una actualización interrumpida
+
+En la 1.4.3 se reprodujo un fallo de recuperación al conservar el enlace temporal justo antes de cambiar de versión. Las aplicaciones respondían, pero el menú podía indicar que se había recuperado la instalación anterior aunque se hubiera seleccionado la candidata. La 1.4.4 valida el enlace, comprueba el destino final y guarda el estado de recuperación hasta completar las verificaciones.
+
+| Entorno de laboratorio | Resultado comprobado |
+| --- | --- |
+| Tres momentos de una interrupción | Se reprodujo el estado de los archivos antes de preparar el enlace, con el enlace temporal creado y tras cambiar el enlace activo. Se recuperó el directorio original en los tres casos desde el menú 1.4.4 y también desde una descarga 1.4.4 sobre una instalación 1.4.3. |
+| Mismo disco virtual en cinco arranques | Se instaló 1.4.3, se añadió una regla y una reescritura mediante la interfaz HTTPS y se actualizó a 1.4.4. Se volvió a crear el estado de una actualización incompleta con ambos programas reales. Después de arrancar se reparó con el asistente nuevo, se comprobó el retorno a 1.4.3 y se actualizó otra vez. |
+| Repetición y retirada | Con 1.4.4 se comprobó la segunda ejecución, la desinstalación conservando los datos, el arranque sin servicios tras desinstalar y la reactivación con un arranque posterior. Se validaron la contraseña, el certificado, las listas, la regla y la reescritura por UDP y TCP desde dos redes. |
+| Archivos ajenos | Se pusieron un directorio, un archivo, un enlace roto y dos enlaces no reconocidos en el lugar reservado para la transición. La reparación se detuvo sin cambiar esos objetos ni reiniciar servicios. |
+
+Los cortes se simularon preparando los estados de disco en una máquina virtual aislada. El cambio del identificador de arranque se verificó en cada ciclo. El ensayo no mide los efectos de un fallo eléctrico sobre el almacenamiento físico.
+
+Si se interrumpe una actualización del gestor anterior, pega el comando de la versión nueva, elige **Reparar** y confirma con `REPARAR`. Elige después **Estado y diagnóstico**. Compara los servicios y la versión, comprueba el panel y el DNS, y vuelve a actualizar cuando la instalación esté operativa.
+
+## Recorrido de usuario en 1.4.4
+
+Se ejecutaron de nuevo los tres modos de instalación desde una terminal interactiva. El asistente recibió una respuesta solo al aparecer la pregunta correspondiente. En total se cubrieron 27 escenarios, con 179 ejecuciones y 507 respuestas. Se comprobaron los códigos de salida esperados, incluidos los rechazos deliberados. Se ensayaron los dos comandos de descarga contra un servidor HTTPS de laboratorio. Para los casos de vinculación se usó un controlador privado de prueba.
+
+En otro ensayo se conectaron dos máquinas virtuales independientes por un enlace privado, sin tarjeta de red física. La primera ejecutó el gestor, AdGuard y el nodo de Tailscale. La segunda fue el cliente. Se mantuvo actividad durante el paso de 1.4.3 a 1.4.4.
+
+| Momento | Resultado |
+| --- | --- |
+| Antes | Se comprobó el DNS filtrado por UDP y TCP, el acceso a un servicio de la LAN y el uso de una salida simulada. |
+| Durante | Se recibieron las 68 respuestas DNS, 18 respuestas web y 18 respuestas UDP de prueba. Los procesos de los servicios conservaron sus identificadores. |
+| Después | Se repitió el comando y se detectó el mismo paquete. Tras volver a arrancar las dos máquinas con sus discos originales se conservó la identidad de cada nodo. Se esperó a que el cliente recuperase la ruta y se repitieron con éxito las comprobaciones de tráfico. |
+
+Para repetir la comprobación en otra red, usa un cliente externo que tenga acceso autorizado. Asegúrate de que la dirección consultada se alcanza por Tailscale, prueba un servicio conocido por IP y contrasta una consulta bloqueada con otra permitida en el registro de AdGuard. Si has activado la salida, selecciónala también en el cliente y comprueba su conexión a Internet. Repite las comprobaciones tras reiniciar. En Site Manager abre la aplicación Network y verifica las sedes antes y después.
 
 ## Recorrido de usuario en 1.4.3
 
@@ -16,6 +45,10 @@ Se arrancaron máquinas desechables x86-64 sin salida a Internet y con datos de 
 | Puertos alternativos | Con 1053, 13000 y 13443 ocupados se eligieron 1054, 13001 y 13444. Se probó pasar de 1.4.2 a 1.4.3 con los servicios activos, ejecutar de nuevo, rechazar un instalador antiguo y volver a 1.4.2 desde el menú. |
 | Tailscale | Además de la prueba sin vincular con el ZIP original, se usó una copia de laboratorio que dirigía los dos comandos de conexión a un Headscale aislado. Se aprobó la vinculación sencilla y avanzada, la subred y la salida. Se probaron la pausa, reanudación, cambio de nombre, retirada de rutas y filtrado DNS remoto. |
 | Protección de datos existentes | Se detuvo antes de instalar con un directorio ajeno, una unidad ajena, otra instancia de Tailscale, almacenamiento insuficiente, versión incompatible o ausencia de una LAN de gestión. |
+
+Además, se probaron dos terminales intentando instalar simultáneamente. Solo una llegó a instalar, se generó una sola cuenta y la otra se detuvo. La exclusión de operaciones simultáneas también protegió la retirada del DNS. Con una instalación en uso se ensayaron siete errores de descarga y dos consultas de actualización con el servidor de versiones sin servicio. Se conservó el acceso a la instalación y la siguiente comprobación se completó.
+
+Se detuvo voluntariamente AdGuard en la máquina virtual dos veces. Un servidor de prueba en el puerto nativo respondió a ambas redes por UDP y TCP mientras AdGuard estuvo parado. Al iniciarlo de nuevo, el filtrado se recuperó y Tailscale conservó su proceso. Se ensayaron también la retirada y la reactivación de las reglas desde el menú.
 
 ### Memoria y límite de consultas
 
@@ -41,6 +74,8 @@ Después se instaló **1.4.0** desde la consola del gateway con el ZIP privado. 
 | Relevo | Con el nodo anterior apagado, un Mac comprobó la ruta principal, una descarga HTTPS de 512 KiB por la salida IPv4 del Fiber, los contadores de tráfico entre ambos, una consulta UDP externa y el acceso local directo. Después se restauraron las preferencias del Mac. |
 | DNS remoto en 1.4.2 | Se confirmó que las consultas remotas por el puerto 53 no aplicaban el filtro. Tras activar la opción desde el menú, se comprobaron una respuesta permitida, el bloqueo y cuatro reescrituras por UDP y TCP a través de Tailscale. La resolución propia del sistema se conservó. |
 | Observación durante el cambio | En 56 rondas hubo una ronda sin respuesta DNS UDP y otra sin respuesta del panel. La siguiente ronda de cada sonda fue correcta. En las 90 rondas inmediatas de seguimiento se obtuvieron todas las respuestas esperadas. |
+
+Se ejecutó en el Fiber el comando generado desde el ZIP privado 1.4.3. Se probó el estado, el cambio de gestor de 1.4.2 a 1.4.3, el menú local y la segunda ejecución. Se conservaron los procesos, la configuración, los filtros, el certificado, la identidad y las rutas. Durante 115 rondas el bloqueo por UDP y TCP, el panel y el puerto local de UniFi respondieron en todas. Una consulta pública no se validó en el cliente, aunque el servidor la registró sin error. Después se comprobaron de nuevo las cuatro reescrituras, el bloqueo y la resolución por Tailscale. Site Manager mostró las tres sedes en línea y dos enlaces SD-WAN conectados.
 
 El firmware físico se mantuvo intacto. Las pruebas de IPv6 se realizan en un entorno separado. El acceso a un servicio real desde otra red física y el rendimiento de una salida bajo carga dependen también del proveedor de Internet y de las reglas de la cuenta.
 

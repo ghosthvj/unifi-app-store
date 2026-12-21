@@ -634,10 +634,25 @@ remove_units() {
     if [[ $TEST = 0 ]] && owned "$HOOK"; then rm -f "$HOOK"; fi
     systemctl daemon-reload
 }
+check_switch_slot() {
+    local candidate
+    [[ -e $D/.next || -L $D/.next ]] || return 0
+    [[ -L $D/.next ]] || die 'Hay un archivo ajeno en .next. Se conserva sin cambios.'
+    candidate=$(readlink "$D/.next")
+    [[ $candidate =~ ^rel\.[a-zA-Z0-9]+$ &&
+       -d $D/$candidate && ! -L $D/$candidate &&
+       -f $D/$candidate/SHA256SUMS && ! -L $D/$candidate/SHA256SUMS ]] &&
+        owned "$D/$candidate/manage" || die 'Enlace de actualización desconocido. Revisa .next.'
+}
 link_release() {
-    [[ $1 =~ ^rel\.[a-zA-Z0-9]+$ && -d $D/$1 ]] || die 'Versión no válida'
-    ln -s "$1" "$D/.next"
+    [[ $1 =~ ^rel\.[a-zA-Z0-9]+$ && -d $D/$1 && ! -L $D/$1 ]] || die 'Versión no válida'
+    # A power loss can leave .next pointing to a directory. Never let ln
+    # follow that link and create an entry inside the candidate release.
+    check_switch_slot
+    if [[ -L $D/.next ]]; then rm -- "$D/.next"; fi
+    ln -sT "$1" "$D/.next"
     mv -Tf "$D/.next" "$C"
+    [[ -L $C && $(readlink "$C") == "$1" ]] || die 'La versión activa no coincide con la solicitada'
 }
 verify_release() {
     (cd "$1"; sha256sum --quiet -c SHA256SUMS)
@@ -661,7 +676,12 @@ wait_lists() {
     die 'Descarga de listas incompleta. Revisa las URL y la salida a Internet del router'
 }
 restore_previous() {
-    local prev backup=${1:-$D} failed
+    local prev backup=${1:-$D} failed staged='' fallback='' finished
+    check_switch_slot
+    if [[ $backup == "$D/pending" && -L $D/.next ]]; then
+        staged=$(readlink "$D/.next")
+        if [[ -f $D/previous ]]; then fallback=$(cat "$D/previous"); fi
+    fi
     prev=$(cat "$backup/previous")
     [[ $prev =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'No hay versión anterior'
     [[ ( $APPS == tailscale || -f $backup/before.yaml ) && ! -L $D/$prev ]] || die 'Copia de respaldo incompleta'
@@ -681,9 +701,20 @@ restore_previous() {
     fi
     restore_units
     check
-    rm -f "$backup/previous" "$backup/before.yaml"
-    if [[ $backup == "$D/pending" ]]; then rm -f "$backup/ts.state"; fi
-    if [[ $backup == "$D/pending" ]]; then rmdir "$backup"; fi
+    if [[ $backup == "$D/pending" ]]; then
+        # Commit the recovery before discarding any of its evidence. A
+        # second interruption must never leave a half-empty pending folder.
+        finished=$(mktemp -d "$D/snapshot.XXXXXXXX")
+        mv -T "$backup" "$finished"
+        rm -f "$finished/previous" "$finished/before.yaml" "$finished/ts.state"
+        rmdir "$finished"
+        if [[ $staged =~ ^rel\.[a-zA-Z0-9]+$ && $staged != "$prev" && $staged != "$failed" &&
+              $staged != "$fallback" && ! -L $D/$staged ]] && owned "$D/$staged/manage"; then
+            rm -r -- "${D:?}/${staged:?}"
+        fi
+    else
+        rm -f "$backup/previous" "$backup/before.yaml"
+    fi
     if [[ $failed != "$prev" && $failed =~ ^rel\.[a-zA-Z0-9]+$ && ! -L $D/$failed && -f $D/$failed/SHA256SUMS ]]; then
         rm -r -- "${D:?}/${failed:?}"
     fi
@@ -745,6 +776,7 @@ deploy() {
         [[ $old =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'Instalación no reconocida'
         [[ -z ${2:-} || $2 == "$old" ]] || die 'Otra actualización está en curso'
         [[ ! -e $D/pending ]] || die 'Una actualización anterior se interrumpió. Usa repair'
+        check_switch_slot
         verify_release "$C"
         if command -v python3 >/dev/null; then
             python3 -IB ./updates.py retain
@@ -928,6 +960,7 @@ case "${1:-}" in
     status) show ;;
     repair)
         lock; preflight; marked || die 'No existe estado previo'
+        check_switch_slot
         check_addresses "$D"
         if [[ -s $D/pending/previous ]]; then
             log 'Recuperando la actualización interrumpida'

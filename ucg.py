@@ -25,7 +25,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.3"
+VERSION = "1.4.4"
 generated_password = None
 COMPONENTS = ("both", "adguard", "tailscale")
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
@@ -347,8 +347,9 @@ def execute(ssh, action, args=(), data=None):
             raise ValueError('Respuesta del nodo no reconocida')
         advertised(obj['subnets'])
         return obj
-    if action in ("uninstall", "purge"):
-        # Also works after a power cut before the release symlink was created.
+    if action in ("repair", "uninstall", "purge"):
+        # A fresh installer must be able to repair an interrupted older
+        # release with the recovery logic that came in the verified ZIP.
         cmd = ["bash", "-s", "--", action]
         data = (GATEWAY / "manage").read_bytes()
     if action == "doctor":
