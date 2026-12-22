@@ -21,7 +21,7 @@ Instalar.command Copiar-comando.command comando.py install.sh instalar.sh instal
 gateway/local.service examples/resumen.py gateway/__init__.py gateway/manage gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py gateway/tsdns.py gateway/tsdns.service
 helper/main.go helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
 tools/crear_paquete.py
-tests/test_catalog.py tests/test_extensions.py tests/test_compat.py tests/test_continuidad.py tests/test_diagnostics.py tests/test_menu.py tests/test_options.py tests/test_panel_access.py tests/test_pack.py tests/test_profiles.py tests/test_recovery.py tests/test_router.py tests/test_tsdns.py tests/test_ucg.py tests/test_uso.py tests/test_wizard.py
+tests/test_catalog.py tests/test_extensions.py tests/test_compat.py tests/test_continuidad.py tests/test_diagnostics.py tests/test_menu.py tests/test_options.py tests/test_panel_access.py tests/test_pack.py tests/test_profiles.py tests/test_recorrido.py tests/test_recovery.py tests/test_router.py tests/test_tsdns.py tests/test_ucg.py tests/test_uso.py tests/test_wizard.py
 """.split()
 EXECUTABLE = set("""
 Copiar-comando.command Instalar.command UCG-Fiber.command comando.py gateway/abrir gateway/manage gateway/on-boot

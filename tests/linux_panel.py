@@ -3,6 +3,7 @@ import contextlib
 import http.server
 import os
 import platform
+import shutil
 from pathlib import Path
 import socket
 import subprocess as sp
@@ -66,7 +67,11 @@ def main():
         panel.D = base = Path(d)
         (base/'current').mkdir()
         arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[platform.machine()]
-        (base/'current/ucg-helper').symlink_to(ROOT/'helper'/('ucg-'+arch))
+        # After dropping capabilities, the child may be unable to traverse the
+        # runner's home. Stage only the three required files inside the fixture.
+        shutil.copy(ROOT/'helper'/('ucg-'+arch),base/'current/ucg-helper')
+        for name in ('compat.py','panel_access.py'):
+            shutil.copyfile(ROOT/name,base/name)
         ns = {i:peer(stack, i, clients) for i,clients in [(0,[2,3,4]), (10,[2,3]), (20,[2])]}
         server = stack.enter_context(http.server.ThreadingHTTPServer(('127.0.0.1',13000),Upstream))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -85,6 +90,7 @@ def main():
             child = '''
 import os,sys
 from pathlib import Path
+sys.path.insert(0,sys.argv[1])
 import panel_access
 panel_access.D=Path(sys.argv[1])
 os.dup2(int(sys.argv[2]),3)
@@ -92,8 +98,8 @@ os.set_inheritable(3,True)
 os.environ.update(LISTEN_PID=str(os.getpid()),LISTEN_FDS='1')
 panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key')
 '''
-            with sp.Popen(['setpriv','--bounding-set=-all','--no-new-privs','python3','-EsB','-c',
-                           child,d,str(master.fileno())],pass_fds=[master.fileno()],cwd=ROOT) as p:
+            with sp.Popen(['setpriv','--bounding-set=-all','--no-new-privs',sys.executable,'-IB','-c',
+                           child,d,str(master.fileno())],pass_fds=[master.fileno()],cwd=base) as p:
                 try:
                     for _ in range(100):
                         if p.poll() is not None:

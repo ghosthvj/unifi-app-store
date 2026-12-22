@@ -44,10 +44,10 @@ jobs:
       - name: Asistente, catálogo, configuración, actualizaciones y recuperación
         run: python3 -EB -m unittest discover -s tests -v
       - name: Panel HTTPS · seis clientes y tres redes aisladas
-        if: matrix.python != '3.9'
+        if: "!cancelled() && matrix.python != '3.9'"
         run: sudo -n unshare --net --pid --fork --mount-proc /usr/bin/python3 -IB tests/linux_panel.py
       - name: AdGuard y Tailscale · solos y juntos, sin red ni cuentas
-        if: matrix.python != '3.9'
+        if: "!cancelled() && matrix.python != '3.9'"
         run: python3 -IB ci/servicios.py
 
   mac:
