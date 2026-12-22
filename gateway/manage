@@ -594,6 +594,23 @@ tsdns_wait() {
     done
     tsdns_status
 }
+tsdns_after_change() {
+    # The supervisor withdraws its rules while paused. A reconnected node
+    # can become reachable several seconds before its next health check.
+    [[ -f $D/tsdns.json && $1 != ts-pause ]] || return 0
+    local routed
+    routed=$(ts_dns routed) || return 1
+    if [[ $routed == no ]]; then
+        log 'Remote DNS filtering is inactive without the management subnet.'
+        return 0
+    fi
+    [[ $routed == yes ]] || return 1
+    log 'Checking remote DNS filtering. This can take a few seconds.'
+    if ! tsdns_wait; then
+        log 'Tailscale settings were saved. Remote DNS filtering is unconfirmed.'
+        return 1
+    fi
+}
 wait_connected() {
     local i
     for i in {1..30}; do
@@ -1368,7 +1385,8 @@ case "${1:-}" in
     routes|ts-options|ts-pause|ts-resume)
         lock; platform
         need python3
-        python3 -IB "$C/ts_options.py" "$@" ;;
+        python3 -IB "$C/ts_options.py" "$@"
+        tsdns_after_change "$1" ;;
     dns-on) lock; platform; lan_on "$2=$3" ;;
     dns-off) lock; dns_off ;;
     watch) watch ;;

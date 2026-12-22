@@ -1166,11 +1166,14 @@ def tailscale(run,facts,host,existing=False):
 
 
 def remote_dns(run):
-    note('Only for Tailscale clients querying port 53 on the gateway management IP.')
-    note('Check the subnet in Tailscale first. Tailnet and UniFi DNS settings stay unchanged.')
+    note('Filters queries to the gateway LAN IP on port 53. Approve its subnet first.')
+    note('Using an exit node? In Tailscale DNS, edit that IP and select “Use with exit node”.')
+    note('This account-wide setting is separate. The installer leaves it unchanged.',tone='muted')
     choice_id=choice('Tailscale DNS with AdGuard',[
         'Check status','Enable filtering over Tailscale','Remove this filter','Back without saving'])
     if choice_id==4:return
+    next_page()
+    heading('Tailscale DNS with AdGuard')
     if choice_id==1:
         run('tsdns-status')
         return

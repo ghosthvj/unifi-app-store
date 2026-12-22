@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -185,6 +186,58 @@ class RemoteDNS(unittest.TestCase):
                         current(state='Stopped'),current(incoming=True,subnets=['10.24.2.0/23'])]):
             for _ in range(3):m.main('routed')
         self.assertEqual(self.out.getvalue().split(),['yes','no','no'])
+
+    def run_after_change(self, action, route='yes', ready=3, configured=True):
+        if configured:
+            m.FILE.write_text(json.dumps(self.obj))
+        manage=Path(m.__file__).with_name('manage').read_text()
+        script=manage.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""
+D=$1
+ROUTED=$3
+READY=$4
+ATTEMPTS=0
+sleep(){ :; }
+systemctl(){ [[ $1 == is-active ]]; }
+ts_dns(){
+    case $1 in
+        routed) echo "$ROUTED" ;;
+        verify)
+            ATTEMPTS=$((ATTEMPTS+1))
+            echo "$ATTEMPTS" >> "$D/checks"
+            [[ $ATTEMPTS -ge $READY ]] ;;
+        *) return 1 ;;
+    esac
+}
+tsdns_after_change "$2"
+"""
+        return subprocess.run(['bash','-c',script,'test',str(self.d),action,route,str(ready)],
+                              capture_output=True,text=True,timeout=5)
+
+    def test_resume_waits_for_dns_rules(self):
+        for action in ('ts-resume','ts-options','routes'):
+            with self.subTest(action=action):
+                result=self.run_after_change(action)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual((self.d/'checks').read_text().split(),['1','2','3'])
+                (self.d/'checks').unlink()
+
+    def test_pause_no_opt_in_or_withdrawal_skip_dns_wait(self):
+        for action,route,configured in [('ts-resume','yes',False),('ts-pause','yes',True),
+                                       ('routes','no',True),('ts-options','no',True)]:
+            result=self.run_after_change(action,route,configured=configured)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertFalse((self.d/'checks').exists())
+
+    def test_resume_does_not_report_success_when_dns_is_missing(self):
+        result=self.run_after_change('ts-resume',ready=100)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('filtering is unconfirmed',result.stdout)
+        self.assertTrue(m.FILE.exists())
+
+    def test_unknown_route_state_fails_closed(self):
+        result=self.run_after_change('ts-options','unknown')
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.d/'checks').exists())
 
     def test_unchanged_on_partial_failure_and_recovery(self):
         m.FILE.write_text(json.dumps(self.obj))

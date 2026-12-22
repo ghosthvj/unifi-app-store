@@ -43,4 +43,8 @@ To stop sharing, withdraw routes and block incoming connections. **Pause** disco
 
 With both apps installed, **Tailscale → Tailscale DNS with AdGuard** can filter traffic sent to port 53 of the management IPv4 address. This requires an advertised non-guest management LAN covered by AdGuard, a supported local NAT chain, a free process group and the required kernel support. The manager checks those conditions. This option leaves the tailnet’s DNS selection unchanged.
 
-Choose **Check status** first. After enabling, query `ucg-block.test` from a remote client and inspect the AdGuard query log. To undo, choose **Remove this filter**. Tailscale may restart briefly.
+1. Choose **Check status**, then **Enable filtering over Tailscale**. Tailscale may restart briefly.
+2. In [Tailscale DNS](https://login.tailscale.com/admin/dns), check that clients use the gateway LAN IP. If clients should keep using it through an exit node, edit that nameserver and select **Use with exit node**. This affects the whole tailnet. Confirm that the address is reachable through every exit node you use. The installer never changes this setting.
+3. From an authorized client, check that `ucg-block.test` resolves to `0.0.0.0` and that a public site loads. Repeat with the exit node selected. Check the AdGuard query log.
+
+After resuming or restoring the management subnet, wait for the UDP and TCP checks to finish. Filtering can be briefly unavailable during reconnection. **Remove this filter** removes the gateway integration only. [How Tailscale chooses DNS with exit nodes](https://tailscale.com/docs/reference/dns-in-tailscale#nameservers-and-exit-nodes).

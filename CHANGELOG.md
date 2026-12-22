@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.24](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.24) · 2026-12-22
+
+**Check remote DNS after Tailscale reconnects · Pre-release**
+
+- Wait for both AdGuard DNS rules after resuming Tailscale or restoring the management subnet. Report unverified filtering separately from a successful connection.
+- Skip the wait when paused, when the subnet is withdrawn or when remote filtering is off.
+- Explain the optional **Use with exit node** setting in the Tailscale menu and guide. The installer leaves account DNS settings unchanged.
+
 ## [1.4.23](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.23) · 2026-12-22
 
 **Keep the AdGuard dashboard running when adding Tailscale · Pre-release**
