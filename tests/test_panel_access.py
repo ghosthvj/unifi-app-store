@@ -64,6 +64,16 @@ class Access(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 panel.selection(raw,[A,B])
 
+    def test_all_local_excludes_unknown_and_checks_interfaces(self):
+        self.f.addresses['10.99.0.1/24']=['wan0']
+        policy=panel.encode(self.f,A,'local')
+        self.assertEqual(panel.origins(policy),'10.73.0.0/24,10.73.10.0/24,10.73.20.0/24')
+        with patch.object(panel.sp,'check_output',return_value=REPORT):
+            self.assertEqual(panel.validate_live(A,policy),'br0')
+            with self.assertRaises(ValueError):panel.validate_live(A,policy.replace('br20','wan0'))
+        with patch('builtins.input',return_value='all'):
+            self.assertEqual(w.panel_prompt(self.f,A,current=OLD),'local')
+
     def test_detected_devices(self):
         with patch("builtins.input",side_effect=["?", "E3", "1, E2"]):
             result=w.panel_prompt(self.f,A,current=OLD)

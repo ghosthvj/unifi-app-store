@@ -119,6 +119,9 @@ class Transaction(unittest.TestCase):
         for name in updates.NAMES[app]:
             (base/name).write_text('#!/bin/sh\nexit 0\n')
             (base/name).chmod(0o700)
+        extra_files={'adguard':['ucg-helper','adguard.service','dns.service','panel.service','panel.socket','lan.py'],
+                     'tailscale':['tailscale.service','ts_options.py']}
+        for f in extra_files[app]:(base/f).write_text('fixture')
         if extra:
             for f in ('tsdns.service','tsdns.py'):
                 shutil.copyfile(ucg.GATEWAY/f,base/f)
@@ -148,6 +151,7 @@ class Transaction(unittest.TestCase):
 D=$1/data
 C=$D/current
 UNITS=$1/units
+HOOK=$1/hook
 ARCH=arm64
 MODE=$2
 preflight(){ :; }
@@ -162,6 +166,10 @@ restore_units(){
 }
 check(){ echo "check $APPS" >>"$D/events"; }
 python3(){
+    if [[ $3 == without ]]; then
+        "$PY" -IBc 'import sys;from pathlib import Path;sys.path.insert(0,str(Path.cwd()/"ui"));sys.path.insert(0,str(Path.cwd()));import updates;updates.without_app(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]))' "$C" "$4" "$5"
+        return
+    fi
     [[ $1 == -IB && $2 == ./updates.py && $3 == extend ]] || return 42
     "$PY" -IBc 'import sys;from pathlib import Path;sys.path.insert(0,str(Path.cwd()/"ui"));sys.path.insert(0,str(Path.cwd()));import updates;updates.extend(Path(sys.argv[1]),Path.cwd(),Path(sys.argv[2]))' "$C" "$4"
 }
@@ -178,9 +186,32 @@ mv(){
 }
 sha256sum(){ command shasum -a 256 -c SHA256SUMS >/dev/null; }
 """
-        body+='\nif [[ $MODE == repair ]]; then undo_addition; else load_apps "$PWD"; add_application; fi\n'
+        body+='\nif [[ $MODE == remove-* ]]; then load_apps "$C"; remove_app "${MODE#remove-}" both; elif [[ $MODE == cleanup ]]; then load_apps "$C"; uninstall purge; elif [[ $MODE == repair ]]; then undo_addition; else load_apps "$PWD"; add_application; fi\n'
         return sp.run(['bash','-c',body,'test',str(self.root),mode],env={'PY':sys.executable},
                       cwd=self.incoming,capture_output=True,text=True,timeout=20)
+
+    def test_remove_adguard_only(self):
+        self.remove_single('tailscale')
+
+    def test_remove_tailscale_only(self):
+        self.remove_single('adguard')
+
+    def remove_single(self,keep):
+        app=self.prepare(keep)
+        result=self.execute('success')
+        self.assertEqual(result.returncode,0,result.stderr)
+        result=self.execute('remove-'+app)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual((self.current/'components').read_text().strip(),keep)
+        self.assertEqual(self.original.read_text(),'keep original settings\n')
+        files=updates.inventory(self.current)
+        self.assertNotIn('tsdns.py',files)
+        self.assertNotIn(updates.NAMES[app][0],files)
+        self.assertFalse((self.data/('ts' if app=='tailscale' else 'agh')).exists())
+        self.assertFalse((self.data/'pending').exists())
+        result=self.execute('cleanup')
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertFalse(self.data.exists())
 
     def test_adguard_then_tailscale(self):
         self.success('adguard')

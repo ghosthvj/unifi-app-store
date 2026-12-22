@@ -18,12 +18,39 @@ class Native(unittest.TestCase):
     def test_debug_does_not_assume_client(self):
         before=facts()
         before.peer=''
-        with patch.object(router.w,'ask',side_effect=['1.1.1.1','10.24.0.1','10.24.1.43']):
+        with patch.object(router.w,'ask') as ask:
             self.assertEqual(router.select_admin(before),'10.24.0.1')
-            self.assertEqual(before.peer,'10.24.1.43')
-    def test_reject_guest(self):
+            ask.assert_not_called()
+            self.assertEqual(before.peer,'')
+    def test_guest_cannot_be_primary(self):
         before=facts();before.peer='172.30.0.18'
-        with self.assertRaises(ValueError):router.select_admin(before)
+        self.assertEqual(router.select_admin(before),'10.24.0.1')
+    def test_network_change_keeps_primary_unchecked(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(ucg,'execute') as cmd:
+            base=Path(d)
+            (base/'address').write_text('10.24.0.1/23')
+            (base/'extra-lans').write_text('172.30.0.17/28')
+            (base/'lan.json').write_text(json.dumps([dict(addr='10.24.0.1/23',src='10.24.0.0/23',
+                                                       dev='br0',zone='UBIOS_LAN_LOCAL_USER')]))
+            with patch('builtins.input',side_effect=['2','cancel']):router.edit_dns()
+            cmd.assert_not_called()
+            with patch('builtins.input',side_effect=['2','APPLY']):router.edit_dns()
+            self.assertEqual(cmd.call_args.args[1],'edit-dns')
+            self.assertEqual(cmd.call_args.args[2][1:],('172.30.0.17/28=172.30.0.16/28',))
+
+    def test_delete_requires_exact_confirmation(self):
+        f=facts()
+        f.remove_one=True
+        for action in ['remove-app','purge']:
+            for answer in ['','yes','delete','DELETE']:
+                run=Mock()
+                with patch.object(router.w,'maintenance_choice',return_value=('Delete',action,'')), \
+                     patch('builtins.input',side_effect=(['2'] if action=='remove-app' else [])+[answer]), \
+                     patch.object(ucg,'execute') as cmd:
+                    router.w.maintenance([],run,f,'10.24.0.1')
+                    self.assertEqual(cmd.called,action=='remove-app' and answer=='DELETE')
+                    self.assertEqual(run.called,action=='purge' and answer=='DELETE')
+
     def test_local_transport(self):
         self.assertEqual(ucg.transport([],['echo','a b']),['echo','a b'])
         self.assertEqual(ucg.transport(['ssh','example'],['echo','a b']),['ssh','example',"echo 'a b'"])

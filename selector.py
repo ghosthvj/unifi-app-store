@@ -342,3 +342,65 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
                 picker.update(command,size)
             except ValueError as exc:
                 message = str(exc)
+
+
+def network_picker(labels, ink, *, initial=None):
+    """Return selected zero-based indices, 'advanced' or None (cancel)."""
+    if not labels:
+        raise ValueError('No eligible networks found')
+    all_ids = set(range(len(labels)))
+    chosen = all_ids.copy() if initial is None else set(initial)
+    focus = 0
+    message = ''
+    previous = None
+    with keyboard() as fd:
+        while True:
+            width, height = shutil.get_terminal_size((80, 24))
+            size = max(1, height - 7)
+            start = max(0, focus - 1) // size * size
+            rows = []
+            for i in [0, *range(start + 1, min(start + size, len(labels)) + 1)]:
+                active = chosen == all_ids if i == 0 else i - 1 in chosen
+                mark = '[x]' if active else '[-]' if i == 0 and chosen else '[ ]'
+                label = f'All networks ({len(chosen)}/{len(labels)})' if i == 0 else f'{i:2}  {labels[i-1]}'
+                line = (' > ' if i == focus else '   ') + mark + '  ' + label
+                rows.append(ink(fit(line, max(10, width - 2)), 'accent' if i == focus else 'green' if active else 'muted'))
+            hint = 'Up/Down: move   Space: toggle   Enter: continue' if fd is not None else 'Enter: keep   Or enter numbers, e.g. 1,3'
+            rows += [ink('  '+hint,'muted'),ink('  a: advanced   q: cancel' if initial is None else '  q: cancel','muted')]
+            if message:
+                rows.append(ink('  '+message,'gold'))
+            if previous and previous == (width, height) and count + 1 < height:
+                print(f'\r\033[{count}A\033[J',end='')
+            print('\n'.join(rows))
+            prompt = ink('  Networks > ','accent')
+            if fd is None:
+                command = input(prompt).strip().lower()
+            else:
+                print(prompt,end='',flush=True)
+                command = read_command(fd,max(8,min(70,width-16)))
+                previous, count = (width,height), len(rows)
+            message = ''
+            if command in ('UP','DOWN'):
+                focus = (focus + (1 if command=='DOWN' else -1)) % (len(labels)+1)
+                continue
+            if command == 'SPACE':
+                if focus:
+                    chosen.symmetric_difference_update([focus-1])
+                else:
+                    chosen = set() if chosen == all_ids else all_ids.copy()
+                continue
+            if fd is not None: print()
+            previous = None
+            if command in ('q','quit'): return None
+            if command == 'a' and initial is None: return 'advanced'
+            if command == 'all':
+                chosen = all_ids.copy()
+            elif command:
+                parts = [s.strip() for s in command.split(',')]
+                if len(set(parts)) != len(parts) or not set(parts) <= {str(i+1) for i in all_ids}:
+                    message = 'Choose network numbers without duplicates.'
+                    continue
+                chosen = {int(s)-1 for s in parts}
+            if 1 <= len(chosen) <= 16:
+                return sorted(chosen)
+            message = 'Select 1 to 16 networks.'

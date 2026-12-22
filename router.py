@@ -5,6 +5,7 @@ import argparse
 import getpass
 import hashlib
 import ipaddress as ip
+import json
 import os
 from pathlib import Path
 import secrets
@@ -24,32 +25,15 @@ D=Path('/data/ucg-fiber')
 OFFLINE=D/'current'/'open'
 
 def select_admin(facts):
-    """Debug has no reliable IP of the browser. Do not silently use the whole subnet."""
-    guest='UBIOS_GUEST_LOCAL_USER'
-    if not any(facts.zones[facts.addresses[str(a)][0]]!=guest for a in w.eligible_lans(facts)):
-        raise ValueError('No unique management LAN for the dashboard. Check UniFi interfaces and zones.')
-    proposed=facts.peer
-    while True:
-        raw=proposed or w.ask('Local IP of the computer that will access the AdGuard dashboard')
-        try:
-            client=ip.IPv4Address(raw)
-            choices=[ucg.lan(k) for k in facts.addresses if client in ucg.lan(k).network]
-            if len(choices)!=1:raise ValueError()
-            addr=choices[0]
-            ucg.source(raw,addr)
-            host=str(addr.ip)
-            w.networks(facts,host)
-        except ValueError:
-            w.note('Choose a device on a management LAN detected by the gateway.',tone='gold')
-            proposed=''
-            continue
-        if facts.zones[facts.addresses[str(addr)][0]]==guest:
-            msg='Guest devices cannot access the dashboard. Choose a management IP.'
-            if proposed:raise ValueError(msg)
-            w.note(msg,tone='gold')
-            continue
-        facts.peer=str(client)
-        return host
+    """Select the gateway address, independent of the browser and DNS selection."""
+    candidates=w.panel_access.available(facts)
+    if not candidates:
+        raise ValueError('No unique management LAN for the dashboard.')
+    def priority(a):
+        dev=facts.addresses[str(a)][0]
+        return (dev!='br0',facts.zones[dev]!='UBIOS_LAN_LOCAL_USER',int(a.ip))
+    return str(min(candidates,key=priority).ip)
+
 
 def local_host(facts):
     if facts.existing and (D/'address').is_file():
@@ -113,18 +97,60 @@ def reenable(facts,run):
     admitted=[]
     if (D/'allowed-dns').exists():
         admitted=[ip.IPv4Network(raw) for raw in (D/'allowed-dns').read_text().split()]
-    scopes=['--shared-listener']
+    scopes=[]
     for net in endpoints:
         matches=[n for n in admitted if n.subnet_of(net.network)] if admitted else [net.network]
+        if not matches and net==endpoints[0]:continue
         if len(matches)!=1:
             raise ValueError('Multiple exceptions or a missing network source. Check the scopes with lan-preview.')
         scopes.append(str(net)+'='+ucg.source(str(matches[0]),net))
+    if not scopes:raise ValueError('No configured DNS sources')
+    if scopes[0].startswith(str(endpoints[0])+'='):scopes.insert(0,'--shared-listener')
     ucg.execute([],'lan-preview',scopes)
     if w.ask('Type ENABLE to activate these sources and ports')=='ENABLE':
         apply_dns(scopes,facts,run)
 
+def edit_dns():
+    """Only offer networks already authorized by the AdGuard configuration."""
+    raw=(D/'lan.json').read_bytes()
+    rows=json.loads(raw)
+    w.validate_dns(rows)
+    primary=ucg.lan((D/'address').read_text().strip())
+    nets=[primary]
+    if (D/'extra-lans').exists():
+        nets.extend(ucg.lan(a) for a in (D/'extra-lans').read_text().split())
+    ucg.validate_lans(nets)
+    admitted=[str(a.network) for a in nets]
+    if (D/'allowed-dns').exists():
+        admitted=(D/'allowed-dns').read_text().split()
+    entries=[f'{a}={n}' for a in nets for n in admitted if ip.IPv4Network(n).subnet_of(a.network)]
+    current=[r['addr']+'='+r['src'] for r in rows]
+    if not set(current)<=set(entries) or len({e.split('=')[0] for e in entries})!=len(entries):
+        raise ValueError('Custom DNS sources detected. Check the original configuration.')
+    w.note('Choose which configured sources use AdGuard on port 53. Other networks keep UniFi DNS.')
+    chosen=w.selector.network_picker([v.split('=')[1] for v in entries],w.ink,
+                                     initial=[entries.index(v) for v in current])
+    if chosen is None:return
+    scopes=[entries[i] for i in chosen]
+    if set(current)==set(scopes):
+        w.note('No DNS changes.')
+        return
+    if 'target' in rows[0]:
+        if not scopes[0].startswith(str(primary)+'='):
+            raise ValueError('This older shared listener requires the management network.')
+        scopes.insert(0,'--shared-listener')
+    w.note('DNS may briefly use the native resolver. Dashboard access and DHCP stay unchanged.',tone='gold')
+    if w.ask('Type APPLY to change DNS filtering')=='APPLY':
+        ucg.execute([],'edit-dns',(hashlib.sha256(raw).hexdigest(),*scopes))
+
+
 def maintenance(run,facts,host,installed):
     dns_setup=None
+    manager=D/'current/manage'
+    commands=manager.read_text() if manager.is_file() else ''
+    facts.remove_one='remove-app) lock;' in commands and (D/'enabled').is_file()
+    facts.edit_dns=('edit-dns) lock;' in commands and (D/'lan.json').is_file() and (D/'enabled').is_file())
+    if facts.edit_dns:dns_setup=edit_dns
     if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()
             and not (D/'scope').exists() and not (D/'lan.json').exists()):
         dns_setup=lambda:reenable(facts,run)
@@ -157,16 +183,11 @@ def wizard(installed=False,add=False):
         apps=w.choose_addition(facts)
         if apps is None:return
         w.note('Keeping '+w.REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
-    first_heading=False
-    if not w.REGISTRY.has(apps,'adguard'):
-        host=local_host(facts)
-    else:
-        if not facts.peer:
-            first_heading=True
-            w.app_heading(apps,'adguard')
-            w.note('Check the network settings on your computer for its IP.',tone='muted')
+    if w.REGISTRY.has(apps,'adguard'):
         host=select_admin(facts)
-    plan=w.configure(apps,facts,host,first_heading=first_heading)
+    else:
+        host=local_host(facts)
+    plan=w.configure(apps,facts,host)
     if plan is None:return
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)

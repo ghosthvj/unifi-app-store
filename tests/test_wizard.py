@@ -138,7 +138,7 @@ class Wizard(unittest.TestCase):
 
     def test_dns_rollback_if_upstream_blocked(self):
         with patch.object(ucg,'execute') as ssh,patch.object(w,'probe'),patch.object(w,'check_domain',side_effect=TimeoutError):
-            with self.assertRaises(TimeoutError):w.enable_dns([],HOST,['test'],facts(),facts)
+            with self.assertRaises(TimeoutError):w.enable_dns([],HOST,['10.30.0.1/23=10.30.0.0/23'],facts(),facts)
             self.assertEqual(ssh.call_args,call([],'dns-off'))
 
     def test_empty_or_blocked_address(self):
@@ -227,24 +227,24 @@ class GuidedSetup(unittest.TestCase):
 
     def test_enter_once_per_app(self):
         p=self.prepare('both',['',''])
-        self.assertEqual(p.scopes,['10.30.0.1/23=10.30.1.34/32'])
-        self.assertEqual(p.options,['--lan','10.30.0.1/23','--panel-from','10.30.1.34','--dns-from','10.30.1.34'])
+        self.assertEqual(p.scopes,['10.30.0.1/23=10.30.0.0/23','172.21.9.33/27=172.21.9.32/27'])
+        self.assertEqual(p.options[2:4],['--panel-from','local'])
         self.assertEqual(p.link_name,'unifi-gateway')
         self.assertIsNone(p.advanced)
         text=self.out.getvalue()
         self.assertRegex(text,r'AdGuard Home +App 1 of 2')
         self.assertRegex(text,r'Tailscale +App 2 of 2')
         self.assertLess(text.index('AdGuard Home'),text.index('Tailscale'))
-        for extra in ('br22','172.21.9.33','Allow incoming','Share any','Network numbers','E1, E2'):
+        for extra in ('Allow incoming','Share any','Network numbers','E1, E2'):
             self.assertNotIn(extra,text)
         run=Mock()
         p.link(run,facts())
         run.assert_called_once_with('login','--hostname','unifi-gateway')
 
-    def test_only_adguard_network_does_not_open_panel_to_network(self):
+    def test_dns_subset_does_not_restrict_panel(self):
         p=self.prepare('adguard',['2'])
-        self.assertEqual(p.scopes,['10.30.0.1/23=10.30.0.0/23'])
-        self.assertEqual(p.options,['--lan','10.30.0.1/23','--panel-from','10.30.1.34'])
+        self.assertEqual(p.scopes,['172.21.9.33/27=172.21.9.32/27'])
+        self.assertEqual(p.options,['--lan','10.30.0.1/23','--panel-from','local','--extra-lan','172.21.9.33/27','--dns-from','172.21.9.32/27'])
         self.assertIn('App setup',self.out.getvalue())
         self.assertNotIn('Tailscale',self.out.getvalue())
 
@@ -258,14 +258,14 @@ class GuidedSetup(unittest.TestCase):
         self.assertNotIn('AdGuard',self.out.getvalue())
 
     def test_advanced_multi_network_with_private_panel(self):
-        p=self.prepare('adguard',['3','3','2,1',''])
+        p=self.prepare('adguard',['a','3','2,1',''])
         self.assertEqual(len(p.scopes),2)
         self.assertIn('--extra-lan',p.options)
         self.assertEqual(p.options[p.options.index('--panel-from')+1],'10.30.1.34')
         self.assertIn('AdGuard Home · Advanced',self.out.getvalue())
 
     def test_advanced_panel_and_local_dns(self):
-        p=self.prepare('adguard',['3','4','1'])
+        p=self.prepare('adguard',['a','4','1'])
         self.assertIn('--local-dns',p.options)
         self.assertIn('10.30.0.0/23',p.options)
         self.assertFalse(p.scopes)
@@ -273,7 +273,7 @@ class GuidedSetup(unittest.TestCase):
     def test_large_lan_cannot_be_enabled_by_mistake(self):
         f=facts()
         f.addresses={'10.30.0.1/15':['br0']}
-        p=self.prepare('adguard',['2',''],f)
+        p=self.prepare('adguard',['2','1',''],f)
         self.assertEqual(p.scopes,['10.30.0.1/15=10.30.1.34/32'])
 
     def test_advanced_proposal_is_inert_until_accepted(self):

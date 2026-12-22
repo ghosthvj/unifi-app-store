@@ -21,13 +21,13 @@ class Interactive(unittest.TestCase):
         redirect.__enter__()
         self.addCleanup(redirect.__exit__,None,None,None)
 
-    def test_guest_debug_can_correct_it(self):
+    def test_debug_picks_management_without_input(self):
         f=facts()
         f.peer=''
-        with patch('builtins.input',side_effect=['172.30.0.19','10.24.0.20']):
+        with patch('builtins.input') as prompt:
             self.assertEqual(router.select_admin(f),HOST)
-        self.assertEqual(f.peer,'10.24.0.20')
-        self.assertIn('Guest devices',self.log.getvalue())
+        prompt.assert_not_called()
+        self.assertEqual(f.peer,'')
 
     def test_rollback_follows_current_and_keeps_working_directory(self):
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)), \

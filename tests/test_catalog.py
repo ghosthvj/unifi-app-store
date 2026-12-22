@@ -212,6 +212,24 @@ class Catalog(unittest.TestCase):
             os.close(slave)
             os.close(master)
 
+    def test_network_picker_terminal_keys(self):
+        import termios
+        for keys, expected in [(b'\n',[0,1,2]),(b'\x1b[B \n',[1,2]),
+                               (b' \n\x1b[A \n',[2]),(b'  \n',[0,1,2]),(b'q\n',None)]:
+            master,slave=os.openpty()
+            try:
+                with os.fdopen(os.dup(slave),'r') as reader,patch.object(selector.sys,'stdin',reader), \
+                     patch.dict(os.environ,{'TERM':'xterm'},clear=True),redirect_stdout(Terminal()) as out:
+                    original=termios.tcgetattr(slave)
+                    os.write(master,keys+b'INSTALL\n')
+                    self.assertEqual(selector.network_picker(['Main','IoT','Guest'],w.ink),expected)
+                    self.assertIn('All networks (3/3)',out.getvalue())
+                    self.assertEqual(reader.readline(),'INSTALL\n')
+                    self.assertEqual(original,termios.tcgetattr(slave))
+            finally:
+                os.close(slave)
+                os.close(master)
+
     def test_arrow_keys_end_to_end_and_next_input(self):
         import termios
         master,slave=os.openpty()

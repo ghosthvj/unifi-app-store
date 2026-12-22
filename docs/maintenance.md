@@ -27,9 +27,19 @@ Menu numbers depend on the installed apps and active features. Choose by label.
 - **AdGuard Home filters** update separately. Use the update control on the dashboard’s DNS blocklists page. Use the gateway menu to update the AdGuard binary.
 - **Remove DNS rules from port 53** restores the native DNS path for local clients. Re-enable the saved scope with **Enable DNS for configured networks** after verifying it.
 
+## Change DNS networks
+
+Open **Change AdGuard DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Press Enter, check the selection and type `APPLY`. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
+
+## Remove an app
+
+- **Uninstall and keep data** stops the managed services. Use **Repair** to restore them.
+- **Delete one app and its data** appears when multiple apps are installed. Select one app and type `DELETE`. This removes its active data and disables rollback. Other apps and separate backups remain.
+- **Delete all installed apps and their data** removes the manager, services and local data after `DELETE`. Back up first. Removing Tailscale does not delete the entry in the Tailscale admin console.
+
 ## Change dashboard access
 
-Select **AdGuard dashboard access**. Enter a network number, an IPv4 address or `?` to show detected devices. Combine entries with commas, for example `1,E3`. Press Enter to keep existing access. Review the proposed sources before confirming.
+Select **AdGuard dashboard access**. Enter `all` to include eligible LANs that UniFi allows, including guest networks. To restrict access, enter a network number, an IPv4 address or `?` to show detected devices. Combine entries with commas, for example `1,E3`. Press Enter to keep existing access. Review the proposed sources before confirming.
 
 ![Dashboard access selection using example networks and detected devices](screenshots/access.png)
 

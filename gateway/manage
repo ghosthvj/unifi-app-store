@@ -1068,6 +1068,92 @@ deploy() {
         if [[ ${rel##*/} != "$old" && ! $rel -ef $C ]]; then rm -r -- "$rel"; fi
     done
 }
+edit_dns() {
+    local digest=$1 saved
+    shift
+    platform
+    check_units
+    marked && has_ag && [[ ! -e $D/pending && ! -e $D/site-dns && -f $D/enabled &&
+        -s $D/lan.json && ! -L $D/lan.json && ! -e $D/scope &&
+        $(sha256sum "$D/lan.json" | cut -d' ' -f1) == "$digest" ]] || die 'DNS settings changed. Reopen the menu.'
+    [[ ! -f $D/tsdns.json ]] || die 'Remove the Tailscale DNS integration first, then re-enable it after checking the LAN.'
+    verify_release "$C"
+    multi_dns verify
+    saved=$(mktemp "$D/.lan-old.XXXXXXXX")
+    cp -p "$D/lan.json" "$saved"
+    trap 'if [[ $? != 0 ]]; then
+        systemctl stop "$LAN"
+        clear_rules
+        mv -f "$saved" "$D/lan.json"
+        systemctl start "$LAN"
+        wait_rules
+        log "Previous DNS networks restored"
+    fi' EXIT
+    systemctl stop "$LAN"
+    clear_rules
+    multi_dns replace "$@"
+    systemctl start "$LAN"
+    wait_rules
+    trap - EXIT
+    rm -- "$saved"
+}
+finish_removal() {
+    local app rel old unit path done_dir
+    app=$(cat "$D/pending/removal")
+    rel=$(cat "$D/pending/candidate")
+    old=$(cat "$D/pending/original")
+    [[ $rel =~ ^rel\.[A-Za-z0-9]+$ && $old =~ ^rel\.[A-Za-z0-9]+$ && $old != "$rel" &&
+       ! -L $D/$rel && ! -L $D/$old &&
+       ( $(readlink "$C") == "$old" || $(readlink "$C") == "$rel" ) ]] || die 'Invalid removal record'
+    verify_release "$D/$rel"
+    load_apps "$D/$rel"
+    [[ "+$APPS+" != *"+$app+"* && ( $APPS != both || ( $app != adguard && $app != tailscale ) ) ]] || die 'Unexpected remaining apps'
+    addition_paths "$app"
+    [[ ! -L $D/apps ]] || die 'Invalid app directory'
+    if [[ $app == adguard ]]; then dns_off
+    elif [[ $app == tailscale && -f $D/tsdns.json ]]; then tsdns_off removing; fi
+    for unit in "${NEW_UNITS[@]}"; do
+        if owned "$UNITS/$unit"; then
+            if [[ $unit == "$WEB.service" ]]; then systemctl stop "$unit"
+            else systemctl --quiet disable --now "$unit"; fi
+            rm -f -- "$UNITS/$unit"
+        fi
+    done
+    link_release "$rel"
+    systemctl daemon-reload
+    if has_ag; then read_ports "$D/ports.conf"; fi
+    check
+    rm -f -- "$D/previous"
+    if [[ $app == adguard ]]; then rm -f -- "$D/before.yaml"; fi
+    for path in "${NEW_FILES[@]}"; do
+        if [[ -e $D/$path || -L $D/$path ]]; then rm -r -- "${D:?}/${path:?}"; fi
+    done
+    if [[ -d $D/$old ]]; then rm -r -- "${D:?}/${old:?}"; fi
+    done_dir=$(mktemp -d "$D/removed.XXXXXXXX")
+    mv -T "$D/pending" "$done_dir"
+    rm -r -- "$done_dir"
+    log "Removed $app and its active data. Other apps kept."
+}
+
+remove_app() {
+    local app=$1 expected=$2 rel snapshot
+    marked && [[ $APPS == "$expected" && -f $D/enabled && ! -e $D/pending && ! -e $D/site-dns ]] ||
+        die 'Installation changed. Reopen the menu.'
+    preflight
+    check_switch_slot
+    verify_release "$C"
+    addition_paths "$app"
+    rel=$(mktemp -d "$D/rel.XXXXXXXX")
+    python3 -IB "$C/updates.py" without "$app" "$rel"
+    verify_release "$rel"
+    snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
+    readlink "$C" > "$snapshot/original"
+    echo "${rel##*/}" > "$snapshot/candidate"
+    echo "$app" > "$snapshot/removal"
+    mv -T "$snapshot" "$D/pending"
+    finish_removal
+}
+
 uninstall() {
     marked || die 'No managed installation found'
     rm -f "$D/enabled"
@@ -1086,10 +1172,10 @@ case "${1:-}" in
     ts-policy|isolated-net|isolated-check) load_apps "${0%/*}" ;;
     *) if marked; then load_apps "$C"; if has_ag; then read_ports "$D/ports.conf"; fi; fi ;;
 esac
-if [[ -f $D/pending/addition ]]; then
+if [[ -f $D/pending/addition || -f $D/pending/removal ]]; then
     case "${1:-}" in
         repair|status|doctor|connectivity|lan-records|panel-inventory|startup|check-lan|watch|clear|ts-policy|updates-watch) ;;
-        *) die 'App installation interrupted. Choose Repair first.' ;;
+        *) die 'App change interrupted. Choose Repair first.' ;;
     esac
 fi
 case "${1:-}" in
@@ -1154,6 +1240,8 @@ case "${1:-}" in
     ts-policy)
         C=${0%/*}; SOCK=${RUNTIME_DIRECTORY:-/run/ucg-fiber}/ts.sock
         ts_policy ;;
+    edit-dns) lock; edit_dns "${@:2}" ;;
+    remove-app) lock; remove_app "$2" "$3" ;;
     add) lock; add_application ;;
     install|update) lock; deploy "$1" "${2:-}" ;;
     updates-check|updates-apply|updates-daily)
@@ -1194,6 +1282,7 @@ case "${1:-}" in
     repair)
         lock; preflight; marked || die 'No previous state'
         check_switch_slot
+        if [[ -s $D/pending/removal ]]; then finish_removal; exit 0; fi
         if [[ -s $D/pending/addition ]]; then undo_addition; exit 0; fi
         check_addresses "$D"
         if [[ -s $D/pending/previous ]]; then

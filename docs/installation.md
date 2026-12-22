@@ -7,7 +7,7 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.12/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.13/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
@@ -20,15 +20,13 @@ Use <kbd>↑</kbd> or <kbd>↓</kbd> and <kbd>Enter</kbd>, or type an app number
 
 ### AdGuard Home
 
-In Debug, enter **the local IPv4 address of the computer that will open the dashboard**. For example, if the gateway is `192.168.1.1` and your laptop is `192.168.1.20`, enter `192.168.1.20`. Reserve that address in UniFi.
+**All networks** starts checked. Press **Enter** to accept or use ↑ ↓ and **Space** to toggle individual networks. Toggle the first row to select or clear all. A plain terminal also accepts numbers like `1,3`. Select at least one network.
 
 ![AdGuard Home setup](screenshots/adguard.png)
 
-| Choose | Result |
-| --- | --- |
-| **1** or Enter | Filter queries from this device to the gateway. Expanding this scope later requires reinstalling. |
-| **2** | Filter queries from the entire detected network. Dashboard access stays limited to your device. |
-| **3** | Select eligible LANs, devices and dashboard access separately. You can also keep DNS local to the gateway. |
+The checkboxes control DNS filtering only. Open the **gateway’s HTTPS URL** from any detected eligible LAN that UniFi permits. This includes IoT and guest networks, even if unchecked for DNS. The installer leaves UniFi’s dashboard access rules unchanged.
+
+For a private dashboard, a single test device or local DNS only, type **a** and press **Enter**. The advanced path can ask for your device IP.
 
 ### Tailscale
 

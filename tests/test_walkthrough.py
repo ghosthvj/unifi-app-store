@@ -40,13 +40,13 @@ class GuidedCLI(unittest.TestCase):
                 text=self.demo([str(index),'','INSTALL'])
                 before,summary=text.split('Review your selection')
                 self.assertIn('Choose one app', before)
-                self.assertEqual(before.count('Choose ['),1)
+                self.assertEqual(before.count('Choose [')+before.count('Networks >'),1)
                 self.assertEqual(before.count('App setup'),1)
                 self.assertEqual(summary.count('Type INSTALL to continue'),1)
                 self.assertIn('On the gateway, downloads',summary)
                 for other in titles:
                     self.assertEqual(other in summary,other==title)
-                self.assertIn(['Dashboard access · 10.73.0.2','No incoming connections','Every 5 minutes'][index-1],summary)
+                self.assertIn(['Dashboard access · All eligible LANs','No incoming connections','Every 5 minutes'][index-1],summary)
                 for extra in ('Allow incoming','Share any','Network numbers','E1, E2'):
                     self.assertNotIn(extra,before)
 
@@ -74,7 +74,7 @@ class GuidedCLI(unittest.TestCase):
 
 
 class MinimalGateway(unittest.TestCase):
-    def test_debug_only_needs_address_if_not_already_known(self):
+    def test_debug_never_prompts_for_device_ip(self):
         for apps in ('adguard','tailscale','both'):
             for known in (True,False):
                 with self.subTest(apps=apps,known=known),tempfile.TemporaryDirectory() as tmp:
@@ -82,7 +82,7 @@ class MinimalGateway(unittest.TestCase):
                     facts = ucg.Facts('arm64', {'10.73.0.1/24':['br0']}, set(), False,
                                       apps=apps,peer='10.73.0.2' if known else '',
                                       zones={'br0':'UBIOS_LAN_LOCAL_USER'})
-                    needs_ip = 'adguard' in selected and not known
+                    needs_ip = False
                     answers = (['10.73.0.2'] if needs_ip else []) + ['']*len(selected) + ['']
                     with contextlib.redirect_stdout(io.StringIO()) as view, \
                          patch.object(router,'D',Path(tmp)/'empty'),patch.object(wizard,'catalog',return_value=apps), \

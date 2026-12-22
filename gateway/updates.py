@@ -148,6 +148,34 @@ def refresh_manifest(base,names):
     with tmp.open('x') as out:out.write(body)
     tmp.replace(base/'SHA256SUMS')
 
+def without_app(installed, app, target):
+    """Stage a verified release for the remaining apps, without copying user data."""
+    files=inventory(installed)
+    members=REGISTRY.members((installed/'components').read_text().strip())
+    require(len(members)>1 and app in members, 'Installed apps changed. Reopen the menu.')
+    keep=REGISTRY.encode([k for k in members if k!=app])
+    omitted={'adguard':{'AdGuardHome','ucg-helper','adguard.service','dns.service','panel.service','panel.socket','lan.py'},
+             'tailscale':{'tailscale','tailscaled','tailscale.service','ts_options.py'}}.get(
+                 app,{f'local/{app}.py',f'local/{app}.service'})
+    require(omitted.issubset(files),'Incomplete app installation')
+    if app in NAMES:omitted.update(('tsdns.py','tsdns.service'))
+    retained=[name for name in files if name not in omitted]
+    require(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),'Invalid staging directory')
+    old=(installed/'versions').read_text().strip()
+    prefix=KEYS.get(app,'Local '+app+' ')
+    new=' · '.join(v for v in old.split(' · ') if not v.startswith(prefix))
+    expected={k if k in NAMES else 'local:'+k for k in members if k!=app}
+    require(set(versions(new))==expected and old!=new,'Version mismatch')
+    for name in retained:
+        if name in ('versions','components'):continue
+        (target/name).parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(installed/name,target/name)
+    (target/'components').write_text(keep+'\n')
+    (target/'versions').write_text(new+'\n')
+    refresh_manifest(target,retained)
+    inventory(target)
+
+
 def extend(installed, incoming, target):
     """Build a combined release without replacing a running app or its data."""
     before, extra = inventory(installed), inventory(incoming)
@@ -342,6 +370,7 @@ if __name__=='__main__':
     os.umask(0o077)
     try:
         if sys.argv[1]=='retain':retain_newer(C,Path.cwd())
+        elif sys.argv[1]=='without':without_app(C,sys.argv[2],Path(sys.argv[3]))
         elif sys.argv[1]=='extend':extend(C,Path.cwd(),Path(sys.argv[2]))
         elif sys.argv[1]=='menu-only':
             print('yes' if menu_only(C,Path.cwd()) else 'no')

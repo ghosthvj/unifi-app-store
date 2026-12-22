@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.12"
+VERSION = "1.4.13"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -616,7 +616,7 @@ def main(argv=None, connection=None):
         if allow:
             if not address or (address != "auto" and address.ip != host):
                 raise ValueError("The dashboard requires --lan and the same router IP as --host")
-            if not all("." in v for v in allow.split(",")):
+            if allow != "local" and not all("." in v for v in allow.split(",")):
                 raise ValueError("Specify a dashboard IP or CIDR")
             if address != "auto" and action=="exercise":
                 normalized = source(allow, address)

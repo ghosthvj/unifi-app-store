@@ -127,7 +127,9 @@ panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key
              {(0,2),(0,3),(10,2),(10,3)})
         test('br10@10.73.10.1/24@10.73.10.2/32',{(10,2)})
         test('10.73.0.0/24',{(0,2),(0,3),(0,4)})
-        print('24 HTTPS checks passed')
+        test('local,'+','.join(f'br{i}@10.73.{i}.1/24@10.73.{i}.0/24' for i in (0,10,20)),
+             {(0,2),(0,3),(0,4),(10,2),(10,3),(20,2)})
+        print('30 HTTPS checks passed')
 
 
 if __name__ == '__main__':

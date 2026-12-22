@@ -8,7 +8,7 @@ The screenshots show the wizard’s local preview with example addresses. On a g
 
 ## Try it without a gateway
 
-Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.12), open a terminal in its folder and run
+Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.13), open a terminal in its folder and run
 
 ```sh
 sh setup.sh --demo-wizard

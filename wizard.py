@@ -306,6 +306,7 @@ def panel_prompt(facts, primary, current='', peer=''):
         option(i, f'{a.network} · {dev} · router {a.ip}', digits=len(str(len(available))))
     print()
     note('Enter network numbers or IP addresses separated by commas.')
+    if current:note('all  All eligible local networks, including guests where UniFi permits.',tone='gold')
     if codes:
         note('?  Show detected devices and their codes E1, E2…', tone='accent')
     note('Access follows the device IP. Reserve it in UniFi.',tone='muted')
@@ -319,6 +320,10 @@ def panel_prompt(facts, primary, current='', peer=''):
                 print('  '+ink(f'{code:>4}','accent')+f'   {addr:<15}  '+ink(clients[ip.IPv4Address(addr)],'muted'))
             continue
         try:
+            if current and raw=='all':
+                policy=panel_access.encode(facts,primary,'local')
+                note('Dashboard access · '+panel_access.describe(policy),tone='gold')
+                return 'local'
             values = ','.join(codes.get(item.strip().upper(),item.strip()) for item in raw.split(','))
             selected = panel_access.selection(values, available)
             if not current and not any(ip.IPv4Address(peer) in n for n in selected):
@@ -357,7 +362,37 @@ def change_panel(ssh,facts):
 def adguard_settings(facts,host,*,profile=None,registry=REGISTRY):
     available=networks(facts,host)
     a=available[0]
+    if profile is not None:
+        eligible=panel_access.local_networks(facts)
+        choices=[n for n in available if n in eligible]
+        if a not in panel_access.available(facts):
+            raise ValueError('No unique management LAN for the dashboard.')
+        if a in choices and len(eligible)<=16:
+            note('Choose networks for DNS filtering.',tone='accent')
+            labels=[]
+            for net in choices:
+                dev=facts.addresses[str(net)][0]
+                zone=facts.zones[dev].split('_')[1]
+                labels.append(f'{net.network}  ·  {zone}  ·  {dev}')
+            picked=selector.network_picker(labels,ink)
+            if picked is None:return None
+            if picked!='advanced':
+                chosen=[choices[i] for i in picked]
+                opts=['--lan',str(a),'--panel-from','local']
+                for net in chosen:
+                    if net!=a:opts+=['--extra-lan',str(net)]
+                    opts+=['--dns-from',str(net.network)]
+                return opts,[f'{net}={net.network}' for net in chosen]
+        else:
+            note('This site needs a narrower dashboard policy. Choose advanced settings.',tone='gold')
+        app_heading(profile,'adguard',advanced=True,registry=registry)
     peer=facts.peer
+    if not peer and profile is not None:
+        def admin_ip(value):
+            peer=str(ip.IPv4Address(value))
+            ucg.source(peer,a)
+            return peer
+        peer=ask_valid(f'Admin device IP on {a.network}','',admin_ip)
     if not peer:
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
             sock.connect((host,53))
@@ -365,22 +400,7 @@ def adguard_settings(facts,host,*,profile=None,registry=REGISTRY):
     try:
         src=ucg.source(peer,a)
     except ValueError as err:
-        raise ValueError('Run the wizard from a computer connected directly to the management network without a proxy or VPN.') from err
-    if profile is not None:
-        note('Press Enter to try it on this device. Dashboard access limited to '+peer+'.',tone='muted')
-        note('Switching to the whole network later requires reinstalling.',tone='gold')
-        while True:
-            answer=choice('Where should AdGuard filter DNS?',[
-                'This device only · '+peer,
-                'Entire network · '+str(a.network),
-                'Advanced options · networks and dashboard access'])
-            if answer!=2 or a.network.prefixlen>=16:break
-            note('Network too large. Choose one device or check advanced options.',tone='gold')
-        if answer!=3:
-            # Use exactly the same validation as the advanced panel selector.
-            panel_access.encode(facts,a,src)
-            return dns_settings(a,peer,src,answer,[a],peer)
-        app_heading(profile,'adguard',advanced=True,registry=registry)
+        raise ValueError('Choose a device on the management network.') from err
     heading('Available networks','AdGuard Home')
     note('Choose which of these networks should use DNS filtering.')
     print()
@@ -469,14 +489,17 @@ def enable_dns(ssh,host,scopes,before,doctor):
     ucg.execute(ssh,'lan-preview',scopes)
     ucg.execute(ssh,'lan-on',scopes)
     try:
-        for tcp in (False,True):probe(host,53,tcp)
+        selected=any(str(ucg.lan(s.split('=')[0]).ip)==host for s in scopes)
+        if selected:
+            for tcp in (False,True):probe(host,53,tcp)
         for name in ('example.org','unifi.ui.com'):check_domain(host,name)
         ensure_link(before,doctor())
     except BaseException:
         note('Cannot verify DNS from this computer. Removing the new rules.',tone='error')
         ucg.execute(ssh,'dns-off')
         raise
-    note(f'DNS verified over UDP and TCP on {host}.',tone='green')
+    if selected:note(f'DNS verified over UDP and TCP on {host}.',tone='green')
+    else:note('Test filtering from each selected network. Management DNS is unchanged.')
     if len(scopes)>1:
         print('Test each additional network from a device connected to it.')
     print('DHCP unchanged.')
@@ -660,13 +683,17 @@ class AdGuardStep:
     def collect(cls,apps,facts,host,registry):
         if not facts.gateway_python:
             raise ValueError('The dashboard requires Python 3.9 or later on the gateway')
-        return cls(*adguard_settings(facts,host,profile=apps,registry=registry))
+        settings=adguard_settings(facts,host,profile=apps,registry=registry)
+        return cls(*settings) if settings is not None else None
 
     def show(self):
         origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
         panel=self.options[self.options.index('--panel-from')+1]
         detail('Filter DNS',', '.join(origins) or 'Gateway only')
-        detail('Dashboard access',', '.join(n.removesuffix('/32') for n in panel.split(',')))
+        if panel=='local':
+            detail('Dashboard access','All eligible LANs allowed by UniFi')
+            note('Includes guest and IoT if permitted, even when unchecked for DNS.',tone='gold')
+        else:detail('Dashboard access',', '.join(n.removesuffix('/32') for n in panel.split(',')))
         if self.scopes:
             note('DNS requests from these devices to port 53 on the gateway will be filtered.',tone='muted')
         note('Save the admin password when setup finishes. It appears only once.',tone='gold')
@@ -913,7 +940,7 @@ def maintenance_choice(facts,offline,can_activate):
                      ('Uninstall and keep data','uninstall','UNINSTALL')])
         if REGISTRY.has(facts.apps,'adguard'):menu.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
     if REGISTRY.has(facts.apps,'tailscale'):menu.append(('Tailscale settings','ts',''))
-    if not facts.custom and can_activate and REGISTRY.has(facts.apps,'adguard'):menu.append(('Enable DNS for configured networks','activate',''))
+    if not facts.custom and can_activate and not getattr(facts,'edit_dns',False) and REGISTRY.has(facts.apps,'adguard'):menu.append(('Enable DNS for configured networks','activate',''))
     if not facts.custom and facts.updates and vendor_updates(facts.apps):menu.append(('Update apps and choose frequency','apps',''))
     if not facts.custom and REGISTRY.has(facts.apps,'adguard','tailscale') and facts.tsdns:
         menu.append(('Tailscale DNS with AdGuard','tsdns',''))
@@ -924,6 +951,11 @@ def maintenance_choice(facts,offline,can_activate):
     if available:
         label = 'Install '+REGISTRY.labels[available[0]] if len(available)==1 else 'Install another app'
         menu.insert(1,(label,'add',''))
+    if not facts.custom:
+        if getattr(facts,'edit_dns',False):menu.append(('Change AdGuard DNS networks','edit-dns',''))
+        if len(REGISTRY.members(facts.apps))>1 and getattr(facts,'remove_one',False):
+            menu.append(('Delete one app and its data','remove-app',''))
+        menu.append(('Delete all installed apps and their data','purge','DELETE'))
     menu.append(('Exit','exit',''))
     sections = {1:'MANAGER'}
     for idx,(_,action,_) in enumerate(menu,1):
@@ -939,6 +971,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='add':return 'add'
     if act=='panel-access':return change_panel(ssh,facts)
     if act=='activate':return dns_setup()
+    if act=='edit-dns':return dns_setup()
     if act=='tsdns':
         remote_dns(run)
         ensure_link(facts,run('doctor'))
@@ -959,6 +992,24 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         return
     if act in ('update','repair','rollback'):
         note('Services may restart. Use a local console and wait for the operation to finish.',tone='gold')
+    if act=='remove-app':
+        keys=list(REGISTRY.members(facts.apps))
+        pick=choice('Which app should be removed?',['Back without deleting']+[REGISTRY.labels[k] for k in keys])
+        if pick==1:return
+        key=keys[pick-2]
+        note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
+        if key in ('adguard','tailscale'):
+            note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
+        if ask('Type DELETE to remove '+REGISTRY.labels[key])=='DELETE':
+            ucg.execute(ssh,'remove-app',(key,facts.apps))
+        return
+    if act=='purge':
+        note('This permanently deletes the manager, all listed apps, settings and local keys.',tone='gold')
+        note('Back up your data and check native DNS first. UniFi settings stay in place.',tone='gold')
+        if ask('Type DELETE to remove '+REGISTRY.label(facts.apps))=='DELETE':
+            run('purge','--confirm','DELETE')
+            note('Removed the manager, apps and local data.',tone='green')
+        return
     if act in ('uninstall','dns-off','rollback'):
         note('Check client backup DNS first. Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
     if word and ask(f'{label}. To confirm, type {word}')!=word:return
@@ -1027,6 +1078,8 @@ def main(argv=None):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
             demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,panel_access=True,can_add=True)
+            demo.remove_one=True
+            demo.edit_dns=REGISTRY.has(profile,'adguard')
             label,_,_=maintenance_choice(demo,offline=True,can_activate=False)
             detail('Option',label)
             note('Preview complete. No changes were made.')

@@ -19,7 +19,7 @@ UNIT = 'ucgf-panel.service'
 GUEST = 'UBIOS_GUEST_LOCAL_USER'
 
 
-def available(facts):
+def available(facts, *, include_guest=False):
     """Only unique, non-overlapping local LAN interfaces."""
     result = []
     for address, devices in facts.addresses.items():
@@ -27,7 +27,7 @@ def available(facts):
         if len(devices) != 1:
             continue
         dev = devices[0]
-        if not re.fullmatch(r'UBIOS_(?:LAN|CUSTOM[0-9]+)_LOCAL_USER', facts.zones.get(dev) or ''):
+        if not (include_guest and facts.zones.get(dev) == GUEST) and not re.fullmatch(r'UBIOS_(?:LAN|CUSTOM[0-9]+)_LOCAL_USER', facts.zones.get(dev) or ''):
             continue
         if any(other != address and (dev in ds or lan(other).network.overlaps(a.network))
                for other, ds in facts.addresses.items()):
@@ -62,10 +62,21 @@ def selection(raw, networks):
     return result
 
 
+def local_networks(facts):
+    return sorted((a for a in available(facts, include_guest=True) if a.network.prefixlen >= 16),
+                  key=lambda a: int(a.ip))
+
+
 def encode(facts, primary, values):
     networks = available(facts)
     if primary not in networks:
         raise ValueError('The management LAN is unavailable or overlaps another network')
+    if values == 'local':
+        # Pin the interface, LAN and source together. Never bind a wildcard.
+        networks = local_networks(facts)
+        if not networks or primary not in networks or len(networks) > 16:
+            raise ValueError('Choose advanced access for a large or ambiguous network.')
+        return 'local,' + ','.join(f'{facts.addresses[str(a)][0]}@{a}@{a.network}' for a in networks)
     rows = []
     devs = {facts.addresses[str(primary)][0]}
     for n in selection(values, networks):
@@ -81,7 +92,7 @@ def encode(facts, primary, values):
 
 
 def origins(policy):
-    return ','.join(row.split('@')[-1] for row in policy.split(','))
+    return ','.join(row.split('@')[-1] for row in policy.removeprefix('local,').split(','))
 
 
 def describe(policy):
@@ -101,7 +112,8 @@ def validate_live(primary, policy):
     from compat import Facts
     raw = sp.check_output([str(D/'current/manage'), 'panel-inventory'], text=True, timeout=12)
     facts = Facts.parse(raw)
-    if encode(facts, primary, origins(policy)) != policy:
+    values = 'local' if policy.startswith('local,') else origins(policy)
+    if encode(facts, primary, values) != policy:
         raise ValueError('Networks have changed. Review dashboard access in the menu.')
     return facts.addresses[str(primary)][0]
 
@@ -156,7 +168,7 @@ def change(digest, policy):
 def listeners(primary, policy, dev, address):
     """One socket per interface on the original IP in the certificate."""
     groups = {dev: []}
-    for record in policy.split(','):
+    for record in policy.removeprefix('local,').split(','):
         if '@' in record:
             device, addr, net = record.split('@')
             if (device == dev) != (lan(addr) == primary):

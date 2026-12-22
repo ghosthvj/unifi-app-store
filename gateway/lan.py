@@ -414,22 +414,23 @@ def main(action,*args):
         show_rate()
         return
     port=int((D/'ports.conf').read_text().split()[0])
-    if action in ('preview','prepare'):
-        require(not FILE.exists() and not FILE.is_symlink() and not (D/'scope').exists(),'Remove the current scope first')
+    if action in ('preview','prepare','replace'):
+        require(FILE.exists()==(action=='replace') and not FILE.is_symlink() and not (D/'scope').exists(),'Remove the current scope first')
         rows=plan(args)
         healthy(rows,port)
         check_policy(rows,port)
         for row in rows:
             gw=str(parse_row(row)[0].ip)
             print(row['dev'],row['src'],'→',gw+':53','→',row.get('target',gw)+':'+str(port),row['zone'])
-        if action=='prepare':
+        if action in ('prepare','replace'):
             temp=FILE.with_name('.lan.json.'+os.urandom(8).hex())
             try:
                 with temp.open('x') as out:
                     json.dump(rows,out)
                     out.flush()
                     os.fsync(out.fileno())
-                os.link(temp,FILE)
+                if action=='replace':os.replace(temp,FILE)
+                else:os.link(temp,FILE)
             finally:
                 temp.unlink(missing_ok=True)
         return
