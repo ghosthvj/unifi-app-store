@@ -20,7 +20,9 @@ Desde Debug o SSH local en el gateway, ejecuta la siguiente línea. Funciona inc
 
 ![Menú local sin la opción de sustituir el gestor](capturas/40-menu-local.png)
 
-Pulsa **Intro** para entrar en **Estado y diagnóstico**. Las opciones restantes cambian según las aplicaciones instaladas y las funciones disponibles. Después de una acción, el asistente puede terminar y devolverte a la consola. Ejecuta la misma línea para volver al menú.
+Para probar este menú en el ordenador, ejecuta `sh instalar.sh --demo-menu` en la carpeta del proyecto. La vista previa muestra la opción elegida y termina sin ejecutarla.
+
+En el gateway, pulsa **Intro** para entrar en **Estado y diagnóstico**. Las opciones restantes cambian según las aplicaciones instaladas y las funciones disponibles. Después de una acción, el asistente puede terminar y devolverte a la consola. Ejecuta la misma línea para volver al menú.
 
 ![Estado de los servicios, verificación del bloqueo, nodo sin vincular y actualizaciones diarias](capturas/41-estado.png)
 

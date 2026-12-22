@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 generated_password = None
 COMPONENTS = tuple(checked_profiles())
 HELPER_SHA = PLATFORMS["arm64"].helper_digest

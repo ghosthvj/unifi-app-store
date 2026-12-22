@@ -305,6 +305,69 @@ class Catalog(unittest.TestCase):
             self.assertEqual(re.sub(r'\x1b\[[0-9;]*m','',result),plain)
             self.assertIn('1 de 3 · Comprobación',plain)
 
+    def test_theme_follows_terminal_and_redirects_stay_plain(self):
+        def render(env,redirect=False):
+            output=io.StringIO() if redirect else Terminal()
+            with patch.dict(os.environ,env,clear=True),redirect_stdout(output):
+                return w.ink('Listo','accent')
+        dark={'TERM':'xterm-256color','COLORFGBG':'15;0'}
+        light=dict(dark,COLORFGBG='0;15')
+        basic={'TERM':'xterm'}
+        for env in (dark,light,basic):
+            self.assertTrue(render(env).endswith('Listo\x1b[0m'))
+            self.assertEqual(render(env,True),'Listo')
+        self.assertNotEqual(render(dark),render(light))
+        self.assertNotIn('38;5;',render(basic))
+        force={'TERM':'dumb','FORCE_COLOR':'1'}
+        self.assertEqual(render(force),render(basic))
+        self.assertEqual(render(dict(force,NO_COLOR='')),'Listo')
+        self.assertEqual(render(force,True),'Listo')
+
+    def test_cursor_and_selection_are_independent(self):
+        state=selector.Selection(APPLICATIONS,BUNDLES)
+        state.update('SPACE',4)
+        state.update('DOWN',4)
+        for cols,lines in ((92,24),(80,20),(40,16),(30,12)):
+            with self.subTest(cols=cols),redirect_stdout(Terminal()),patch.dict(os.environ,{'TERM':'xterm-256color'},clear=True):
+                view,_=selector.draw(state,w.ink,True,cols,lines,'')
+                self.assertIn('48;5;',''.join(view))
+                plain=[re.sub(r'\x1b\[[0-9;]*m','',x) for x in view]
+                self.assertTrue(all(len(x)<=cols-2 for x in plain))
+                self.assertTrue(any('[x]  AdGuard Home' in x for x in plain))
+                self.assertTrue(any('[ ]  Tailscale' in x and x.strip()[0] in ('▌','›') for x in plain))
+                self.assertEqual(state.confirm(),'adguard')
+
+    def test_menu_preview_never_dispatches_even_on_destructive_option(self):
+        with patch.object(w,'maintenance') as dispatch,patch.object(ucg,'execute') as execute, \
+                patch.object(w,'session') as ssh,patch.object(ucg,'main') as cli:
+            for index in range(1,11):
+                with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=[str(index)]):
+                    w.main(['--demo-menu'])
+                    self.assertIn('No se han hecho cambios',view.getvalue())
+                    self.assertIn('Acceso al panel de AdGuard',view.getvalue())
+                    if index==4:self.assertIn('Opción · Desinstalar y conservar datos',view.getvalue())
+            for action in (dispatch,execute,ssh,cli):action.assert_not_called()
+
+    def test_warnings_do_not_look_like_success(self):
+        rows=['ucgf-dns.service active / enabled','ucgf-dns.service inactive / disabled',
+              'ucgf-dns.service failed / enabled','· Tailscale · NeedsLogin','Sin datos']
+        with patch.dict(os.environ,{'TERM':'screen-256color'},clear=True),redirect_stdout(Terminal()) as out:
+            w.display_status('\n'.join(rows))
+            self.assertEqual(out.getvalue().splitlines(),[w.ink(r,s) for r,s in
+                zip(rows,['green','gold','error','gold','plain'])])
+
+    def test_narrow_prompt_preserves_the_confirmation_and_credentials(self):
+        with redirect_stdout(Terminal()) as view,patch.dict(os.environ,{'TERM':'xterm'},clear=True), \
+                patch.object(w.shutil,'get_terminal_size',return_value=os.terminal_size((46,20))), \
+                patch('builtins.input',return_value='no') as reply:
+            self.assertEqual(w.ask('Actualizar conservando selección y datos. Para confirmar escribe ACTUALIZAR'),'no')
+            self.assertIn('Para confirmar escribe ACTUALIZAR > ',reply.call_args.args[0])
+            w.detail('Panel','https://192.168.142.248:13443/','accent')
+            w.stage(2,'Instalación y comprobación de los servicios')
+            text=re.sub(r'\x1b\[[0-9;]*m','',view.getvalue())
+            self.assertIn('https://192.168.142.248:13443/',text)
+            self.assertLessEqual(max(map(len,text.splitlines())),44)
+
     def test_shared_local_listener_has_a_readable_status(self):
         rows=[dict(dev='br0',addr='10.24.0.1/23',src='10.24.0.0/23',zone='UBIOS_LAN_LOCAL_USER',target='10.24.0.1'),
               dict(dev='br15',addr='172.20.15.1/24',src='172.20.15.0/24',zone='UBIOS_GUEST_LOCAL_USER',target='10.24.0.1')]

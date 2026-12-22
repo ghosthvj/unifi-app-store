@@ -1,12 +1,12 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.7 en pruebas
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.8 en pruebas
 
 Para equipos con UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el propio gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se comprobó también la versión 1.4.6 tras reiniciar. El selector de la 1.4.7 se ha probado en laboratorio. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se comprobó también la versión 1.4.6 tras reiniciar. En el Fiber se actualizó a la 1.4.7 y se comprobó el acceso al panel desde el menú. La interfaz de la 1.4.8 se prueba en laboratorio. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
@@ -18,7 +18,18 @@ El asistente se ejecuta en el router. Descarga los programas elegidos y los vali
 
 Si usas una terminal sencilla, escribe `1` para AdGuard Home, `2` para Tailscale o `1,2` para las dos. Pulsa Intro para aplicar la selección y otra vez para continuar. El selector empieza vacío. Se pide una confirmación aparte antes de instalar.
 
-**Prueba el selector sin router.** En un Mac o Linux con Python 3.9 o posterior, entra en la carpeta del proyecto y ejecuta `sh instalar.sh --demo`. Para probar la búsqueda, las páginas y el resumen con un catálogo de 20 fichas, usa `sh instalar.sh --demo 20`. Las fichas «Demo» son ficticias. Ambos modos terminan después del resumen sin pedir credenciales, descargar programas ni modificar la red.
+La franja señala la fila bajo el cursor. Solo las casillas con `[x]` se instalarán. El texto y los símbolos conservan su significado sin color.
+
+**Prueba el menú sin router.** Desde la carpeta del proyecto en macOS o Linux con Python 3.9 o posterior puedes usar estas vistas previas sin credenciales ni descargas.
+
+| Para ver | Ejecuta |
+| --- | --- |
+| El selector de aplicaciones | `sh instalar.sh --demo` |
+| La búsqueda y las páginas con 18 aplicaciones ficticias adicionales | `sh instalar.sh --demo 20` |
+| El menú de mantenimiento sin ejecutar acciones | `sh instalar.sh --demo-menu` |
+| Los permisos web de AdGuard con redes de ejemplo | `sh instalar.sh --demo-panel` |
+
+La versión 1.4.8 adapta los colores a la terminal. Para desactivarlos usa `NO_COLOR=1 sh instalar.sh --demo`. Si una consola compatible se identifica como `dumb`, puedes probar `FORCE_COLOR=1 sh instalar.sh --demo`. La salida redirigida a un archivo se guarda sin colores.
 
 ## Documentación con capturas
 
@@ -91,7 +102,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.7/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.8/install.sh) && bash -c "$instalador" )
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.

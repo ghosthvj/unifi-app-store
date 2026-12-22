@@ -16,7 +16,7 @@ Para cambiar de versión revisa `ucg.py`, `comando.py`, `install.sh` y los docum
 
 ## Comprobar el archivo
 
-En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.7.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.7.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
+En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.8.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.8.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
 
 ## Dependencias
 

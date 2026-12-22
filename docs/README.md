@@ -1,6 +1,6 @@
 # UniFi App Store · Guía visual
 
-**Versión 1.4.7 en pruebas** · AdGuard Home y Tailscale en un gateway UniFi
+**Versión 1.4.8 en pruebas** · AdGuard Home y Tailscale en un gateway UniFi
 
 [Inicio del proyecto](../README.md) · [Compatibilidad](../COMPATIBILIDAD.md) · [Pruebas](../PRUEBAS.md) · [Uso avanzado](../AVANZADO.md)
 
@@ -40,6 +40,7 @@ Las capturas del gateway proceden de sesiones interactivas reales del script en 
 - Las cinco imágenes de la web proceden del panel de AdGuard Home de las máquinas de prueba. Se abrió la página de acceso y se utilizó una sesión de laboratorio autenticada. Ninguna captura contiene consultas de una red real.
 - Las direcciones, nombres y filtros del gateway son de prueba. Se simularon los datos del gateway y las descargas HTTPS en una red aislada. Para probar los recorridos con autorización se dirigió el inicio de sesión de Tailscale a un servidor Headscale de laboratorio.
 - Por eso aparece `Linux amd64` junto al modelo simulado y la conexión a Site Manager puede figurar como **sin confirmar**. En tu consola real revisa [Site Manager](https://unifi.ui.com/). Detente si falla el acceso o cambia la conectividad.
-- El UCG Fiber físico se comprobó hasta la 1.4.6 con reinicio. La captura del [selector del panel](instalacion.md#elige-quién-puede-abrir-el-panel) corresponde a la 1.4.7 en laboratorio. Se conservan las capturas anteriores para los pasos comunes.
+- El UCG Fiber físico se comprobó hasta la 1.4.7, con reinicio en la 1.4.6. En la 1.4.8 se actualizaron 22 capturas del selector, la instalación y el mantenimiento. Las imágenes de versiones anteriores ilustran los pasos comunes.
+- La 1.4.8 pasó 238 pruebas automáticas y cinco recorridos en Linux aislado. Se instalaron las aplicaciones juntas y por separado, se probó el mantenimiento y se actualizó desde la 1.4.7. Al actualizar se conservaron los puertos, las credenciales y los filtros. También se comprobó la vuelta a la 1.4.7.
 
 > **Si vas a grabar un vídeo**, evita mostrar el comando temporal privado, el código de vinculación de Tailscale, los datos de tu red y la pantalla con la contraseña real. Puedes usar estas capturas para esos pasos.

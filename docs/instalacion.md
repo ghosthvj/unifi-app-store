@@ -30,7 +30,7 @@ Si el proyecto y la versión se hacen públicos, podrás usar [la línea públic
 
 ## 2. Elige las aplicaciones
 
-El selector se abre con todas las casillas vacías. Mueve el cursor con **↑** y **↓**, marca o desmarca con **Espacio** y pulsa **Intro** para continuar. La línea **Selección** muestra todo lo que vas a instalar. Mientras estás en esta pantalla puedes salir con `q` e Intro sin descargar las aplicaciones.
+El selector empieza vacío. La franja muestra dónde está el cursor. La marca [x] indica qué se instalará. Mueve el cursor con **↑** y **↓**, marca o desmarca con **Espacio** y pulsa **Intro** para continuar. La línea **Selección** muestra todo lo que vas a instalar. Mientras estás en esta pantalla puedes salir con `q` e Intro sin descargar las aplicaciones.
 
 ![Selector individual sin ninguna aplicación marcada con el comando privado](capturas/01a-menu-privado.png)
 
@@ -141,7 +141,7 @@ Después de elegir el alcance del DNS, el asistente muestra las redes locales de
 
 La contraseña sigue siendo obligatoria. Las redes de invitados identificadas y las interfaces ambiguas quedan fuera del selector. El cortafuegos de UniFi puede seguir bloqueando el acceso entre redes.
 
-![Red principal y un equipo de otra red](capturas/04c-acceso-panel.png)
+![Redes disponibles y códigos de los equipos detectados al escribir el signo de interrogación](capturas/04c-acceso-panel.png)
 
 <details>
 <summary>Comparar los resúmenes para un cliente, una LAN o servicio local</summary>
@@ -289,7 +289,7 @@ La respuesta de control es `0.0.0.0`. Si funciona en el puerto directo y falla e
 
 En **Ajustes → DNS**, comprueba el límite por segundo y la longitud del prefijo IPv4. En inglés aparecen como **Rate limit** y **Subnet prefix length for IPv4 addresses**. Con `50` y `24`, todos los equipos del mismo bloque IPv4 /24 comparten 50 consultas UDP por segundo. Con `50` y `32`, cada IPv4 tiene su propia cuota. Los equipos que lleguen a AdGuard desde una misma IP seguirán compartiéndola.
 
-En la 1.4.6, una instalación nueva parte de `50` y `32`, incluso si importas las listas de otro AdGuard. Actualizar una instalación existente conserva su ajuste. Con `0`, AdGuard deja de limitar las consultas. Un equipo en bucle puede generar más carga, así que revisa la CPU y la memoria del router. Los controles que restringen el acceso por red siguen vigentes.
+Desde la 1.4.6, una instalación nueva parte de `50` y `32`, incluso si importas las listas de otro AdGuard. Actualizar una instalación existente conserva su ajuste. Con `0`, AdGuard deja de limitar las consultas. Un equipo en bucle puede generar más carga, así que revisa la CPU y la memoria del router. Los controles que restringen el acceso por red siguen vigentes.
 
 El registro de consultas no cuenta todos los paquetes recibidos. [AdGuard limita el tráfico UDP](https://adguard-dns.io/kb/adguard-home/configuration/) y puede descartar consultas sin responder. En la [versión 1.0.3](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.3/internal/dnsforward/config.go) la comprobación de cuota ocurre antes de algunas comprobaciones de acceso. Una consulta que no aparece en el historial puede haber consumido cuota.
 

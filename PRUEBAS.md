@@ -1,8 +1,12 @@
 # Pruebas de UniFi App Store
 
+## Interfaz de la 1.4.8
+
+El selector y las vistas previas se comprueban con terminales de 30 a 96 columnas. Las pruebas cubren la selección independiente del foco, el contraste en terminales de fondo claro y oscuro, los avisos, las confirmaciones y la salida sin colores. La vista previa del menú permite elegir incluso desinstalar sin ejecutar la operación. Las comprobaciones de terminal se realizan fuera del router de producción.
+
 ## Acceso al panel en la 1.4.7
 
-En Linux aislado se comprobaron 24 conexiones HTTPS con seis clientes y cuatro selecciones de acceso. El ensayo usa el binario real, tres redes de laboratorio y un servidor de prueba que exige autenticación. Comprueba tanto los clientes admitidos como los rechazados. El selector se puede recorrer con `sh instalar.sh --demo-panel`. Queda pendiente probar esta versión en el Fiber físico.
+En Linux aislado se comprobaron 24 conexiones HTTPS con seis clientes y cuatro selecciones de acceso. El ensayo usa el binario real, tres redes de laboratorio y un servidor de prueba que exige autenticación. Comprueba tanto los clientes admitidos como los rechazados. El selector se puede recorrer con `sh instalar.sh --demo-panel`. Al actualizar el UCG Fiber físico a la 1.4.7 se mantuvieron las opciones de AdGuard y Tailscale, las redes y las rutas. Durante unos 12 segundos se mantuvo la resolución pública sin bloqueo. Después se comprobaron las reescrituras, el panel, la subred, la salida de Tailscale y Site Manager.
 
 ## Selección individual y compatibilidad del DNS en la 1.4.6
 

@@ -174,7 +174,7 @@ def compact(picker, ink, keys, width, size, message):
     title = 'Marcadas' if picker.query=='*' else 'Aplicaciones'
     rows = [ink(fit(f'{title} · {count} · {page}/{pages}',width),'title')]
     if picker.query and picker.query!='*':
-        rows.append(ink(fit('Buscar · '+picker.query,width),'cyan'))
+        rows.append(ink(fit('Buscar · '+picker.query,width),'accent'))
     digits = len(str(len(picker.apps)))
     for index,key in enumerate(shown):
         app = picker.apps[key]
@@ -187,7 +187,7 @@ def compact(picker, ink, keys, width, size, message):
         info = name+' · '+app.category+' v'+app.version
         if fit(info,available)==info:
             name=info
-        rows.append(ink(lead,'band' if focus else 'blue')+' '+
+        rows.append(ink(lead,'band' if focus else 'accent')+' '+
                     ink(mark,'green' if checked else 'muted')+'  '+
                     ink(fit(name,available),'title' if checked or focus else 'plain'))
     if not shown:
@@ -217,13 +217,13 @@ def draw(picker, ink, keys, columns, height, message):
     def note(s,tone='muted',pad=2):
         for line in textwrap.wrap(s,width-pad,break_on_hyphens=False):
             rows.append(' '*pad+ink(line,tone))
-    def pair(left,right,style):
-        if width-len(left)-len(right)>=4:
-            rows.append('  '+ink(left,style)+' '*(width-2-len(left)-len(right))+ink(right,'muted'))
-        else:
-            note(left,style)
-            note(right)
-    pair(title, count+' marcadas' if len(picker.apps)>1 else count, 'title')
+    counter = count+' marcadas' if len(picker.apps)>1 else count
+    gap = width-2-len(title)-len(counter)
+    if gap >= 2:
+        rows.append('  '+ink(title,'title')+' '*gap+ink(counter,'green' if picker.chosen else 'muted'))
+    else:
+        note(title,'title')
+        note(counter)
     if picker.query or pages>1:
         caption = f'Página {page}/{pages}'
         if picker.query=='*':
@@ -238,19 +238,25 @@ def draw(picker, ink, keys, columns, height, message):
         app = picker.apps[k]
         focused = keys and i==picker.focus % size
         active = k in picker.chosen
-        lead = ink('› ' if focused else '  ','cyan')
-        number = ink(' '+picker.numbers[k].rjust(digits)+' ','band' if focused else 'blue')
-        check = ink('[x]' if active else '[ ]','green' if active else 'muted')
-        pad = 2+2+digits+2+1+3+2
-        label = app.name
+        number = '  '+picker.numbers[k].rjust(digits)+'  '
+        mark = '[x]' if active else '[ ]'
+        lead = '  '+ink('▌' if focused else ' ','accent')
+        pad = 3+len(number)+len(mark)+2
+        lines = textwrap.wrap(app.name,max(8,width-pad))
         suffix = app.category+' · v'+app.version
-        left = '  '+lead+number+' '+check+'  '
-        lines = textwrap.wrap(label,max(8,width-pad))
-        gap = width-pad-len(lines[0])-len(suffix)
-        right = ' '*gap+ink(suffix,'cyan') if gap>=2 and len(lines)==1 else ''
-        rows.append(left+ink(lines[0],'title' if focused or active else 'plain')+right)
+        gap = width-pad-len(lines[0])-len(suffix)-2
+        inline = gap>=2 and len(lines)==1
+        if focused:
+            # A continuous background identifies the cursor, never a selection.
+            left = ink(number,'focus')+ink(mark,'picked' if active else 'focus')
+            rest = '  '+lines[0]+(' '*gap+suffix+'  ' if inline else '')
+            rows.append(lead+left+ink(rest,'focus'))
+        else:
+            left = ink(number,'accent')+ink(mark,'green' if active else 'muted')
+            right = ' '*gap+ink(suffix,'muted') if inline else ''
+            rows.append(lead+left+'  '+ink(lines[0],'title' if active else 'plain')+right)
         for continuation in lines[1:]:rows.append(' '*pad+continuation)
-        if not right:note(suffix,'cyan',pad)
+        if not inline:note(suffix,'muted',pad)
         if spacious:
             note(app.description,'muted',pad)
             rows.append('')
@@ -261,13 +267,21 @@ def draw(picker, ink, keys, columns, height, message):
     if pages>1 or picker.query:
         note(('n siguiente · p anterior · ' if pages>1 else '')+
              '/texto buscar · * marcadas · / ver todas')
-    if keys:note('↑ ↓ mover · Espacio marcar o desmarcar · Intro continuar · q salir')
-    else:note('Intro continúa con las marcadas · q sale sin instalar')
-    if shown:
-        example = picker.numbers[shown[0]]
-        if len(shown)>1:
-            example += ' o '+example+','+picker.numbers[shown[1]]
-        note('Número o nombre + Intro para cambiar la selección. Ejemplo · '+example)
+    hints = [('↑ ↓','mover'),('Espacio','marcar')] if keys else []
+    hints += [('Intro','continuar'),('q','salir')]
+    line = []
+    length = 2
+    for key,action in hints:
+        needed = len(key)+1+len(action)
+        if length+needed > width:
+            rows.append('  '+'   '.join(line))
+            line,length = [],2
+        line.append(ink(key,'accent')+ink(' '+action,'muted'))
+        length += needed+3
+    rows.append('  '+'   '.join(line))
+    if shown and not keys:
+        example = ','.join(picker.numbers[k] for k in shown[:2])
+        note('Número o nombre + Intro para marcar. Ejemplo · '+example)
     if message:note(message,'gold')
     if len(rows)+1 >= height or any(
             unicodedata.east_asian_width(ch) in 'WF' for row in rows for ch in row):
@@ -288,7 +302,7 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False):
             if last and last[0]==dimensions and last[1]+1<dimensions.lines:
                 print('\r\033['+str(last[1])+'A\033[J',end='')
             print('\n'.join(rows))
-            prompt = ink('  Selección > ','cyan')
+            prompt = ink('  Selección > ','accent')
             if fd is None:
                 command = input(prompt).strip().casefold()
             else:

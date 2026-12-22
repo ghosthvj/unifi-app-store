@@ -40,13 +40,13 @@ def select_admin(facts):
             host=str(addr.ip)
             w.networks(facts,host)
         except ValueError:
-            print('Elige un equipo de una LAN de gestión detectada en el router.')
+            w.note('Elige un equipo de una LAN de gestión detectada en el router.',tone='gold')
             proposed=''
             continue
         if facts.zones[facts.addresses[str(addr)][0]]==guest:
             msg='No se puede utilizar invitados para el panel. Elige una IP de gestión.'
             if proposed:raise ValueError(msg)
-            print(msg)
+            w.note(msg,tone='gold')
             continue
         facts.peer=str(client)
         return host
@@ -66,11 +66,11 @@ def panel_details(new_password=None):
     port=ucg.port((D/'ports.conf').read_text().split()[2])
     url=f'https://{ucg.lan(address).ip}:{port}/'
     w.heading('AdGuard Home','ACCESO AL PANEL')
-    print('  Panel · '+url)
-    print('  Acceso permitido desde '+w.panel_access.describe(src))
+    w.detail('Panel',url,'accent')
+    w.note('Acceso permitido desde '+w.panel_access.describe(src))
     if new_password is not None:
-        print('  Usuario · admin')
-        print('  Contraseña · '+new_password)
+        w.detail('Usuario','admin')
+        w.detail('Contraseña',new_password)
         w.note('Guárdala ahora en un gestor de contraseñas. No grabes ni compartas esta pantalla.',tone='gold')
     else:
         w.note('Se conservan el usuario y la contraseña de esta instalación.')
@@ -78,11 +78,11 @@ def panel_details(new_password=None):
         der=ssl.PEM_cert_to_DER_cert((D/'tls/cert.pem').read_text(encoding='ascii'))
         if not der:raise ValueError()
     except (OSError,ValueError):
-        print('  No se pudo leer el certificado. Revisa Estado y diagnóstico antes de entrar.')
+        w.note('No se pudo leer el certificado. Revisa Estado y diagnóstico antes de entrar.',tone='gold')
     else:
-        print('  Huella SHA-256 del certificado')
+        w.note('Huella SHA-256 del certificado',tone='muted')
         print('  '+hashlib.sha256(der).hexdigest().upper())
-        print('  Comprueba que coincida en el navegador antes de iniciar sesión.')
+        w.note('Comprueba que coincida en el navegador antes de iniciar sesión.',tone='muted')
 
 def apply_dns(scopes,before,run):
     ucg.execute([],'lan-preview',scopes)
@@ -93,11 +93,11 @@ def apply_dns(scopes,before,run):
         for domain in ('example.org','unifi.ui.com'):w.check_domain('127.0.0.1',domain,port)
         w.ensure_link(before,run('doctor'))
     except BaseException:
-        print('No se pudo validar el DNS local. Retirando las reglas nuevas.')
+        w.note('No se pudo validar el DNS local. Retirando las reglas nuevas.',tone='error')
         ucg.execute([],'dns-off')
         print('AdGuard sigue instalado. Tras revisar los servidores DNS en el panel, elige «Activar el DNS de las redes ya configuradas».')
         raise
-    print('El servicio y las reglas locales han pasado las pruebas.')
+    w.note('El servicio y las reglas locales han pasado las pruebas.',tone='green')
     print('Comprueba el puerto 53 desde cada LAN elegida.')
     for entry in scopes:
         if '=' not in entry:continue
@@ -131,7 +131,7 @@ def maintenance(run,facts,host,installed):
     w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
     if (D/'enabled').is_file() and (D/'current/abrir').is_file():
         if facts.apps!='tailscale':panel_details()
-        print('  Para volver al menú ejecuta '+str(OFFLINE))
+        w.note('Para volver al menú ejecuta '+str(OFFLINE),tone='accent')
 
 @ucg.interactive()
 def wizard(installed=False):
@@ -192,7 +192,7 @@ def wizard(installed=False):
         ucg.generated_password=None
         if (D/'enabled').is_file():
             if password:panel_details(password if installed_here else None)
-            print('  Para volver al menú ejecuta '+str(OFFLINE))
+            w.note('Para volver al menú ejecuta '+str(OFFLINE),tone='accent')
 
 def installed_paths():
     # Rollback removes the release that launched this menu. Stay in the
@@ -223,4 +223,4 @@ if __name__=='__main__':
     except sp.CalledProcessError:
         sys.exit('Operación interrumpida. Revisa el último mensaje. Si quedó una instalación, comprueba Estado o Reparar.')
     except (ValueError,OSError,RuntimeError,sp.SubprocessError,ucg.tarfile.TarError,getpass.GetPassWarning) as err:
-        sys.exit('Asistente detenido · '+str(err))
+        sys.exit(w.ink('Asistente detenido · '+str(err),'error',stream=sys.stderr))
