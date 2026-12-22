@@ -6,7 +6,7 @@ temp_unit() {
     local file=$1 dst=$2
     sed -e "/manage startup /d" -e "/manage check-lan/d" -e "s|/data/ucg-fiber|$D|g" -e "s|/run/ucg-fiber|/run/$RDIR|g" \
         -e "s|RuntimeDirectory=ucg-fiber|RuntimeDirectory=$RDIR|" \
-        -e "s|ucgf-panel.socket|$WEB.socket|g" \
+        -e "s|ucgf-panel.socket|$WEB.socket|g;s|ucgf-panel.service|$WEB.service|g" \
         -e "s|ucgf-adguard.service|$AG|g" -e "s|^Restart=on-failure|Restart=no|" \
         "$file" > "$PWD/unit.tmp"
     if [[ $dst == *.service ]]; then

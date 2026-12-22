@@ -191,10 +191,17 @@ doctor() {
     fi
     if [[ -d $D/site-dns ]]; then printf 'UCG_CUSTOM=1\n'; fi
     printf 'UCG_PEER=%s\n' "${SSH_CONNECTION%% *}"
+    if [[ -s $D/panel.conf && -f $C/ui/panel_access.py ]]; then printf 'UCG_PANEL_ACCESS=1\n'; fi
     connectivity
     if marked; then log 'Instalación existente. Usa status, update o repair.'; fi
     used=$(busy)
     printf 'UCG_ARCH=%s\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\nUCG_EXISTS=%s\nUCG_BUSY=%s\n' "$ARCH" "$exists" "$used"
+    panel_networks
+    if has_ag; then
+        ip -4 neigh show 2>/dev/null | awk '$2=="dev" && $4=="lladdr" && $NF~/^(REACHABLE|STALE|DELAY|PROBE|PERMANENT)$/ {print "UCG_PANEL_CLIENT="$3" "$1}' || true
+    fi
+}
+panel_networks() {
     if command -v iptables >/dev/null; then
         iptables -w 3 -S UBIOS_INPUT_USER_HOOK 2>/dev/null | awk '$1=="-A" && $3=="-i" && $(NF-1)=="-j" && $NF~/^UBIOS_(LAN|GUEST|CUSTOM[0-9]+)_LOCAL_USER$/ {print "UCG_ZONE="$4" "$NF}' || true
     fi
@@ -459,6 +466,7 @@ panel_status() {
     local addr allowed
     read -r addr allowed <"$D/panel.conf"
     systemctl is-active --quiet "$WEB.socket" || die 'Socket HTTPS inactivo'
+    allowed=$(printf '%s' "$allowed" | sed -E 's/[^,@]+@[^,@]+@//g')
     log "Panel https://${addr%/*}:$PANEL_PORT (origen $allowed)"
     openssl x509 -in "$D/tls/cert.pem" -noout -fingerprint -sha256
     openssl x509 -in "$D/tls/cert.pem" -noout -checkend 0 >/dev/null || die 'Certificado HTTPS caducado'
@@ -471,7 +479,10 @@ panel_setup() {
     gateway=${addr%/*}
     dev=$(lan_dev "$addr")
     device=$(systemd-escape --path --suffix=device "/sys/subsystem/net/devices/$dev")
-    [[ $dev =~ ^[a-zA-Z0-9_.-]+$ && $dev != lo && $allowed =~ ^[0-9.]+/[0-9]+$ && $gateway =~ ^[0-9.]+$ ]] || die 'IP de panel no disponible en la LAN'
+    [[ $dev =~ ^[a-zA-Z0-9_.-]+$ && $dev != lo && $allowed =~ ^[a-zA-Z0-9_.,@/-]+$ && $gateway =~ ^[0-9.]+$ ]] || die 'IP de panel no disponible en la LAN'
+    if [[ $TEST = 1 || ! -f $C/ui/panel_access.py ]]; then
+        [[ $allowed =~ ^[0-9.]+/[0-9]+$ ]] || die 'Esta versión acepta un único origen'
+    fi
     if [[ ! -s $D/tls/cert.pem ]]; then
         mkdir -p "$D/tls"
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
@@ -481,6 +492,9 @@ panel_setup() {
     for ext in service socket; do
         sed -e "s|@DEVICEUNIT@|${device//\\/\\\\}|g" -e "s|@HTTP@|$HTTP_PORT|g" -e "s|@HTTPS@|$PANEL_PORT|g" -e "s|@ADDR@|$gateway|g" -e "s|@DEV@|$dev|g" -e "s|@SOURCE@|$allowed|g" \
             "$C/panel.$ext" > "$D/tls/panel.$ext"
+        if [[ $ext == service && $TEST = 1 ]]; then
+            sed -i -e '/^ExecStartPre=.*panel_access.py/d' -e "s|^ExecStart=.*panel_access.py serve .*|ExecStart=$C/ucg-helper panel $gateway:$PANEL_PORT $allowed $D/tls/cert.pem $D/tls/key.pem|" "$D/tls/panel.$ext"
+        fi
         place "$D/tls/panel.$ext" "$UNITS/$WEB.$ext" 644
     done
 }
@@ -698,6 +712,9 @@ restore_previous() {
     [[ ( $APPS == tailscale || -f $backup/before.yaml ) && ! -L $D/$prev ]] || die 'Copia de respaldo incompleta'
     failed=$(readlink "$C")
     verify_release "$D/$prev"
+    if [[ -f $D/panel.conf && ! -f $D/$prev/ui/panel_access.py ]] && grep -q '@' "$D/panel.conf"; then
+        die 'La versión anterior admite un solo origen. Selecciona una IP o red de gestión en Acceso al panel antes de volver atrás.'
+    fi
     if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Desactiva primero el DNS multirred con dns-off'; fi
     if [[ -f $D/tsdns.json && ! -f $D/$prev/tsdns.py ]]; then tsdns_off skip; fi
     halt_pair
@@ -897,6 +914,18 @@ case "${1:-}" in
     doctor) doctor ;;
     connectivity) connectivity ;;
     lan-records) lan_records ;;
+    panel-inventory)
+        platform boot
+        printf 'UCG_ARCH=%s\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\nUCG_EXISTS=1\nUCG_BUSY=\n' "$ARCH"
+        panel_networks ;;
+    panel-set)
+        lock; platform; check_units
+        marked && has_ag && [[ -f $D/enabled && ! -e $D/pending && -s $D/panel.conf && -f $C/ui/panel_access.py ]] || die 'Actualiza o repara el gestor antes de cambiar el panel'
+        verify_release "$C"
+        grep -Fq 'ui/panel_access.py serve ' "$UNITS/$WEB.service" || die 'Repara la unidad HTTPS antes de continuar'
+        systemctl is-active --quiet "$AG" && systemctl is-active --quiet "$WEB.socket" || die "El panel necesita AdGuard activo"
+        python3 -EsB "$C/ui/panel_access.py" set "${2:-}" "${3:-}"
+        panel_status ;;
     startup)
         platform boot
         if [[ ${2:-} == tailscale && -f $D/tsdns.json ]]; then ts_dns check-group; fi

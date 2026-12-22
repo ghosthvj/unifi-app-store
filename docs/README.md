@@ -1,10 +1,10 @@
 # UniFi App Store · Guía visual
 
-**Versión 1.4.6 en pruebas** · AdGuard Home y Tailscale en un gateway UniFi
+**Versión 1.4.7 en pruebas** · AdGuard Home y Tailscale en un gateway UniFi
 
 [Inicio del proyecto](../README.md) · [Compatibilidad](../COMPATIBILIDAD.md) · [Pruebas](../PRUEBAS.md) · [Uso avanzado](../AVANZADO.md)
 
-**94 capturas** · 89 de terminal y 5 de la web de AdGuard. Puedes abrir cada imagen a tamaño completo.
+**95 capturas** · 90 de terminal y 5 de la web de AdGuard. Puedes abrir cada imagen a tamaño completo.
 
 Si es tu primera vez, empieza por [probar el DNS con un solo cliente](instalacion.md). Puedes dejar Tailscale pendiente. Cuando termines, prueba el DNS desde la red local y entra en Site Manager antes de extender el cambio.
 
@@ -40,6 +40,6 @@ Las capturas del gateway proceden de sesiones interactivas reales del script en 
 - Las cinco imágenes de la web proceden del panel de AdGuard Home de las máquinas de prueba. Se abrió la página de acceso y se utilizó una sesión de laboratorio autenticada. Ninguna captura contiene consultas de una red real.
 - Las direcciones, nombres y filtros del gateway son de prueba. Se simularon los datos del gateway y las descargas HTTPS en una red aislada. Para probar los recorridos con autorización se dirigió el inicio de sesión de Tailscale a un servidor Headscale de laboratorio.
 - Por eso aparece `Linux amd64` junto al modelo simulado y la conexión a Site Manager puede figurar como **sin confirmar**. En tu consola real revisa [Site Manager](https://unifi.ui.com/). Detente si falla el acceso o cambia la conectividad.
-- El UCG Fiber físico se comprobó hasta la 1.4.4. El reinicio físico se probó con la 1.4.0. Las pruebas de la 1.4.6, los fallos forzados y los cambios de firmware simulados se describen en [Resultados y límites](../PRUEBAS.md).
+- El UCG Fiber físico se comprobó hasta la 1.4.6 con reinicio. La captura del [selector del panel](instalacion.md#elige-quién-puede-abrir-el-panel) corresponde a la 1.4.7 en laboratorio. Se conservan las capturas anteriores para los pasos comunes.
 
 > **Si vas a grabar un vídeo**, evita mostrar el comando temporal privado, el código de vinculación de Tailscale, los datos de tu red y la pantalla con la contraseña real. Puedes usar estas capturas para esos pasos.

@@ -22,12 +22,13 @@ import tarfile
 import tempfile
 from compat import (AGH, TS, checked_profiles, INSTALL_PROFILES, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
                     choose_ports, lan, port, source, validate_lans)
+import panel_access
 from profile_import import load_profile, merge, enabled_ids
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.6"
+VERSION = "1.4.7"
 generated_password = None
 COMPONENTS = tuple(checked_profiles())
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
@@ -324,7 +325,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         for file in files:
             add(file, (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
         add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
-        for file in ('router.py','instalar.py','selector.py','compat.py','profile_import.py','ucg.py',
+        for file in ('router.py','instalar.py','selector.py','panel_access.py','compat.py','profile_import.py','ucg.py',
                      'gateway/manage','gateway/__init__.py','gateway/lan.py'):
             add('ui/'+file,(ROOT/file).read_bytes())
         add("architecture", (arch + "\n").encode())
@@ -500,7 +501,7 @@ def main(argv=None, connection=None):
         filtering = inst.add_mutually_exclusive_group()
         filtering.add_argument("--four-lists", action="store_true", help="AdGuard, 1Hosts Lite, OISD Small y Steven Black")
         filtering.add_argument("--import-adguard", type=Path, help="copiar solo listas, reescrituras y filtros personalizados (esquema 35)")
-        inst.add_argument("--panel-from", help="IP o subred autorizada a usar el panel HTTPS")
+        inst.add_argument("--panel-from", help="IPs o redes autorizadas para HTTPS, separadas por comas")
         inst.add_argument("--local-dns", action="store_true", help="mantener el DNS en localhost con panel LAN")
         inst.add_argument("--dns-port", type=port, help="puerto UDP/TCP de AdGuard (automático desde 1053)")
         inst.add_argument("--panel-port", type=port, help="puerto HTTPS (automático desde 13443)")
@@ -568,9 +569,11 @@ def main(argv=None, connection=None):
         if allow:
             if not address or (address != "auto" and address.ip != host):
                 raise ValueError("El panel requiere --lan y la misma IP del router que --host")
-            if address != "auto":
+            if not all("." in v for v in allow.split(",")):
+                raise ValueError("Indica IP o CIDR para el panel")
+            if address != "auto" and action=="exercise":
                 normalized = source(allow, address)
-                if action == "exercise" and not normalized.endswith("/32"):
+                if not normalized.endswith("/32"):
                     raise ValueError("La prueba solo permite un Mac")
         if local and not allow:
             raise ValueError("Con --local-dns indica la IP del panel mediante --panel-from y --lan")
@@ -593,12 +596,15 @@ def main(argv=None, connection=None):
             address = facts.resolve(address, host)
         extra = [facts.resolve(a, host) for a in extra]
         if allow:
-            allow = source(allow, address)
-            if ipaddress.IPv4Network(allow).prefixlen < 16:
-                raise ValueError("El panel exige una IP o una red más específica que /15")
-            if action == "exercise" and not allow.endswith("/32"):
-                raise ValueError("La prueba solo permite un Mac")
-            panel = (str(address), allow)
+            if action == "exercise":
+                policy = source(allow, address)
+                if not policy.endswith("/32"):
+                    raise ValueError("La prueba solo permite un Mac")
+            else:
+                if not facts.gateway_python:
+                    raise ValueError("El panel requiere Python 3.9 o posterior en el gateway")
+                policy = panel_access.encode(facts, address, allow)
+            panel = (str(address), policy)
         if local or action == "exercise":
             address = None
         ports = (1053, 13000, 13443)

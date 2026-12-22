@@ -1,4 +1,4 @@
-# Compatibilidad de UniFi Gateway 1.4.6
+# Compatibilidad de UniFi Gateway 1.4.7
 
 El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y UniFi Network **11.1.61** local. El asistente contrasta cada consola con sus requisitos. Coincidir en las dos versiones es insuficiente para certificar otros modelos o topologías.
 
@@ -9,7 +9,7 @@ El equipo físico utilizado fue un **UCG Fiber ARM64** con UniFi OS **6.0.19** y
 | Almacenamiento | `/data` escribible y ejecutable. El control de instalación exige al menos 240 MiB libres incluso después de preparar el paquete. Deja espacio adicional para los archivos temporales, filtros, estado y versión anterior. |
 | Memoria | Al menos 360 MiB disponibles al instalar. Para repetir el ensayo con servicios activos se requieren 440 MiB. Límites configurados de 230 MiB para AdGuard, 192 MiB para Tailscale y 52 MiB para el panel. El soporte real depende de los cgroups. |
 | Puertos | Deben quedar puertos libres para los servicios elegidos. La búsqueda automática contempla 128 candidatos por puerto. Un puerto manual ocupado detiene la operación. |
-| Panel | Una IPv4 privada de gestión inequívoca y un cliente en la misma red. OpenSSL y activación de sockets de systemd. Conviene conservar la reserva DHCP del cliente. El certificado local dura un año. El estado avisa con 30 días de antelación. |
+| Panel | Python 3.9 o posterior, una IPv4 privada de gestión inequívoca y zonas LAN o CUSTOM reconocidas. Hasta 64 orígenes IPv4 entre /16 y /32 en 16 interfaces contando la de gestión. OpenSSL y activación de sockets de systemd. Conviene conservar la reserva DHCP del cliente. El certificado local dura un año. El estado avisa con 30 días de antelación. |
 | DNS de red | Python 3.9 o posterior en el gateway, iptables y cadenas de zonas de UniFi reconocidas. De 1 a 16 interfaces IPv4 locales distintas. Se excluyen túneles habituales, interfaces con salida predeterminada y redes ambiguas. |
 | Redirección | Orígenes IPv4 entre /16 y /32 dentro de la red elegida. Una LAN mayor permite acotar un cliente o una subred. Se rechazan prefijos solapados y direcciones de red, broadcast o gateway como clientes individuales. |
 | Clientes con otros DNS | DNS cifrado, IPv6 y servidores ajenos al router siguen su propio recorrido. Las políticas anteriores de filtrado de UniFi tienen prioridad. |

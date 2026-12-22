@@ -47,7 +47,7 @@ class Native(unittest.TestCase):
     def test_cancel_native(self):
         before=facts();before.existing=False
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
-          patch.object(ucg,'execute',return_value=before),patch.object(ucg,'main') as cli,patch('builtins.input',side_effect=['2','','no']):
+          patch.object(ucg,'execute',return_value=before),patch.object(ucg,'main') as cli,patch('builtins.input',side_effect=['2','','','no']):
             router.wizard()
             self.assertEqual([x.args[0][-1] for x in cli.call_args_list],['plan'])
     def test_no_implicit_update(self):

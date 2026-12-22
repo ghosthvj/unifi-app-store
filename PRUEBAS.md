@@ -1,8 +1,12 @@
 # Pruebas de UniFi App Store
 
+## Acceso al panel en la 1.4.7
+
+En Linux aislado se comprobaron 24 conexiones HTTPS con seis clientes y cuatro selecciones de acceso. El ensayo usa el binario real, tres redes de laboratorio y un servidor de prueba que exige autenticación. Comprueba tanto los clientes admitidos como los rechazados. El selector se puede recorrer con `sh instalar.sh --demo-panel`. Queda pendiente probar esta versión en el Fiber físico.
+
 ## Selección individual y compatibilidad del DNS en la 1.4.6
 
-**Alcance de la revisión** · Laboratorio con el gestor, AdGuard Home 1.0.3 y Tailscale 1.106.6. El equipo físico permanece en la versión 1.4.4. Las pruebas sobre el selector y las nuevas cadenas DNS no equivalen a una certificación de Ubiquiti.
+**Alcance de la revisión** · Laboratorio con el gestor, AdGuard Home 1.0.3 y Tailscale 1.106.6. Posteriormente se verificó la 1.4.6 en el Fiber físico con reinicio, DNS, panel, Tailscale y Site Manager. Las pruebas sobre el selector y las nuevas cadenas DNS no equivalen a una certificación de Ubiquiti.
 
 | Comprobación | Qué se verifica |
 | --- | --- |

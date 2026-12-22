@@ -47,7 +47,7 @@ class NetworkTests(unittest.TestCase):
                          ["install", "--panel-from", "192.168.1.15"],
                          ["install", "--local-dns"],
                          ["install", "--lan", "10.55.1.1/24", "--panel-from", "10.55.1.2"],
-                         ["install", "--lan", "192.168.1.1/24", "--panel-from", "10.2.1.15"],
+                         ["install", "--lan", "192.168.1.1/24", "--panel-from", "0"],
                          ["exercise", "--lan", "192.168.1.1/24", "--panel-from", "192.168.1.0/24", "--lists", "."],
                          ["dns-on", "--lan", "10.55.1.1/24", "--from", "10.55.3.2"]):
                 with self.subTest(args=args), self.assertRaises(ValueError):
@@ -86,7 +86,7 @@ class NetworkTests(unittest.TestCase):
         self.assertNotIn("CAP_NET_ADMIN", unit)
 
     def test_lan_panel_with_private_dns(self):
-        facts = ucg.Facts("arm64", {"192.168.1.1/24": ["br0"]}, set(), False)
+        facts = ucg.Facts("arm64", {"192.168.1.1/24": ["br0"]}, set(), False, zones={"br0":"UBIOS_LAN_LOCAL_USER"})
         with tempfile.TemporaryDirectory() as d, patch.object(ucg, "CACHE", Path(d)), \
                 patch.object(ucg, "execute", return_value=facts), patch.object(ucg, "credentials", return_value="hash"), \
                 patch.object(ucg, "package") as package, patch.object(ucg, "upload"):

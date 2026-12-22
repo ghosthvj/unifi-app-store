@@ -56,7 +56,7 @@ class Interactive(unittest.TestCase):
 
     def test_duplicate_networks_and_missing_main(self):
         f=facts()
-        with patch('builtins.input',side_effect=['3','2','1,1','1,0','1, 2']):
+        with patch('builtins.input',side_effect=['3','2','1,1','1,0','1, 2','']):
             opts,scopes=w.adguard_settings(f,HOST)
         self.assertEqual(len(scopes),2)
         self.assertIn('172.30.0.17/28',opts)
@@ -65,7 +65,7 @@ class Interactive(unittest.TestCase):
     def test_large_lan_cannot_silently_expand(self):
         f=facts()
         f.addresses={'10.24.0.1/15':['br0']}
-        with patch('builtins.input',side_effect=['2','3','1']):
+        with patch('builtins.input',side_effect=['2','3','1','']):
             _,scopes=w.adguard_settings(f,HOST)
         self.assertEqual(scopes,['10.24.0.1/15=10.24.0.2/32'])
 
@@ -110,7 +110,7 @@ class Interactive(unittest.TestCase):
             raise ValueError('bad upstream')
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
           patch.object(ucg,'execute',return_value=f),patch.object(ucg,'main',side_effect=execute), \
-          patch('builtins.input',side_effect=['1','','2','INSTALAR']),patch.object(router,'apply_dns',side_effect=fail), \
+          patch('builtins.input',side_effect=['1','','2','','INSTALAR']),patch.object(router,'apply_dns',side_effect=fail), \
           self.assertRaisesRegex(ValueError,'bad upstream'):
             router.wizard()
         self.assertIsNone(ucg.generated_password)
@@ -129,7 +129,7 @@ class Interactive(unittest.TestCase):
                 return f
             with patch.object(router,'D',base),patch.object(ucg,'execute',return_value=f), \
               patch.object(ucg,'main',side_effect=execute),patch.object(router,'panel_details') as show, \
-              patch('builtins.input',side_effect=['1','','2','INSTALAR']),self.assertRaisesRegex(ValueError,'install conflict'):
+              patch('builtins.input',side_effect=['1','','2','','INSTALAR']),self.assertRaisesRegex(ValueError,'install conflict'):
                 router.wizard()
             show.assert_called_once_with(None)
             self.assertIsNone(ucg.generated_password)

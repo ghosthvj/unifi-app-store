@@ -47,13 +47,13 @@ class Wizard(unittest.TestCase):
         self.assertEqual(scopes,['10.30.0.1/23=10.30.1.34/32'])
 
     def test_multiple_networks(self):
-        with patch('builtins.input',side_effect=['3','2,1']):
+        with patch('builtins.input',side_effect=['3','2,1','']):
             opts,scopes=w.adguard_settings(facts(),HOST)
         self.assertIn('--extra-lan',opts)
         self.assertEqual(scopes,['10.30.0.1/23=10.30.0.0/23','172.21.9.33/27=172.21.9.32/27'])
 
     def test_nothing_opened_for_local_mode(self):
-        with patch('builtins.input',return_value='4'):
+        with patch('builtins.input',side_effect=['4','']):
             opts,scopes=w.adguard_settings(facts(),HOST)
         self.assertIn('--local-dns',opts)
         self.assertEqual(scopes,[])
@@ -69,7 +69,7 @@ class Wizard(unittest.TestCase):
             with self.assertRaises(ValueError):w.selection(t,nets)
 
     def test_cancel_before_trial(self):
-        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['1','cancelar']):
+        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['1','','cancelar']):
             w.wizard(HOST,'22','adguard',['ssh'])
         self.assertEqual([x.args[0][6] for x in cli.call_args_list],['doctor','plan'])
 

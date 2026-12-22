@@ -29,6 +29,14 @@ Pulsa **Intro** para entrar en **Estado y diagnóstico**. Las opciones restantes
 - **Actualizaciones** indica el modo y, cuando hay registro, la última comprobación. El reloj mostrado es el del gateway.
 - **Conectividad** muestra indicadores, incluyendo TCP 8883 y HTTPS. En el laboratorio no hay Internet. En tu red, abre [Site Manager](https://unifi.ui.com/) y entra en la consola. Consulta también los [requisitos de acceso remoto de Ubiquiti](https://help.ui.com/hc/en-us/articles/115012240067-Enabling-UniFi-Remote-Management).
 
+### Acceso al panel de AdGuard
+
+Abre `/data/ucg-fiber/current/abrir` y elige **Acceso al panel de AdGuard**. Pulsa Intro para conservar los permisos o escribe la selección completa que sustituirá a la anterior. Comprueba que mantienes acceso desde algún equipo y confirma con `APLICAR`. Solo se reinicia el panel HTTPS. La URL, la contraseña, el DNS y Tailscale se conservan.
+
+Si quieres volver a una versión anterior a la 1.4.7, deja primero un único origen de la red de gestión, ya sea una IP o una subred.
+
+[Ejemplos y captura del selector](instalacion.md#elige-quién-puede-abrir-el-panel)
+
 ## 2. Actualiza AdGuard Home y Tailscale
 
 Elige **Actualizar aplicaciones y elegir frecuencia**. En una instalación nueva el modo diario queda activado. El gestor comprueba los canales estables de las aplicaciones instaladas. Para revisar qué hay disponible sin aplicar nada, pulsa Intro.

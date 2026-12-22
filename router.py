@@ -67,7 +67,7 @@ def panel_details(new_password=None):
     url=f'https://{ucg.lan(address).ip}:{port}/'
     w.heading('AdGuard Home','ACCESO AL PANEL')
     print('  Panel · '+url)
-    print('  Acceso permitido desde '+src)
+    print('  Acceso permitido desde '+w.panel_access.describe(src))
     if new_password is not None:
         print('  Usuario · admin')
         print('  Contraseña · '+new_password)

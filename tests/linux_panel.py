@@ -1,0 +1,126 @@
+"""Linux amd64, root, disposable network namespace. See PRUEBAS.md."""
+import contextlib
+import http.server
+import os
+from pathlib import Path
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import panel_access as panel
+from compat import lan
+
+
+def run(*args, **kw):
+    return sp.run(args, check=True, **kw)
+
+
+def ip(*args):
+    run('ip', *args)
+
+
+def peer(stack, i, clients):
+    dev = 'br'+str(i)
+    child = stack.enter_context(sp.Popen(['unshare', '-n', 'sleep', '80']))
+    stack.callback(child.terminate)
+    ns = str(child.pid)
+    for _ in range(100):
+        if not Path('/proc', ns, 'ns/net').samefile('/proc/self/ns/net'):
+            break
+        time.sleep(.01)
+    else:
+        raise RuntimeError('No se pudo aislar el cliente')
+    def client(*args):
+        run('nsenter', '-t', ns, '-n', 'ip', *args)
+    ip('link', 'add', dev, 'type', 'veth', 'peer', 'name', 'guest')
+    ip('link', 'set', 'guest', 'netns', ns)
+    ip('addr', 'add', f'10.73.{i}.1/24', 'dev', dev)
+    ip('link', 'set', dev, 'up')
+    client('link', 'set', 'guest', 'up')
+    for addr in clients:
+        client('addr', 'add', f'10.73.{i}.{addr}/24', 'dev', 'guest')
+    client('route', 'add', 'default', 'via', f'10.73.{i}.1')
+    return ns
+
+
+class Upstream(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(401)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    if socket.if_nameindex() != [(1, 'lo')]:
+        sys.exit('Se exige una red aislada solo con loopback')
+    ip('link', 'set', 'lo', 'up')
+    with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+        panel.D = base = Path(d)
+        (base/'current').mkdir()
+        (base/'current/ucg-helper').symlink_to(ROOT/'helper/ucg-amd64')
+        ns = {i:peer(stack, i, clients) for i,clients in [(0,[2,3,4]), (10,[2,3]), (20,[2])]}
+        server = stack.enter_context(http.server.ThreadingHTTPServer(('127.0.0.1',13000),Upstream))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stack.callback(server.shutdown)
+        run('openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1',
+            '-nodes','-subj','/CN=10.73.0.1','-addext','subjectAltName=IP:10.73.0.1',
+            '-days','1','-keyout',d+'/key','-out',d+'/cert',stderr=sp.DEVNULL)
+        endpoint = ('10.73.0.1',13443)
+        master = stack.enter_context(socket.socket())
+        master.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,b'br0\0')
+        master.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        master.bind(endpoint)
+        master.listen(64)
+        def test(policy, expected):
+            panel.save(lan('10.73.0.1/24'),policy)
+            child = '''
+import os,sys
+from pathlib import Path
+import panel_access
+panel_access.D=Path(sys.argv[1])
+os.dup2(int(sys.argv[2]),3)
+os.set_inheritable(3,True)
+os.environ.update(LISTEN_PID=str(os.getpid()),LISTEN_FDS='1')
+panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key')
+'''
+            with sp.Popen(['setpriv','--bounding-set=-all','--no-new-privs','python3','-EsB','-c',
+                           child,d,str(master.fileno())],pass_fds=[master.fileno()],cwd=ROOT) as p:
+                try:
+                    for _ in range(100):
+                        if p.poll() is not None:
+                            raise RuntimeError('Falló el proceso del panel')
+                        if Path('/proc',str(p.pid),'exe').samefile(base/'current/ucg-helper'):
+                            break
+                        time.sleep(.03)
+                    time.sleep(.18)
+                    for i,j in [(0,2),(0,3),(0,4),(10,2),(10,3),(20,2)]:
+                        r = sp.run(['nsenter','-t',ns[i],'-n','curl','-q','--noproxy','*',
+                                    '--interface',f'10.73.{i}.{j}','--max-time','2','--cacert',d+'/cert',
+                                    '-so','/dev/null','-w','%{http_code}','https://10.73.0.1:13443/control/status'],
+                                   capture_output=True,text=True)
+                        if (i,j) in expected:
+                            assert (r.returncode,r.stdout)==(0,'401'), (i,j,r)
+                        else:
+                            assert r.returncode and r.stdout=='000', (i,j,r)
+                    assert p.poll() is None
+                    print('OK',policy,flush=True)
+                finally:
+                    if p.poll() is None:
+                        p.terminate()
+        test('10.73.0.2/32',{(0,2)})
+        test('br0@10.73.0.1/24@10.73.0.2/32,br0@10.73.0.1/24@10.73.0.3/32,br10@10.73.10.1/24@10.73.10.0/24',
+             {(0,2),(0,3),(10,2),(10,3)})
+        test('br10@10.73.10.1/24@10.73.10.2/32',{(10,2)})
+        test('10.73.0.0/24',{(0,2),(0,3),(0,4)})
+        print('24 comprobaciones HTTPS correctas')
+
+
+if __name__ == '__main__':
+    main()

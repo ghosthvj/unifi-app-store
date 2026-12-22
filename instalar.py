@@ -2,6 +2,8 @@
 """Asistente de UniFi Gateway. Se ejecuta en el ordenador del administrador."""
 from __future__ import annotations
 from contextlib import contextmanager
+import hashlib
+import panel_access
 import http.client
 import ipaddress as ip
 import json
@@ -235,6 +237,81 @@ def describe(facts,available):
         zone=facts.zones[dev].split('_')[1]
         option(n,f'{a.network} · router {a.ip} · {dev} · {zone}',digits=len(str(len(available))))
 
+def panel_prompt(facts, primary, current='', peer=''):
+    available = panel_access.available(facts)
+    if primary not in available:
+        raise ValueError('Revisa la LAN de gestión. Debe estar activa y fuera de invitados.')
+    available = [primary] + sorted((a for a in available if a != primary), key=lambda a:int(a.ip))
+    heading('Acceso al panel web', 'AdGuard Home')
+    note('Elige quién puede abrir la web. El DNS se elige por separado.')
+    if current:
+        note('Ahora · ' + panel_access.describe(current), tone='green')
+    clients = {}
+    for a in available:
+        dev = facts.addresses[str(a)][0]
+        for record in facts.neighbours:
+            name, _, raw = record.partition(' ')
+            if dev != name:
+                continue
+            try:
+                addr = ip.IPv4Address(raw)
+                ucg.source(raw, a)
+            except ValueError:
+                continue
+            clients[addr] = dev
+    codes = {f'E{i}':str(addr) for i,addr in enumerate(sorted(clients),1)}
+    for i,a in enumerate(available,1):
+        dev = facts.addresses[str(a)][0]
+        option(i, f'{a.network} · {dev} · router {a.ip}', digits=len(str(len(available))))
+    note('Escribe números de red, IP de equipos o una mezcla, separados por comas.')
+    if codes:
+        note('Escribe ? para ver los equipos detectados y sus códigos E1, E2…', tone='cyan')
+    note('Reserva las IP de los equipos en UniFi. La autorización sigue a la IP.')
+    default = 'conservar' if current else peer
+    while True:
+        raw = ask('Acceso al panel', default)
+        if current and raw == 'conservar':
+            return None
+        if raw == '?' and codes:
+            for code,addr in codes.items():
+                note(f'{code:>4}   {addr:<15}  {clients[ip.IPv4Address(addr)]}')
+            continue
+        try:
+            values = ','.join(codes.get(item.strip().upper(),item.strip()) for item in raw.split(','))
+            selected = panel_access.selection(values, available)
+            if not current and not any(ip.IPv4Address(peer) in n for n in selected):
+                raise ValueError(f'Incluye tu equipo ({peer}) o su red para verificar la primera instalación')
+            sources = ','.join(str(n) for n in selected)
+            policy = panel_access.encode(facts,primary,sources)
+        except ValueError as exc:
+            note(str(exc) + '. Vuelve a intentarlo o cancela con Ctrl+C.',tone='gold')
+            continue
+        note('Acceso elegido · ' + panel_access.describe(policy),tone='green')
+        if any(n.prefixlen < 32 for n in selected):
+            note('Los equipos actuales y futuros de esas redes podrán abrir el inicio de sesión.',tone='gold')
+        return sources
+
+
+def change_panel(ssh,facts):
+    raw = sp.check_output(ucg.transport(ssh,['cat','/data/ucg-fiber/panel.conf']),timeout=10)
+    address,old = raw.decode('ascii').split()
+    primary = ucg.lan(address)
+    sources = panel_prompt(facts,primary,current=old)
+    if sources is None:
+        return
+    policy = panel_access.encode(facts,primary,sources)
+    if set(policy.split(',')) == set(old.split(',')):
+        note('El panel ya permite esos orígenes.')
+        return
+    note('La selección sustituye a la anterior. Las IP omitidas perderán el acceso web.',tone='gold')
+    note('Solo se reiniciará el panel HTTPS. Se mantienen DNS, usuarios y Tailscale.')
+    if ask('Para guardar escribe APLICAR') != 'APLICAR':
+        note('Cancelado sin cambios.')
+        return
+    ucg.execute(ssh,'panel-set',(hashlib.sha256(raw).hexdigest(),policy))
+    note('Acceso del panel actualizado.',tone='green')
+
+
 def adguard_settings(facts,host):
     available=networks(facts,host)
     a=available[0]
@@ -248,7 +325,7 @@ def adguard_settings(facts,host):
     except ValueError as err:
         raise ValueError('Ejecuta el asistente desde un ordenador conectado directamente a la red de gestión, sin proxy ni VPN.') from err
     heading('Redes disponibles','AdGuard Home')
-    note(f'El panel HTTPS se limitará a este ordenador ({peer}). Conviene reservar su IP en UniFi.')
+    note('Estas redes se usarán solo para elegir el ámbito del DNS.')
     print()
     describe(facts,available)
     while True:
@@ -261,7 +338,8 @@ def adguard_settings(facts,host):
         for net in nets:ucg.source(str(net.network),net)
         return nets
     chosen=ask_valid('Números de red, incluyendo 1','1',selected) if answer==3 else [a]
-    opts=['--lan',str(a),'--panel-from',peer]
+    panel=panel_prompt(facts,a,peer=peer)
+    opts=['--lan',str(a),'--panel-from',peer if panel==src else panel]
     if answer==4:
         return opts+['--local-dns'],[]
     if answer==1: opts+=['--dns-from',peer]
@@ -534,14 +612,17 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if not facts.custom and facts.apps=='both' and facts.tsdns:
         menu.append(('DNS de Tailscale con AdGuard','tsdns',''))
     if offline:note('Para actualizar el programa, usa el comando de instalación de la versión nueva.')
+    if facts.apps!='tailscale' and facts.panel_access:
+        menu.append(('Acceso al panel de AdGuard','panel-access',''))
     menu.append(('Salir','exit',''))
     sections = {1:'GESTOR'}
     for idx,(_,action,_) in enumerate(menu,1):
-        if action in ('dns-off','ts','activate','apps','tsdns'):
+        if action in ('dns-off','ts','activate','apps','tsdns','panel-access'):
             sections[idx]='APLICACIONES Y RED'
             break
     label,act,word=menu[choice('¿Qué quieres hacer?',[m[0] for m in menu],sections=sections)-1]
     if act=='exit':return
+    if act=='panel-access':return change_panel(ssh,facts)
     if act=='activate':return dns_setup()
     if act=='tsdns':
         remote_dns(run)
@@ -580,8 +661,8 @@ def wizard(host,port,apps,ssh):
     if facts.existing:
         return maintenance(ssh,run,facts,host)
     opts,scopes=([],[]) if apps=='tailscale' else adguard_settings(facts,host)
-    if scopes and not facts.gateway_python:
-        raise ValueError('El DNS de red necesita Python 3.9 o posterior en el gateway. Puedes elegir solo el panel local.')
+    if apps != 'tailscale' and not facts.gateway_python:
+        raise ValueError('El panel requiere Python 3.9 o posterior en el gateway')
     run('plan',*opts)
     heading('Antes de instalar',host)
     note(f'Vas a instalar {LABELS[apps]} en {host}. Se hará primero una prueba aislada.',tone='title')
@@ -619,10 +700,20 @@ def wizard(host,port,apps,ssh):
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args:
+        if args == ['--demo-panel']:
+            brand('VISTA PREVIA',preview=True)
+            note('Redes y equipos de ejemplo. Prueba ? y después 1,E3.')
+            demo = ucg.Facts('arm64', {'10.73.0.1/24':['br0'], '10.73.10.1/24':['br10']}, set(), True,
+                zones={'br0':'UBIOS_LAN_LOCAL_USER', 'br10':'UBIOS_CUSTOM1_LOCAL_USER'},
+                neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
+            panel_prompt(demo,ucg.lan('10.73.0.1/24'),current='10.73.0.2/32')
+            note('Fin de la vista previa. No se han hecho cambios.')
+            return
         if args in (['--demo'],['--demo','20']):
             return preview_catalog(len(args)>1)
         if args in (['--help'],['-h']):
-            print('Uso · instalar.sh [--demo [20]]')
+            print('Uso · instalar.sh [--demo [20] | --demo-panel]')
+            print('Con --demo-panel eliges equipos y redes ficticias para la web de AdGuard.')
             print('Sin opciones abre el asistente. --demo muestra el selector sin acceder al router.')
             print('Con --demo 20 se añaden fichas de ejemplo hasta llegar a veinte.')
             return

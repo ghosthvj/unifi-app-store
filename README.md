@@ -1,12 +1,12 @@
 # UniFi App Store
 
-**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.6 en pruebas
+**AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.7 en pruebas
 
 Para equipos con UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el propio gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se actualizó el gestor por etapas hasta la versión 1.4.4, se abrió el menú instalado y se repitió la descarga sin reiniciar. Las pruebas de las versiones 1.4.5 y 1.4.6 se realizaron en máquinas virtuales. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se comprobó también la versión 1.4.6 tras reiniciar. El selector de la 1.4.7 se ha probado en laboratorio. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
@@ -30,6 +30,27 @@ La [guía visual](https://github.com/jcastro/unifi-app-store/blob/main/docs/READ
 | Vincular el router, compartir una red o usar un nodo de salida | [Tailscale paso a paso](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) |
 | Revisar el estado, actualizar o cambiar la frecuencia | [Mantenimiento](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md) |
 | Recuperar el servicio o retirarlo sin perder los datos | [Recuperación y retirada](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md) |
+
+## Acceso al panel de AdGuard en la 1.4.7
+
+Después de elegir el alcance del DNS, el asistente muestra las redes locales de UniFi que reconoce para administración. **Intro** conserva el acceso actual. En una instalación nueva empieza con tu equipo y debes incluirlo para comprobar la conexión.
+
+| Escribe | Resultado en el ejemplo |
+| --- | --- |
+| `?` | Muestra las IP vistas recientemente por el router y sus códigos. Si falta un equipo, escribe su IPv4. |
+| `E1,E2` | Autoriza solo esas dos IP. Reserva las direcciones en DHCP porque el permiso sigue a la IP. |
+| `1,E3` | Autoriza la primera red completa, incluidos equipos futuros, y un equipo de la segunda. |
+| `1,2` | Autoriza las dos redes completas. Comprueba los prefijos antes de aceptar. |
+
+La contraseña sigue siendo obligatoria. Las redes de invitados identificadas y las interfaces ambiguas quedan fuera del selector. El cortafuegos de UniFi puede seguir bloqueando el acceso entre redes.
+
+![Selector de equipos y redes](https://github.com/jcastro/unifi-app-store/blob/main/docs/capturas/04c-acceso-panel.png?raw=true)
+
+Abre `/data/ucg-fiber/current/abrir` y elige **Acceso al panel de AdGuard**. Pulsa Intro para conservar los permisos o escribe la selección completa que sustituirá a la anterior. Comprueba que mantienes acceso desde algún equipo y confirma con `APLICAR`. Solo se reinicia el panel HTTPS. La URL, la contraseña, el DNS y Tailscale se conservan.
+
+Si quieres volver a una versión anterior a la 1.4.7, deja primero un único origen de la red de gestión, ya sea una IP o una subred.
+
+Puedes probar el selector sin conectar con un router mediante `sh instalar.sh --demo-panel`.
 
 ## Qué cambia en la 1.4.6
 
@@ -70,7 +91,7 @@ También puedes abrir `Copiar-comando.command` desde una copia local. En Linux u
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.6/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.7/install.sh) && bash -c "$instalador" )
 ```
 
 1. Abre tu consola local de UniFi Network. En Dispositivos, selecciona el gateway y abre **Ajustes → Debug**. También puedes usar SSH de la consola. No abras SSH desde Internet.
@@ -95,7 +116,7 @@ Supón que el router está en `192.168.1.1` y tu ordenador en `192.168.1.35`. Us
 | Tailscale | Pulsa Intro para dejarlo sin vincular o elige una de las dos formas de [vincular el nodo](#elegir-las-funciones-de-tailscale). |
 | Al terminar | Guarda el usuario y la contraseña y abre la URL indicada. En este ejemplo sería `https://192.168.1.1:13443/` si ese puerto está libre. |
 
-La red 1 es la red del equipo con permiso para abrir el panel. El acceso al panel seguirá limitado a ese equipo aunque el DNS se active en varias redes. Si cometes un error en una IP, nombre o lista de redes, puedes corregir ese campo. La opción de varias redes requiere incluir la red 1. Para seleccionar la principal y la tercera escribe `1,3`. Revisa siempre los nombres y los prefijos que ha detectado el asistente.
+La red 1 es la red del equipo con permiso para abrir el panel. Los permisos del panel se eligen por separado. Si cometes un error en una IP, nombre o lista de redes, puedes corregir ese campo. La opción de varias redes requiere incluir la red 1. Para seleccionar la principal y la tercera escribe `1,3`. Revisa siempre los nombres y los prefijos que ha detectado el asistente.
 
 Si ya instalaste los programas y decides posponer Tailscale, elige **Dejar sin vincular**. Conserva la sesión hasta guardar la contraseña. Si pierdes la conexión, el menú no puede recuperar la contraseña original en texto claro.
 
@@ -200,7 +221,7 @@ El firmware puede borrar las unidades de arranque. Si ya hay un mecanismo compat
 | Ya existe una instalación | Abre **Estado y diagnóstico**. Puedes volver al menú incluso sin Internet. |
 | Un puerto está ocupado | Utiliza la URL que aparece al final. Las actualizaciones mantienen los puertos que se eligieron al instalar. |
 | El panel funciona, pero ha fallado la prueba DNS | Si el asistente retiró las reglas, revisa las listas y servidores DNS en AdGuard. Abre el menú y elige **Activar el DNS de las redes ya configuradas**. Confirma los orígenes con `ACTIVAR`. |
-| Otro equipo no puede abrir el panel | Comprueba la IP de origen indicada al terminar. El panel queda limitado al equipo autorizado. |
+| Otro equipo no puede abrir el panel | Comprueba la IP de origen indicada al terminar. Revisa **Acceso al panel de AdGuard** en el menú. |
 | Tailscale está pendiente | En el menú elige **Configuración de Tailscale** y completa la vinculación. |
 
 Accede localmente por IP. Devuelve primero el DNS anterior a DHCP y renueva un cliente. Retira las reglas del puerto 53 o elige Desinstalar. Esta última opción conserva los datos y la identidad de Tailscale. Si se pierde `/data`, necesitarás una copia independiente.

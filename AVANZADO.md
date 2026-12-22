@@ -33,6 +33,8 @@ python3 ucg.py --host 10.30.0.1 status
 
 La parte izquierda de cada alcance es la IP del router con su prefijo real. La derecha selecciona una subred o un único cliente. Para retirar los alcances usa `dns-off`. Esta operación conserva AdGuard, el panel y las reglas de UniFi. Antes de cambiar el DNS de DHCP prueba UDP, TCP, el panel y la resolución desde cada red.
 
+Para combinar orígenes de administración usa por ejemplo `--panel-from 10.30.1.34,172.21.9.32/27` si ambas redes están disponibles. El modo `exercise` admite solo un cliente.
+
 ## Probar un equipo y pasar a una LAN
 
 Si quieres ampliar el alcance sin reinstalar, durante la instalación selecciona las LAN en las que escuchará AdGuard, omite `--dns-from` y usa el puerto 53 inicialmente solo para un equipo. El puerto alternativo quedará accesible desde las LAN autorizadas.

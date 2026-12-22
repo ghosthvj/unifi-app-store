@@ -105,15 +105,15 @@ PLATFORMS = {
     "arm64": Platform("arm64", 64, 183,
         "87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45",
         "76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28",
-        "97827cb71d365e62fc11728906ed8a511d503faeca1f8b049096aaa57b8ccba5"),
+        "d5e2fe3c0ea89d880e47fe5a2980756c768e04cc6b3632f83fd57f9f5b3a5baf"),
     "amd64": Platform("amd64", 64, 62,
         "a0c599480f511178abec1fe1c05a7a7656a9772611618f1968243bd62ccabd2e",
         "c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7",
-        "4b9e0f57f0b7305178021bed31ab2bf997ae6a8d05394bf031790dfb3450f5d7"),
+        "ae25bb35a91ae18624df676509e3db526d912f9bed475cde82ba6ca28d4aedef"),
     "arm": Platform("armv7", 32, 40,
         "08616f8bc62a696c9b7fc0514a217fbdfcf6114c194f7e6ce2e009c2367e37b7",
         "ea9d0c86cc5018233ad4a0669e0ddda5de9b38c97d86782ff59cbfee04d620fc",
-        "c52178e9385003c039ce81809e9d6cd13043352491fc3cdb04fb92f5ed5ef7f6"),
+        "bcd6585d1b5a63be61ca8fab9f106ebf5330268a8051c5e03e8d99cd90c280c5"),
 }
 
 
@@ -214,6 +214,8 @@ class Facts:
     gateway_python: bool = True
     updates: bool = False
     tsdns: bool = False
+    panel_access: bool = False
+    neighbours: tuple = ()
 
     @classmethod
     def parse(cls, output):
@@ -259,7 +261,7 @@ class Facts:
         return cls(arch[0], interfaces, set(map(int,busy)), values("EXISTS") == ["1"],
                    apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
                    values("PYTHON") in ([],["1"]),values("UPDATES")==["1"],
-                   values("TSDNS")==["1"] and apps==["both"])
+                   values("TSDNS")==["1"] and apps==["both"],values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")))
 
     def resolve(self, value, host):
         if value == "auto":

@@ -21,11 +21,11 @@ import (
 	"time"
 )
 
-// systemd opens a single socket on the LAN device and exact IPv4 address.
+// Each socket is bound to one LAN device and the same exact gateway IPv4.
 // Refuse unlisted peers before the TLS handshake.
 type limited struct {
 	net.Listener
-	source netip.Prefix
+	sources []netip.Prefix
 }
 
 func (l limited) Accept() (net.Conn, error) {
@@ -34,28 +34,51 @@ func (l limited) Accept() (net.Conn, error) {
 		if e != nil {
 			return nil, e
 		}
-		if a, ok := c.RemoteAddr().(*net.TCPAddr); ok && l.source.Contains(a.AddrPort().Addr().Unmap()) {
-			return c, nil
+		if a, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+			for _, src := range l.sources {
+				if src.Contains(a.AddrPort().Addr().Unmap()) {
+					return c, nil
+				}
+			}
 		}
 		c.Close()
 	}
 }
-func panel(address, allowed, cert, key string) {
-	src, err := netip.ParsePrefix(allowed)
-	if err != nil || !src.Addr().Is4() || !src.Addr().IsPrivate() || src.Bits() < 16 {
-		log.Fatal("invalid source")
+func parseSources(group string) ([]netip.Prefix, error) {
+	var sources []netip.Prefix
+	for _, entry := range strings.Split(group, ",") {
+		src, err := netip.ParsePrefix(entry)
+		if err != nil || !src.Addr().Is4() || !src.Addr().IsPrivate() || src.Bits() < 16 || src != src.Masked() || len(sources) >= 64 {
+			return nil, fmt.Errorf("invalid panel source")
+		}
+		sources = append(sources, src)
 	}
-	if os.Getenv("LISTEN_FDS") != "1" || os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) {
+	return sources, nil
+}
+
+func panel(address, allowed, cert, key string) {
+	groups := strings.Split(allowed, ";")
+	if len(groups) > 16 || os.Getenv("LISTEN_FDS") != strconv.Itoa(len(groups)) || os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) {
 		log.Fatal("systemd socket required")
 	}
-	file := os.NewFile(3, "lan")
-	listener, err := net.FileListener(file)
-	file.Close()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if listener.Addr().String() != address {
-		log.Fatal("unexpected listener")
+	var listeners []limited
+	for i, group := range groups {
+		sources, err := parseSources(group)
+		if group == "-" && i == 0 && len(groups) > 1 {
+			sources = nil
+		} else if err != nil {
+			log.Fatal(err)
+		}
+		file := os.NewFile(uintptr(3+i), "lan")
+		listener, err := net.FileListener(file)
+		file.Close()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if listener.Addr().String() != address {
+			log.Fatal("unexpected listener")
+		}
+		listeners = append(listeners, limited{listener, sources})
 	}
 	port := os.Getenv("UCG_WEB_PORT")
 	if port == "" {
@@ -105,7 +128,11 @@ func panel(address, allowed, cert, key string) {
 		proxy.ServeHTTP(w, r)
 	})
 	srv := http.Server{Handler: handler, ReadHeaderTimeout: 6 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
-	log.Fatal(srv.ServeTLS(limited{listener, src}, cert, key))
+	errors := make(chan error, len(listeners))
+	for _, l := range listeners {
+		go func(listener limited) { errors <- srv.ServeTLS(listener, cert, key) }(l)
+	}
+	log.Fatal(<-errors)
 }
 func value(path, label string) int64 {
 	data, _ := os.ReadFile(path)

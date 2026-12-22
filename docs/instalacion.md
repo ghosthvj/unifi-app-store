@@ -111,7 +111,7 @@ Escribe la **IP local del ordenador** en el que abrirás el navegador. En el eje
 
 ![Comprobación de versiones, memoria, interfaces y pregunta por la IP del ordenador](capturas/02-ip-del-ordenador.png)
 
-Reserva esa IP en UniFi. La terminación `/32` indica que solo ese equipo puede abrir el panel. El acceso sigue limitado aunque filtres varias redes. Evita usar una IP de invitados, de una VPN o del propio router.
+Reserva esa IP en UniFi. Es el permiso inicial del panel y podrás ampliarlo después de elegir el DNS.
 
 ## 4. Decide quién usará el DNS
 
@@ -127,6 +127,21 @@ Reserva esa IP en UniFi. La terminación `/32` indica que solo ese equipo puede 
 **Si eliges varias**, escribe los números separados por comas. Hay que incluir la red 1. En este recorrido se escribió `3` y después `1,2` para comprobar dos redes con prefijos diferentes. Elige solo las redes a las que quieras aplicar el filtrado.
 
 ![Red principal e invitados con sus IP de gateway y la pregunta por la selección](capturas/04-varias-redes.png)
+
+### Elige quién puede abrir el panel
+
+Después de elegir el alcance del DNS, el asistente muestra las redes locales de UniFi que reconoce para administración. **Intro** conserva el acceso actual. En una instalación nueva empieza con tu equipo y debes incluirlo para comprobar la conexión.
+
+| Escribe | Resultado en el ejemplo |
+| --- | --- |
+| `?` | Muestra las IP vistas recientemente por el router y sus códigos. Si falta un equipo, escribe su IPv4. |
+| `E1,E2` | Autoriza solo esas dos IP. Reserva las direcciones en DHCP porque el permiso sigue a la IP. |
+| `1,E3` | Autoriza la primera red completa, incluidos equipos futuros, y un equipo de la segunda. |
+| `1,2` | Autoriza las dos redes completas. Comprueba los prefijos antes de aceptar. |
+
+La contraseña sigue siendo obligatoria. Las redes de invitados identificadas y las interfaces ambiguas quedan fuera del selector. El cortafuegos de UniFi puede seguir bloqueando el acceso entre redes.
+
+![Red principal y un equipo de otra red](capturas/04c-acceso-panel.png)
 
 <details>
 <summary>Comparar los resúmenes para un cliente, una LAN o servicio local</summary>

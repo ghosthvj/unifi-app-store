@@ -5,6 +5,8 @@ DefaultDependencies=no
 # The socket follows the application, including skipped starts on unsupported firmware.
 BindsTo=ucgf-adguard.service
 After=network.target ucgf-adguard.service
+# Bring up listeners on additional VLANs even before the first primary LAN request.
+Wants=ucgf-panel.service
 Before=shutdown.target
 Conflicts=shutdown.target
 [Socket]
