@@ -55,6 +55,10 @@ def trial(profile, arch, directory, *, existing=None):
                  cwd=base, text=True, stdout=sp.PIPE, check=False, timeout=100)
     print(run.stdout, flush=True)
     run.check_returncode()
+    if profile=='adguard' and not existing:
+        sp.run(['sudo','-n','unshare','--net','--pid','--fork','--kill-child','--mount-proc',
+                '/usr/bin/python3','-IB',str(ROOT/'ci/dns_recovery.py'),str(base),
+                str(os.getuid()),str(os.getgid())],check=True,timeout=60)
     expected = ['loopback only', 'Test complete without registration or LAN rules']
     if 'adguard' in selected:
         expected += ['DNS blocking verified over UDP and TCP', 'HTTP 401', 'Local DNS response 192.0.2.123 verified']

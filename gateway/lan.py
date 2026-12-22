@@ -320,6 +320,67 @@ def check_policy(rows,port,apply=False,verify=False):
                 reserve(nat_rule,data['nat'])
                 reserve(allow,data['filter'])
 
+PROBE_NAME='ucg-block.test'
+
+
+def quiet_probe(raw):
+    """Edit only the two ignore lists in AdGuard's own serialized configuration."""
+    sections=('querylog','statistics')
+    if raw.lstrip().startswith('{'):
+        data=json.loads(raw)
+        for key in sections:
+            section=data.setdefault(key,{})
+            require(isinstance(section,dict),'Invalid AdGuard settings')
+            names=section.setdefault('ignored',[])
+            require(isinstance(names,list) and all(isinstance(s,str) for s in names),'Invalid ignore list')
+            if PROBE_NAME not in names:names.append(PROBE_NAME)
+            section['ignored_enabled']=True
+        return json.dumps(data,ensure_ascii=False,allow_nan=False)
+    lines=raw.splitlines(keepends=True)
+    for key in sections:
+        starts=[i for i,line in enumerate(lines) if line.rstrip()==key+':']
+        require(len(starts)==1,'Expected standard AdGuard settings for '+key)
+        start=starts[0]+1
+        end=next((i for i in range(start,len(lines)) if not lines[i].startswith((' ','#','\n'))),len(lines))
+        body=lines[start:end]
+        for field in ('ignored_enabled','ignored'):
+            indices=[i for i,line in enumerate(body) if line.startswith('  '+field+':')]
+            require(len(indices)<=1,'Duplicate AdGuard ignore setting')
+            i=indices[0] if indices else len(body)
+            value=body[i].partition(':')[2].strip() if indices else ''
+            if field=='ignored_enabled':
+                require(value in ('true','false',''),'Unexpected AdGuard ignore switch')
+                body[i:i+len(indices)]=['  ignored_enabled: true\n']
+            else:
+                require(value in ('','[]','null'),'Expected a standard AdGuard ignore list')
+                body[i:i+len(indices)]=['  ignored:\n']
+                j=i+1
+                while j<len(body) and body[j].startswith('    - '):j+=1
+                if not any(line[6:].strip() in (PROBE_NAME,"'"+PROBE_NAME+"'",json.dumps(PROBE_NAME))
+                           for line in body[i+1:j]):
+                    body.insert(i+1,'    - '+PROBE_NAME+'\n')
+        lines[start:end]=body
+    return ''.join(lines)
+
+
+def migrate_probe(path):
+    """Called with AdGuard stopped and a rollback snapshot already in place."""
+    require(path.is_file() and not path.is_symlink(),'Invalid AdGuard configuration')
+    raw=path.read_text()
+    updated=quiet_probe(raw)
+    if updated==raw:return
+    temp=path.with_name('.probe-'+os.urandom(8).hex())
+    try:
+        with temp.open('x') as out:
+            os.fchmod(out.fileno(),0o600)
+            out.write(updated)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp,path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def probe(host,port,tcp):
     # Marker DNS A used exclusively to check the local filter.
     xid=os.urandom(2)
@@ -501,6 +562,9 @@ def main(action,*args):
         print(json.dumps(dhcp_records(args)))
         return
     os.umask(0o077)
+    if action=='quiet-probe':
+        migrate_probe(D/'agh/AdGuardHome.yaml')
+        return
     if action=='quota':
         show_rate()
         return

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.28](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.28) · 2026-12-22
+
+**Keep AdGuard health checks out of the dashboard · Pre-release**
+
+- Exclude `ucg-block.test` from new statistics and query log entries on fresh installs and upgrades. Keep existing entries and the blocking rule.
+- Enable both ignore lists, including any previously disabled entries. Preserve other settings and historical data.
+- Exercise the real DNS watcher in isolated Linux networks with a client, AdGuard shutdown, native DNS fallback and automatic recovery.
+
 ## [1.4.27](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.27) · 2026-12-22
 
 **Read-only DHCP DNS check for AdGuard Home · Pre-release**

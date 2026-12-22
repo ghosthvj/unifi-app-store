@@ -1021,7 +1021,10 @@ deploy() {
     if [[ $menu_only == yes ]]; then
         if has_ts; then ts set --auto-update=false; fi
     else
-        if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
+        if has_ag; then
+            if [[ $mode == update ]]; then python3 -IB "$C/lan.py" quiet-probe; fi
+            "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"
+        fi
         touch "$D/enabled"
         restore_units
     fi

@@ -7,7 +7,7 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.27/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.28/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
@@ -66,7 +66,7 @@ nslookup -type=A ucg-block.test 192.168.1.1
 nslookup -type=A example.org 192.168.1.1
 ```
 
-Expect `0.0.0.0` for the first query and a normal address for the second. With `dig`, repeat using `dig +tcp @192.168.1.1 ucg-block.test A`. Check the AdGuard query log and [Site Manager](https://unifi.ui.com/). Only clients sending DNS to the gateway use this path. The installer leaves DHCP unchanged.
+Expect `0.0.0.0` for the first query and a normal address for the second. With `dig`, repeat using `dig +tcp @192.168.1.1 ucg-block.test A`. The installer excludes `ucg-block.test` from both the query log and statistics. Upgrading enables both ignore lists, including any saved entries. Older results can remain until they expire. Keep the blocking rule for automatic recovery. Check the second query in the AdGuard query log and [Site Manager](https://unifi.ui.com/). Only clients sending DNS to the gateway use this path. The installer leaves DHCP unchanged.
 
 For a network marked **Change**, open [UniFi Network → Settings → Networks](https://help.ui.com/hc/en-us/articles/15179064940439-UniFi-DNS-Records-and-Local-Hostnames), choose the network and find **DNS Server**. Enter only the recommended gateway IP. Renew one test client’s lease and check its DNS again. Review any existing local DNS dependencies before replacing a server.
 
