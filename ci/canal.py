@@ -166,10 +166,21 @@ def unavailable(path):
 
 def public_command(current):
     # Reproduce la primera petición de la consola desde un equipo externo.
-    p = sp.run(['curl','-q','--max-time','20','-fsS',ORIGIN],capture_output=True,timeout=22)
+    p = sp.run(['curl','-q','--max-time','20','-sS','-D','/dev/stderr',ORIGIN+'/'],
+               capture_output=True,timeout=22)
     print('Descarga del comando público con curl',p.returncode,flush=True)
-    require(p.returncode==0 and (b'--comprobar' in p.stdout if current else
-            b'No se ha instalado nada' in p.stdout), 'La consola externa no recibió el lanzador esperado')
+    diagnostics(p.stderr)
+    ok = p.returncode==0 and (b'--comprobar' in p.stdout if current else
+            b'No se ha instalado nada' in p.stdout)
+    if not ok:
+        print('Estado del enlace',re.findall(rb'error code: (\d+)',p.stdout[:200]))
+    return ok
+
+
+def diagnostics(headers):
+    for line in headers.splitlines():
+        if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):
+            print('Descarga',line[:120].decode(errors='ignore'))
 
 
 def exercise(script,token=''):
@@ -182,9 +193,7 @@ def exercise(script,token=''):
     proc = sp.run(['bash','-s','--','--comprobar'],input=script,capture_output=True,env=env,timeout=185)
     text = proc.stdout.decode('utf-8',errors='replace')
     if proc.returncode:
-        for line in proc.stderr.splitlines():
-            if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):
-                print('Descarga',line[:120].decode(errors='ignore'))
+        diagnostics(proc.stderr)
         print('Código del lanzador',proc.returncode, 'HTTP',re.findall(rb'error: (\d{3})',proc.stderr))
     require(proc.returncode==0 and all(s in text for s in ('AdGuard Home','Tailscale','Aplicación 1 de 2',
             'Aplicación 2 de 2','En el router empezarían','No se han hecho cambios')), 'Falló el recorrido del instalador')
@@ -203,7 +212,8 @@ def deliver(release,trial):
     require(release['draft'] is False and number(tag),'Borrador o etiqueta no válida')
     eligible(release)
     current = read_current()
-    public_command(current)
+    visible = public_command(current)
+    require(visible or trial,'La consola externa no recibió el lanzador esperado')
     if current and not trial:
         if current['version']==tag[1:]:
             print('La estable ya está publicada',tag)
@@ -231,6 +241,7 @@ def deliver(release,trial):
         unavailable(prefix+'/inicio.sh')
         unavailable(path)
         require(read_current()==current,'Se ha modificado la versión pública durante el ensayo')
+        require(visible,'La consola externa no recibió el aviso adecuado')
         print('Ensayo privado correcto · Sin cambio de versión pública · Caducidad de 15 minutos')
         return
     require(select(rest('/releases?per_page=100',True))==release,'Ha cambiado la selección estable')
@@ -251,7 +262,7 @@ def main():
     target = select(rest('/releases?per_page=100',True),trial)
     if not target:
         require(read_current() is None,'La versión publicada ya no figura como estable en GitHub. Revisa el canal.')
-        public_command(None)
+        require(public_command(None),'Fallo de la línea pública')
         print('Sin versión estable. Sigue activo el aviso de espera.')
         return
     deliver(target,trial)
