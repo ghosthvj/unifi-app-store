@@ -10,6 +10,47 @@ from unittest.mock import patch
 import ucg
 
 
+class DNSRecoveryTests(unittest.TestCase):
+    def test_edit_preserves_old_state_on_failure(self):
+        import hashlib
+        source=(ucg.GATEWAY/'manage').read_text()
+        script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]
+        self.assertNotIn('    edit-dns) lock;',script)
+        script+=r"""
+D=$1
+if [[ $(uname) == Darwin ]]; then sha256sum(){ shasum -a 256 "$@"; }; fi
+MODE=$2
+platform(){ :; }
+check_units(){ :; }
+verify_release(){ :; }
+multi_dns(){
+ if [[ $1 == replace ]]; then
+    [[ $MODE != fail-before ]] || return 33
+    printf new > "$D/lan.json"
+ fi
+}
+systemctl(){ echo "$*" >>"$D/log"; }
+clear_rules(){ :; }
+wait_rules(){ [[ $MODE != fail-after || $(cat "$D/lan.json") == old ]]; }
+edit_dns "$3" test
+"""
+        for mode in ('stale','ok','fail-before','fail-after'):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as d:
+                base=Path(d)
+                f=base/'lan.json'
+                f.write_text('old')
+                (base/'enabled').touch()
+                (base/'owner').write_text('# ucg-fiber-tools v1\n')
+                digest=hashlib.sha256(f.read_bytes()).hexdigest() if mode!='stale' else 'mismatch'
+                result=sp.run(['bash','-c',script,'local',d,mode,digest],
+                              capture_output=True,text=True,timeout=10)
+                self.assertEqual(result.returncode==0,mode=='ok',result.stderr)
+                self.assertEqual(f.read_text(),'new' if mode=='ok' else 'old')
+                if mode.startswith('fail'):
+                    self.assertIn('Previous DNS networks restored',result.stdout,result.stderr)
+                if mode=='stale':self.assertFalse((base/'log').exists())
+
+
 class PanelStartupTests(unittest.TestCase):
     def render(self, panel, legacy=False):
         script = (ucg.GATEWAY / 'manage').read_text()

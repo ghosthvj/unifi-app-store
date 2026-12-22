@@ -1069,7 +1069,7 @@ deploy() {
     done
 }
 edit_dns() {
-    local digest=$1 saved
+    local digest=$1
     shift
     platform
     check_units
@@ -1079,12 +1079,13 @@ edit_dns() {
     [[ ! -f $D/tsdns.json ]] || die 'Remove the Tailscale DNS integration first, then re-enable it after checking the LAN.'
     verify_release "$C"
     multi_dns verify
-    saved=$(mktemp "$D/.lan-old.XXXXXXXX")
-    cp -p "$D/lan.json" "$saved"
+    # EXIT can run after function locals have gone out of scope.
+    DNS_BACKUP=$(mktemp "$D/.lan-old.XXXXXXXX")
+    cp -p "$D/lan.json" "$DNS_BACKUP"
     trap 'if [[ $? != 0 ]]; then
         systemctl stop "$LAN"
         clear_rules
-        mv -f "$saved" "$D/lan.json"
+        mv -f "$DNS_BACKUP" "$D/lan.json"
         systemctl start "$LAN"
         wait_rules
         log "Previous DNS networks restored"
@@ -1095,7 +1096,7 @@ edit_dns() {
     systemctl start "$LAN"
     wait_rules
     trap - EXIT
-    rm -- "$saved"
+    rm -- "$DNS_BACKUP"
 }
 finish_removal() {
     local app rel old unit path done_dir
