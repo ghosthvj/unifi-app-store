@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.16"
+VERSION = "1.4.17"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -429,6 +429,16 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
         print(output,end='',flush=True)
         match=re.search(r'^Stable manager update available · ([0-9]+\.[0-9]+\.[0-9]+)$',output,re.M)
         return match[1] if match else None
+    if action=='ts-check':
+        result=json.loads(sp.check_output(transport(ssh,cmd),timeout=30))
+        if (not isinstance(result,dict) or set(result)!={'settings','online','primary','exit_ready'}
+                or type(result['online']) is not bool or type(result['exit_ready']) is not bool
+                or not isinstance(result['primary'],list)):
+            raise ValueError('Invalid Tailscale check response.')
+        settings=ts_info(json.dumps(result['settings']))
+        if any(route not in settings['subnets'] for route in result['primary']):
+            raise ValueError('Unexpected primary network.')
+        return result
     if action=='ts-info':
         return ts_info(sp.check_output(transport(ssh,cmd),timeout=30))
     if action=='status' and status_view is not None:
@@ -519,6 +529,7 @@ def main(argv=None, connection=None):
         ("update", "update from the verified package in this folder"),
         ("rollback", "restore the previous release and DNS settings"),
         ("uninstall", "disable services and keep data"),
+        ("ts-check", "check local advertisements and Tailscale approval signals"),
         ("ts-info", "show Tailscale node preferences only"),
         ("ts-pause", "pause Tailscale and keep the node identity"),
         ("ts-resume", "resume Tailscale with the saved settings"),
@@ -761,7 +772,7 @@ def main(argv=None, connection=None):
                 raise ValueError("Invalid Tailscale name")
             args.extend([str(opts.allow_incoming).lower(),opts.hostname])
     result=execute(ssh, action, args)
-    if action=='ts-info' and connection is None:
+    if action in ('ts-info','ts-check') and connection is None:
         print(json.dumps(result,ensure_ascii=False))
     return result
 

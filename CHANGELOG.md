@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.17](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.17) · 2026-12-22
+
+**Guided Tailscale setup · Pre-release**
+
+- Review local networks, exit node, incoming access and device name on one interactive screen. Sharing starts off.
+- Confirm before downloading the app. Sign in through the private link, then check the account and advertised routes.
+- See which settings need attention in Machines and check again after approval. Keep the numbered fallback for basic terminals.
+
 ## [1.4.16](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.16) · 2026-12-22
 
 **Simpler menus · Pre-release**

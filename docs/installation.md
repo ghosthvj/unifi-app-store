@@ -7,7 +7,7 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.16/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.17/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
@@ -30,7 +30,7 @@ For a private dashboard, a single test device or local DNS only, type **a** and 
 
 ### Tailscale
 
-Press <kbd>Enter</kbd> to approve a private link when setup finishes. Choose **1** to leave the gateway unlinked or **3** for the [advanced options](tailscale.md).
+Use ↑ ↓ and **Space** to choose networks or an exit node. Keep **Link my account** checked to sign in after installation. Press **Enter** to review. [See how each option works](tailscale.md).
 
 ![Tailscale setup](screenshots/tailscale.png)
 

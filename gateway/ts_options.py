@@ -79,6 +79,17 @@ def info():
     status=json.loads(ts('status','--json'))
     return public(status.get('BackendState'),json.loads(ts('debug','prefs')))
 
+def check():
+    status=json.loads(ts('status','--json'))
+    cur=public(status.get('BackendState'),json.loads(ts('debug','prefs')))
+    node=status.get('Self') or {}
+    primary=node.get('PrimaryRoutes') or []
+    require(isinstance(primary,list),'Unknown primary route format.')
+    return dict(settings=cur,online=node.get('Online') is True,
+                primary=[route for route in cur['subnets'] if route in primary],
+                exit_ready=node.get('ExitNodeOption') is True)
+
+
 def report():
     """Separate what we advertise from the access seen by this node. Avoid peer data."""
     status=json.loads(ts('status','--json'))
@@ -124,6 +135,9 @@ def wait(expected):
     raise ValueError('The node did not confirm the changes. Check its status before continuing.')
 
 def change(action,*args):
+    if action=='ts-check':
+        print(json.dumps(check()))
+        return
     old=info()
     if action=='ts-info':
         print(json.dumps(old))

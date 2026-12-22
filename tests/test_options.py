@@ -438,4 +438,66 @@ class SharedDNS(unittest.TestCase):
             lan.healthy(self.rows,1053)
             with self.assertRaises(ValueError):lan.healthy(self.rows,1054)
 
+
+
+class GuidedTailscale(unittest.TestCase):
+    def options(self,*keys):
+        with patch.object(w.selector,'reserved_rows',4),patch.object(w.selector,'keyboard',return_value=contextlib.nullcontext(1)), \
+             patch.object(w.selector,'read_command',side_effect=keys),contextlib.redirect_stdout(io.StringIO()) as out:
+            result=w.sharing_options(facts(),w.initial_node(),installing=True)
+        return result,out.getvalue()
+
+    def test_defaults_unlinked_and_cancel(self):
+        default,text=self.options('')
+        self.assertEqual(default,w.initial_node())
+        self.assertIn('Share 10.24.0.0/23',text)
+        self.assertIn('Share 172.30.0.16/28',text)
+        self.assertEqual(self.options('SPACE','')[0],{})
+        self.assertIsNone(self.options('q')[0])
+
+    def test_lan_and_exit_require_incoming(self):
+        picked,text=self.options('DOWN','SPACE','DOWN','DOWN','SPACE','DOWN','SPACE','')
+        self.assertEqual(picked['subnets'],['10.24.0.0/23'])
+        self.assertTrue(picked['exit_node'] and picked['incoming'])
+        self.assertIn('Turn off LAN sharing',text)
+        self.assertIn('internet through this router',text)
+
+    def test_pending_link_never_applies_routes(self):
+        run=Mock(side_effect=[None,current(state='NeedsMachineAuth')])
+        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['','q']),contextlib.redirect_stdout(io.StringIO()):
+            w.apply_ts_proposal(run,facts(),current(incoming=True,exit_node=True),True)
+        self.assertEqual(run.call_args_list,[call('login','--hostname','gateway'),call('ts-info')])
+
+    def test_approval_then_recheck(self):
+        desired=current(incoming=True,exit_node=True,subnets=['10.24.0.0/23'])
+        pending=dict(online=True,settings=desired,primary=[],exit_ready=False)
+        ready=dict(pending,primary=desired['subnets'],exit_ready=True)
+        run=Mock(side_effect=[None,current(),None,pending,ready])
+        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['','']),contextlib.redirect_stdout(io.StringIO()) as out:
+            w.apply_ts_proposal(run,facts(),desired,True)
+        self.assertEqual([c.args[0] for c in run.call_args_list],['login','ts-info','ts-options','ts-check','ts-check'])
+        for value in ('Edit route settings','Use as exit node','active · primary','available'):
+            self.assertIn(value,out.getvalue())
+
+    def test_no_false_success_offline(self):
+        desired=current(exit_node=True,incoming=True)
+        run=Mock(return_value=dict(online=False,settings=desired,primary=[],exit_ready=True))
+        with patch('builtins.input',return_value='q'),contextlib.redirect_stdout(io.StringIO()) as out:
+            w.approval_check(run,desired)
+        self.assertNotIn('available',out.getvalue())
+        self.assertIn('connection unconfirmed',out.getvalue())
+
+    def test_minimal_snapshot(self):
+        info={'BackendState':'Running','Self':{'Online':True,'PrimaryRoutes':['10.24.0.0/23','172.30.0.16/28']},'Peer':{'hidden':1}}
+        with patch.object(ts,'ts',side_effect=[json.dumps(info),json.dumps(prefs(AdvertiseRoutes=['10.24.0.0/23']))]):
+            state=ts.check()
+        self.assertEqual(state['primary'],['10.24.0.0/23'])
+        self.assertNotIn('hidden',json.dumps(state))
+        self.assertNotIn('EXCLUDED',json.dumps(state))
+        with patch.object(ucg.sp,'check_output',return_value=json.dumps(state)):
+            self.assertEqual(ucg.execute([],'ts-check'),state)
+        state['online']='yes'
+        with patch.object(ucg.sp,'check_output',return_value=json.dumps(state)),self.assertRaises(ValueError):
+            ucg.execute([],'ts-check')
+
 if __name__=='__main__':unittest.main()

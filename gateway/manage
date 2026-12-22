@@ -1188,7 +1188,7 @@ if [[ -f $D/pending/addition || -f $D/pending/removal ]]; then
     esac
 fi
 case "${1:-}" in
-    login|routes|ts-options|ts-info|ts-pause|ts-resume|ts-policy) has_ts || die 'Tailscale is not installed' ;;
+    login|routes|ts-options|ts-info|ts-check|ts-pause|ts-resume|ts-policy) has_ts || die 'Tailscale is not installed' ;;
     dns-on|dns-off|lan-on|lan-preview|watch|clear) has_ag || die 'AdGuard is not installed' ;;
     tsdns-on|tsdns-off|tsdns-status) has_ag && has_ts && [[ -f $C/tsdns.py ]] || die 'AdGuard and Tailscale are both required' ;;
 esac
@@ -1336,9 +1336,9 @@ case "${1:-}" in
     tsdns-on) lock; platform; check_units; tsdns_on ;;
     tsdns-off) lock; check_units; tsdns_off ;;
     tsdns-status) tsdns_status ;;
-    ts-info)
+    ts-info|ts-check)
         need python3
-        python3 -IB "$C/ts_options.py" ts-info ;;
+        python3 -IB "$C/ts_options.py" "$1" ;;
     routes|ts-options|ts-pause|ts-resume)
         lock; platform
         need python3

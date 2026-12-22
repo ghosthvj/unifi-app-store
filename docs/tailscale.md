@@ -4,13 +4,29 @@
 
 ## Connect the gateway
 
-Choose **Tailscale**. Press Enter to link after setup, **1** to leave it unlinked or **3** to customize the node. Review the summary and type `INSTALL`.
+1. Choose **Tailscale**. Move with ↑ ↓ and press **Space** to change an option. No network is shared by default.
+2. Press **Enter** to review. Type **INSTALL** to download, verify and install the app.
+3. Open the private link, sign in and approve the device. When prompted, press **Enter** in the terminal to check the result.
 
-![Default Tailscale configuration](screenshots/review-tailscale.png)
+![Tailscale setup](screenshots/tailscale.png)
 
-Open the private login link and approve the correct gateway in your account. Do not share the link. Verify the node in [Machines](https://login.tailscale.com/admin/machines). If you skipped sign-in, choose **App settings → Tailscale settings** from the installed menu.
+| Option | What it does |
+| --- | --- |
+| Link my account | Turn off to install without signing in. Link later under **App settings → Tailscale settings**. |
+| Share a network | Reach devices on that LAN from an authorized remote device. Use the subnet and interface to identify it. |
+| Exit node | Let authorized clients choose this router for internet access. This can expose your public IP to their internet traffic. |
+| Incoming connections | Let authorized Tailscale devices reach the router. Sharing a network or an exit node requires this. |
+| Device name | Change how the router appears in your Tailscale account. |
 
-The default setup uses userspace networking. Incoming connections are blocked. The gateway leaves Tailscale SSH off, ignores advertised DNS and routes, and does not advertise any LAN or exit node. Check the node key expiry in the admin console.
+![Tailscale review](screenshots/review-tailscale.png)
+
+On a basic terminal, choose **1** to leave the router unlinked, **2** to sign in without sharing or **3** to customize sharing. The gateway leaves Tailscale SSH off and ignores advertised DNS and routes.
+
+## Check approvals
+
+Open [Machines](https://login.tailscale.com/admin/machines) and locate your device. If it needs [device approval](https://tailscale.com/docs/features/access-control/device-management/device-approval), ask an administrator to approve it. For advertised networks, open **… → Edit route settings**, enable the selected subnets and, if requested, **Use as exit node**. Save and press **Enter** to check again.
+
+You can also open **App settings → Tailscale settings → Check account and route approvals**. A route that is not primary may be on standby. The router cannot confirm another device’s permissions or internet access. Test over mobile data. To use the exit node, select the router in the client’s [Exit Node menu](https://tailscale.com/docs/features/exit-nodes).
 
 ## Optional sharing
 

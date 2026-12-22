@@ -55,7 +55,7 @@ def panel_details(new_password=None):
     if new_password is not None:
         w.detail('Username','admin')
         w.detail('Password',new_password)
-        w.note('Save this in a password manager now. Keep this screen private and off camera.',tone='gold')
+        w.note('Save this password now. It appears only once.',tone='gold')
     else:
         w.note('Existing username and password kept.')
     try:
@@ -218,10 +218,11 @@ def wizard(installed=False,add=False):
         if w.REGISTRY.has(apps,'tailscale'):
             plan.link(run,facts)
             w.ensure_link(facts,run('doctor'))
-            try:info=run('ts-info')
-            except (OSError,ValueError,sp.SubprocessError):
-                print('Tailscale status unconfirmed. Open Status and diagnostics to check.')
-            else:w.ts_summary(info)
+            if not (plan.link_name and w.selector.reserved_rows):
+                try:info=run('ts-info')
+                except (OSError,ValueError,sp.SubprocessError):
+                    print('Tailscale status unconfirmed. Open Status and diagnostics to check.')
+                else:w.ts_summary(info)
         print()
         w.note('Installation complete on the gateway.',tone='green')
         return 'again'
