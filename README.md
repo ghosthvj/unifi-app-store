@@ -2,11 +2,13 @@
 
 **AdGuard Home y Tailscale para gateways UniFi** · Versión 1.4.8 en pruebas
 
+[Descargar la 1.4.8](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.8) · [Historial de cambios](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Opciones del menú](#opciones-del-menú) · [Guía visual](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md)
+
 Para equipos con UniFi OS 6.0.19 y UniFi Network 11.1.61 instalado en el propio gateway.
 
 El asistente se ejecuta en el router. Descarga los programas elegidos y los valida. Puedes instalar solo AdGuard Home, solo Tailscale o ambos. Si detecta una instalación existente, abre el menú de mantenimiento.
 
-**Equipo probado** · UCG Fiber ARM64. Se verificó el reinicio físico en 1.4.0 y el DNS remoto por Tailscale en 1.4.2. En el Fiber se comprobó también la versión 1.4.6 tras reiniciar. En el Fiber se actualizó a la 1.4.7 y se comprobó el acceso al panel desde el menú. La interfaz de la 1.4.8 se prueba en laboratorio. Antes de probar en otros modelos consulta [la matriz de compatibilidad](COMPATIBILIDAD.md) y [los resultados y límites de las pruebas](PRUEBAS.md).
+**Estado de las pruebas** · La 1.4.8 pasó 238 pruebas automáticas y cinco recorridos en laboratorio. La última versión probada en un UCG Fiber ARM64 es la [1.4.7](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.7), con reinicio físico comprobado en la 1.4.6. Consulta la [matriz de compatibilidad](COMPATIBILIDAD.md) y los [resultados y límites de las pruebas](PRUEBAS.md).
 
 > Proyecto independiente y experimental. Ubiquiti advierte de que los cambios por consola pueden afectar a la garantía. Consulta las [condiciones](https://ui.com/eula/?direct=true) y la [guía de acceso a consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Guarda una copia de UniFi, apunta el DNS actual y conserva acceso local al equipo.
 
@@ -42,7 +44,34 @@ La [guía visual](https://github.com/jcastro/unifi-app-store/blob/main/docs/READ
 | Revisar el estado, actualizar o cambiar la frecuencia | [Mantenimiento](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md) |
 | Recuperar el servicio o retirarlo sin perder los datos | [Recuperación y retirada](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md) |
 
-## Acceso al panel de AdGuard en la 1.4.7
+## Opciones del menú
+
+Si ya instalaste el gestor, abre Debug o SSH local en el gateway y ejecuta esta línea. El menú está guardado en el equipo y funciona sin conexión al servidor de descargas.
+
+```sh
+/data/ucg-fiber/current/abrir
+```
+
+Las opciones dependen de las aplicaciones instaladas y del estado de la red. Elige por nombre, ya que el número puede cambiar.
+
+| Opción | Qué puedes hacer |
+| --- | --- |
+| Estado y diagnóstico | Consultar las versiones, los servicios, las pruebas DNS y el acceso al panel. |
+| Reparar después de un reinicio o actualización | Restaurar el arranque en versiones compatibles de UniFi. |
+| Actualizar conservando selección y datos | Actualizar el gestor. Aparece al ejecutar el instalador de la versión nueva. |
+| Volver a la versión anterior | Recuperar el gestor anterior y la copia de configuración de AdGuard, si están disponibles. |
+| Desinstalar y conservar datos | Retirar los servicios instalados y conservar sus datos. Si instalaste ambos, se retiran los dos. |
+| Retirar las reglas DNS del puerto 53 | Devolver las consultas al DNS de UniFi y mantener AdGuard instalado. |
+| Activar el DNS de las redes ya configuradas | Recuperar el filtrado tras revisar las redes y las pruebas de AdGuard. |
+| Configuración de Tailscale | Vincular, pausar, reanudar, cambiar el nombre, permitir entradas, compartir redes, ofrecer salida o retirar anuncios. |
+| Actualizar aplicaciones y elegir frecuencia | Consultar versiones, instalar las estables ahora o elegir entre revisión cada 24 horas y actualización manual. |
+| DNS de Tailscale con AdGuard | Consultar, activar o retirar el filtrado remoto si se cumplen los [requisitos](#usar-adguard-desde-tailscale). |
+| Acceso al panel de AdGuard | Elegir equipos y redes para la web HTTPS de forma independiente del DNS. |
+| Salir | Cerrar el menú sin aplicar cambios. |
+
+![Menú local de mantenimiento con las dos aplicaciones instaladas](https://github.com/jcastro/unifi-app-store/blob/main/docs/capturas/40-menu-local.png?raw=true)
+
+## Acceso al panel de AdGuard
 
 Después de elegir el alcance del DNS, el asistente muestra las redes locales de UniFi que reconoce para administración. **Intro** conserva el acceso actual. En una instalación nueva empieza con tu equipo y debes incluirlo para comprobar la conexión.
 
@@ -63,7 +92,7 @@ Si quieres volver a una versión anterior a la 1.4.7, deja primero un único ori
 
 Puedes probar el selector sin conectar con un router mediante `sh instalar.sh --demo-panel`.
 
-## Qué cambia en la 1.4.6
+## Selección, importación y reglas DNS
 
 - Cada aplicación tiene su casilla. En catálogos grandes puedes buscar por nombre o categoría y escribir `*` para ver solo las marcadas. El selector se adapta a las consolas estrechas. Consulta [cómo integrar una aplicación](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo).
 - La [importación en una instalación nueva](AVANZADO.md) se limita a las listas de bloqueo y permitidos, las reescrituras y las reglas personales. Las actualizaciones mantienen la configuración de AdGuard que ya tienes en el gateway.
@@ -79,25 +108,17 @@ Pasar de la 1.4.4 o la 1.4.5 a esta revisión con AdGuard requiere reiniciar los
 
 Comprueba el número de versión en el menú antes de continuar. Mientras el repositorio sea privado, utiliza el comando temporal del propietario para descargar el gestor.
 
-## Si ya lo instalaste
-
-Abre Debug o una sesión SSH en el gateway. Pega esta línea para volver al menú incluso con el repositorio privado o sin acceso al servidor de descargas.
-
-```sh
-/data/ucg-fiber/current/abrir
-```
-
-Puedes consultar los servicios, reparar el arranque, cambiar las opciones de Tailscale, buscar versiones, configurar las actualizaciones automáticas o desinstalar conservando los datos. Para sustituir el propio instalador, usa el comando de la versión nueva y elige **Actualizar conservando selección y datos**.
-
 ## Instalar con una línea desde Debug o SSH
 
-**Mientras el repositorio sea privado**, el propietario puede generar una línea temporal desde un Mac con GitHub CLI ya conectado. En Terminal ejecuta lo siguiente. El comando para pegar en el router quedará en el portapapeles. El router descargará el ZIP automáticamente.
+**Mientras el repositorio sea privado**, usa un Mac con GitHub CLI conectado a una cuenta con acceso al repositorio. En Terminal ejecuta lo siguiente. El comando para pegar en el router quedará en el portapapeles. El router descargará el ZIP automáticamente.
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
 ```
 
-También puedes abrir `Copiar-comando.command` desde una copia local. En Linux usa `python3 -IB comando.py`. El comando contiene un enlace temporal de descarga del ZIP privado. Quien tenga ese enlace podrá descargarlo mientras dure. Evita compartirlo, grabarlo o publicarlo. Si caduca, genera otro. El token de tu cuenta se queda en el ordenador.
+Para elegir una versión concreta, abre [Releases](https://github.com/jcastro/unifi-app-store/releases) y descarga el archivo `UniFi-App-Store-<versión>.zip` y su `.sha256`. [Comprueba el ZIP](DISTRIBUCION.md#comprobar-el-archivo), descomprímelo y abre `Copiar-comando.command`. En Linux usa `python3 -IB comando.py` desde esa carpeta. Los enlaces **Source code** de GitHub contienen el código fuente.
+
+El comando contiene un enlace temporal de descarga del ZIP privado. Quien tenga ese enlace podrá descargarlo mientras dure. Evita compartirlo, grabarlo o publicarlo. Si caduca, genera otro. El token de tu cuenta se queda en el ordenador.
 
 **Solo si el repositorio y la versión se hacen públicos**, estará disponible esta línea sin GitHub CLI. Revisa antes el [script de entrada](install.sh).
 

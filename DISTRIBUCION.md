@@ -12,7 +12,22 @@ python3 -B tools/crear_paquete.py
 
 El programa comprueba las versiones, los auxiliares HTTPS y los archivos permitidos. Crea un ZIP temporal, lo vuelve a abrir y ejecuta las pruebas desde la copia extraída. Al terminar guarda el ZIP y la suma SHA-256 en `dist/`. El proceso funciona sin acceso al router, a GitHub ni a Internet. Si ya hay otro contenido con el mismo nombre en `dist/`, se detiene para conservarlo.
 
-Para cambiar de versión revisa `ucg.py`, `comando.py`, `install.sh` y los documentos. Al añadir archivos necesarios actualiza la lista de `tools/crear_paquete.py`. Antes de compartir el paquete revisa los cambios y comprueba que la etiqueta de GitHub coincide con la versión. Las pruebas de red y reinicio requieren un entorno separado. Consulta [las pruebas y sus límites](PRUEBAS.md).
+Para cambiar de versión revisa `ucg.py`, `comando.py`, `install.sh` y los documentos. Al añadir archivos necesarios actualiza la lista de `tools/crear_paquete.py`. Las pruebas de red y reinicio requieren un entorno separado. Consulta [las pruebas y sus límites](PRUEBAS.md).
+
+## Mantener el historial y las versiones de GitHub
+
+1. Añade la versión al principio de [CHANGELOG.md](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) siguiendo el formato de la entrada anterior. Usa el mismo número en el enlace y la etiqueta. Explica las opciones nuevas, lo que se conserva al actualizar y cualquier interrupción prevista. Distingue las pruebas en laboratorio de las realizadas en el gateway físico.
+2. Actualiza los enlaces de descarga del README y revisa las capturas afectadas. Genera el paquete desde la revisión que vas a etiquetar. Conserva los archivos de las versiones anteriores sin sustituirlos.
+3. En una copia del repositorio, genera las notas con el siguiente comando. Sustituye el número por el de la versión preparada. El programa comprueba la entrada del historial, la etiqueta escrita en el enlace, la suma y la versión interna del ZIP. Solo escribe las notas en la terminal.
+
+```sh
+python3 -IB tools/notas_version.py 1.4.8
+```
+
+4. En [Releases](https://github.com/jcastro/unifi-app-store/releases), crea un borrador con la etiqueta `v` seguida del número. Apunta la etiqueta al commit que generó el paquete. Pega las notas y adjunta el ZIP original y su archivo `.zip.sha256`. Marca **Pre-release** mientras esté en pruebas.
+5. Descarga los dos archivos del borrador y compáralos con los originales. Comprueba el comando de instalación en un entorno de prueba. Tras publicar, verifica de nuevo la etiqueta, los adjuntos y el comando desde una cuenta con acceso al repositorio.
+
+Las versiones de GitHub corresponden al gestor. Las actualizaciones automáticas de AdGuard Home y Tailscale se configuran aparte. El historial y el generador de notas se mantienen en el repositorio.
 
 ## Comprobar el archivo
 

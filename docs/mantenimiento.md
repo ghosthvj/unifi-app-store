@@ -92,6 +92,8 @@ Si solo querías ver el estado, pulsa Intro. Para salir sin aplicar cambios elig
 
 ## 4. Actualiza el gestor
 
+Revisa el [historial de cambios](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) y abre la versión elegida en [Releases](https://github.com/jcastro/unifi-app-store/releases). La nota de cada versión indica qué se ha cambiado. Elige el ZIP del instalador y comprueba su archivo `.sha256` si usas una copia local. La actualización diaria de AdGuard Home y Tailscale deja el gestor en su versión actual.
+
 Guarda una copia antes de empezar. Usa [el procedimiento de descarga](instalacion.md) de la versión nueva, comprueba la versión de la cabecera y elige **Actualizar conservando selección y datos**. Confirma con `ACTUALIZAR` desde una conexión local.
 
 ![Elección de actualización del gestor y aviso de posible reinicio de los servicios](capturas/43-actualizar-gestor.png)

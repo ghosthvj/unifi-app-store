@@ -2,6 +2,8 @@
 
 ## Interfaz de la 1.4.8
 
+El ZIP pasó 238 pruebas automáticas y cinco recorridos en Linux aislado. Se instaló AdGuard Home solo, Tailscale solo y ambos juntos. Se probó el menú local y se actualizó desde 1.4.7 con puertos alternativos. Se conservaron los procesos de las aplicaciones, los filtros, el certificado y la cuenta. Se verificaron la repetición del mismo paquete, el rechazo de una descarga anterior y la recuperación de 1.4.7. La última prueba en un UCG Fiber físico corresponde a 1.4.7.
+
 El selector y las vistas previas se comprueban con terminales de 30 a 96 columnas. Las pruebas cubren la selección independiente del foco, el contraste en terminales de fondo claro y oscuro, los avisos, las confirmaciones y la salida sin colores. La vista previa del menú permite elegir incluso desinstalar sin ejecutar la operación. Las comprobaciones de terminal se realizan fuera del router de producción.
 
 ## Acceso al panel en la 1.4.7

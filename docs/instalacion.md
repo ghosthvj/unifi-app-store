@@ -10,7 +10,7 @@ Las capturas muestran una [instalación de laboratorio](README.md). En el ejempl
 
 1. Revisa [los requisitos del gateway](../COMPATIBILIDAD.md). Esta versión está preparada para UniFi OS **6.0.19** y UniFi Network **11.1.61** local. Guarda una copia de UniFi, apunta el DNS que usas y asegúrate de poder entrar al router por su IP.
 2. En UniFi Network abre **Dispositivos**, selecciona el **gateway** y abre **Ajustes → Debug**. También puedes usar SSH local como administrador. Lee el aviso de garantía y las [indicaciones de Ubiquiti](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
-3. **Mientras el repositorio sea privado**, genera el comando en el Mac con [GitHub CLI](https://cli.github.com/) conectado a una cuenta con acceso al borrador. Copia el siguiente bloque en Terminal del **Mac** y pulsa Intro una sola vez.
+3. **Mientras el repositorio sea privado**, genera el comando en el Mac con [GitHub CLI](https://cli.github.com/) conectado a una cuenta con acceso al repositorio. Copia el siguiente bloque en Terminal del **Mac** y pulsa Intro una sola vez.
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
