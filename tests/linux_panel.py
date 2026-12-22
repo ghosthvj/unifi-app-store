@@ -1,7 +1,8 @@
-"""Linux amd64, root, disposable network namespace. See PRUEBAS.md."""
+"""Linux amd64/arm64, root, disposable network namespace. See PRUEBAS.md."""
 import contextlib
 import http.server
 import os
+import platform
 from pathlib import Path
 import socket
 import subprocess as sp
@@ -64,7 +65,8 @@ def main():
     with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
         panel.D = base = Path(d)
         (base/'current').mkdir()
-        (base/'current/ucg-helper').symlink_to(ROOT/'helper/ucg-amd64')
+        arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[platform.machine()]
+        (base/'current/ucg-helper').symlink_to(ROOT/'helper'/('ucg-'+arch))
         ns = {i:peer(stack, i, clients) for i,clients in [(0,[2,3,4]), (10,[2,3]), (20,[2])]}
         server = stack.enter_context(http.server.ThreadingHTTPServer(('127.0.0.1',13000),Upstream))
         threading.Thread(target=server.serve_forever, daemon=True).start()
