@@ -37,12 +37,12 @@ class GuidedCLI(unittest.TestCase):
         titles = ['AdGuard Home', 'Tailscale', 'Local summary']
         for index,title in enumerate(titles,1):
             with self.subTest(app=title):
-                text=self.demo([str(index),'','INSTALL'])
+                text=self.demo([str(index),'','1'])
                 before,summary=text.split('Review your selection')
                 self.assertIn('Choose one app', before)
                 self.assertEqual(before.count('Choose [')+before.count('Networks >'),1)
                 self.assertEqual(before.count('App setup'),1)
-                self.assertEqual(summary.count('Type INSTALL to continue'),1)
+                self.assertEqual(summary.count('1  Install'),1)
                 self.assertIn('On the gateway, downloads',summary)
                 for other in titles:
                     self.assertEqual(other in summary,other==title)
@@ -57,7 +57,7 @@ class GuidedCLI(unittest.TestCase):
                     text=self.demo([','.join(ids),'q'])
                     self.assertIn('Choose one app by number or name.',text)
                     self.assertNotIn('App setup',text)
-                    self.assertNotIn('Type INSTALL',text)
+                    self.assertNotIn('1  Install',text)
 
     def test_blank_or_wrong_confirmation_does_not_apply(self):
         for word in ('', 'yes', 'install', 'NO'):

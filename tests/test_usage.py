@@ -86,7 +86,7 @@ class Interactive(unittest.TestCase):
         f=facts()
         f.apps='tailscale'
         runner=Mock()
-        with patch('builtins.input',side_effect=['3','Bad','node','2','2','1,1','1','1','ADVERTISE']):
+        with patch('builtins.input',side_effect=['3','Bad','node','2','2','1,1','1','1','1']):
             w.tailscale(runner,f,HOST)
         self.assertEqual(runner.call_args_list,[
             call('login','--hostname','node'),
@@ -110,7 +110,7 @@ class Interactive(unittest.TestCase):
             raise ValueError('bad upstream')
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
           patch.object(ucg,'execute',return_value=f),patch.object(ucg,'main',side_effect=execute), \
-          patch('builtins.input',side_effect=['1','2','INSTALL']),patch.object(router,'apply_dns',side_effect=fail), \
+          patch('builtins.input',side_effect=['1','2','1']),patch.object(router,'apply_dns',side_effect=fail), \
           self.assertRaisesRegex(ValueError,'bad upstream'):
             router.wizard()
         self.assertIsNone(ucg.generated_password)
@@ -129,7 +129,7 @@ class Interactive(unittest.TestCase):
                 return f
             with patch.object(router,'D',base),patch.object(ucg,'execute',return_value=f), \
               patch.object(ucg,'main',side_effect=execute),patch.object(router,'panel_details') as show, \
-              patch('builtins.input',side_effect=['1','2','INSTALL']),self.assertRaisesRegex(ValueError,'install conflict'):
+              patch('builtins.input',side_effect=['1','2','1']),self.assertRaisesRegex(ValueError,'install conflict'):
                 router.wizard()
             show.assert_called_once_with(None)
             self.assertIsNone(ucg.generated_password)

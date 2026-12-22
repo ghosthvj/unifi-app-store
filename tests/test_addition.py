@@ -55,7 +55,7 @@ class AdditionMenu(unittest.TestCase):
                 with patch.object(router,'D',Path(tmp)),patch.object(ucg,'execute',return_value=result), \
                      patch.object(ucg,'main',side_effect=execute),patch.object(router,'apply_dns') as dns, \
                      patch.object(wizard,'wizard_status'),patch.object(wizard,'ensure_link'), \
-                     patch('builtins.input',side_effect=['2' if new=='tailscale' else '1','1','INSTALL']),contextlib.redirect_stdout(io.StringIO()) as view:
+                     patch('builtins.input',side_effect=['2' if new=='tailscale' else '1','1','1']),contextlib.redirect_stdout(io.StringIO()) as view:
                     router.wizard()
                 actions=[c[0] for c in calls]
                 self.assertEqual(actions[:3],['plan','trial','add'])

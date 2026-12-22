@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.20](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.20) · 2026-12-22
+
+**Continue, review and confirm · Pre-release**
+
+- Select **Continue** to leave the AdGuard or Tailscale options. Tab jumps to that row. Enter on a checkbox toggles only that option.
+- Choose **Install** or **Cancel** after review. Updates and other confirmations use the same arrow controls, with numbered alternatives for basic consoles.
+- Choose **Main menu** or **Exit** after a task. Removal and access changes start with **Cancel** highlighted.
+
 ## [1.4.19](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.19) · 2026-12-22
 
 **AdGuard setup and saved installations · Pre-release**

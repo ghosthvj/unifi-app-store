@@ -149,6 +149,7 @@ def read_command(fd, cap):
         key = os.read(fd,1)
         if key in (b'',b'\x04'):raise EOFError
         if key==b'\x03':raise KeyboardInterrupt
+        if key==b'\t' and not value:return 'TAB'
         if key in (b'\r',b'\n'):return value.strip().casefold()
         if key==b'\x1b':
             seq = b''
@@ -157,8 +158,8 @@ def read_command(fd, cap):
                 if not piece:raise EOFError
                 seq += piece
                 if len(seq)>=2 and 64<=seq[-1]<=126:break
-            if not value and seq in (b'[A',b'OA',b'[B',b'OB'):
-                return 'UP' if seq.endswith(b'A') else 'DOWN'
+            if not value and seq in (b'[A',b'OA',b'[B',b'OB',b'[C',b'OC',b'[D',b'OD'):
+                return 'UP' if seq[-1:] in (b'A',b'D') else 'DOWN'
             continue
         if key==b' ' and not value:return 'SPACE'
         if key in (b'\x08',b'\x7f',b'\x15'):
@@ -497,6 +498,7 @@ def network_picker(labels, ink, *, initial=None):
     all_ids = set(range(len(labels)))
     chosen = all_ids.copy() if initial is None else set(initial)
     focus = 0
+    proceed = len(labels)+1
     message = ''
     previous = None
     with keyboard() as fd:
@@ -504,8 +506,8 @@ def network_picker(labels, ink, *, initial=None):
             width, height = viewport()
             width = max(22, min(84, width - 2))
             roomy = width >= 53 and height >= 17
-            size = max(1, height - (11 if roomy else 9))
-            start = max(0, focus - 1) // size * size
+            size = max(1, height - (13 if roomy else 10))
+            start = max(0, min(focus,len(labels)) - 1) // size * size
             rows = [''] if roomy else []
             title = 'All networks' if initial is None else 'All configured networks'
             for i in [0, *range(start + 1, min(start + size, len(labels)) + 1)]:
@@ -517,7 +519,11 @@ def network_picker(labels, ink, *, initial=None):
                 rows.append(ink(line.ljust(width) if focused else line,
                                 'focus' if focused else 'green' if active else 'muted'))
             if roomy:rows.append('')
-            hint = '↑ ↓ Move   Space Toggle   Enter Continue' if fd is not None else 'Enter Keep   Or type numbers, e.g. 1,3'
+            if fd is not None:
+                rows.append('  '+ink(' › Continue  ' if focus==proceed else '   Continue  ',
+                                     'band' if focus==proceed else 'accent'))
+                if roomy:rows.append('')
+            hint = '↑ ↓ Move   Space Toggle   Tab Go to Continue   Enter Select' if fd is not None else 'Enter Keep   Or type numbers, e.g. 1,3'
             rows += [ink(fit('  '+hint,width),'muted'),
                      ink(fit('  a Advanced   q Cancel' if initial is None else '  q Cancel',width),'muted')]
             if message:
@@ -533,10 +539,13 @@ def network_picker(labels, ink, *, initial=None):
                 command = read_command(fd,max(8,min(70,width-16)))
                 previous, count = (width,height), len(rows)
             message = ''
-            if command in ('UP','DOWN'):
-                focus = (focus + (1 if command=='DOWN' else -1)) % (len(labels)+1)
+            if command == 'TAB':
+                focus = 0 if focus==proceed else proceed
                 continue
-            if command == 'SPACE':
+            if command in ('UP','DOWN'):
+                focus = (focus + (1 if command=='DOWN' else -1)) % (proceed+1)
+                continue
+            if fd is not None and focus!=proceed and command in ('SPACE',''):
                 if focus:
                     chosen.symmetric_difference_update([focus-1])
                 else:
@@ -547,6 +556,9 @@ def network_picker(labels, ink, *, initial=None):
             if command in ('q','quit') or (command == 'a' and initial is None):
                 if fd is not None:print()
                 return 'advanced' if command == 'a' else None
+            if fd is not None and focus==proceed and command=='SPACE':
+                message='Press Enter to continue.'
+                continue
             if command == 'all':
                 chosen = all_ids.copy()
             elif command:
@@ -555,6 +567,9 @@ def network_picker(labels, ink, *, initial=None):
                     message = 'Choose network numbers without duplicates.'
                     continue
                 chosen = {int(s)-1 for s in parts}
+            if fd is not None and command:
+                focus=proceed
+                continue
             if 1 <= len(chosen) <= 16:
                 if fd is not None:print()
                 return sorted(chosen)

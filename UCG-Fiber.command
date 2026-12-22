@@ -20,8 +20,17 @@ read -r -p 'SSH port [22] > ' ssh_port || exit 0
 ssh_port=${ssh_port:-22}
 if [[ ! $ssh_port =~ ^[1-9][0-9]{0,4}$ ]] || (( ssh_port > 65535 )); then echo 'Invalid SSH port.'; exit 1; fi
 run_ucg() { python3 ./ucg.py --host "$host" --ssh-port "$ssh_port" "$@"; }
+confirm_action() {
+    local pick
+    if [[ -t 0 && -t 1 ]]; then
+        python3 -EB -c 'import sys,wizard; sys.exit(0 if wizard.actions(sys.argv[1],safe_default=sys.argv[1] not in ("Install","Update")) else 1)' "$1"
+    else
+        read -r -p "1  $1    2  Cancel [2] > " pick || return 1
+        [[ "$pick" = 1 ]]
+    fi
+}
 setup_ucg() {
-    local netif origin ip action dns confirm network extra lists forward profile
+    local netif origin ip action dns network extra lists forward profile
     echo 'This installation persists across reboots and may affect your warranty. Back up UniFi first.'
     echo 'AdGuard will start at boot. Network DHCP and DNS stay unchanged.'
     netif=$(route -n get "$host" 2>/dev/null | awk '/interface:/{print $2;exit}')
@@ -60,8 +69,7 @@ setup_ucg() {
     run_ucg --apps adguard plan "${opts[@]}" || return 1
     echo 'Review IPs and access. Ports will be checked again during installation.'
     echo 'Set a password for admin. Check the SHA-256 fingerprint before signing in.'
-    read -r -p 'Type INSTALL to continue > ' confirm || return
-    [[ $confirm = INSTALL ]] || return 0
+    confirm_action Install || return 0
     run_ucg --apps adguard install "${opts[@]}" || return 1
 }
 open_ucg() {
@@ -77,7 +85,7 @@ open_ucg() {
     open "https://$host:$port"
 }
 tailscale_ucg() {
-    local choice name subnet confirm
+    local choice name subnet
     printf '\n%s\n' 'Tailscale   ·   Choose an action'
     echo '  1   Link account and choose name'
     echo '  2   Advertise a subnet'
@@ -98,10 +106,9 @@ tailscale_ucg() {
              args+=(--subnet "$subnet")
          fi
          if [[ $choice != 2 ]]; then args+=(--exit-node); fi
-         read -r -p 'Type ADVERTISE to continue > ' confirm || return
-         if [[ $confirm = ADVERTISE ]]; then run_ucg "${args[@]}"; fi ;;
-      5) read -r -p 'Type REMOVE to withdraw all advertised routes > ' confirm || return
-         if [[ $confirm = REMOVE ]]; then run_ucg routes; fi ;;
+         if confirm_action Advertise; then run_ucg "${args[@]}"; fi ;;
+      5) echo 'Withdraw all advertised routes?'
+         if confirm_action Remove; then run_ucg routes; fi ;;
     esac
 }
 while true; do
@@ -132,13 +139,11 @@ MENU
         5) tailscale_ucg ;;
         6) open_ucg ;;
         7) run_ucg repair ;;
-        8) read -r -p 'Type UNINSTALL to stop these services > ' accept || exit 0
-           if [[ "$accept" = UNINSTALL ]]; then run_ucg uninstall; fi ;;
+        8) if confirm_action Uninstall; then run_ucg uninstall; fi ;;
         9) less ./README.md ;;
-        10) read -r -p 'Type UPDATE to restart with this package > ' accept || exit 0
-            if [[ "$accept" = UPDATE ]]; then run_ucg update; fi ;;
-        11) read -r -p 'AdGuard settings changed since the update will be lost. Type ROLLBACK > ' accept || exit 0
-            if [[ "$accept" = ROLLBACK ]]; then run_ucg rollback; fi ;;
+        10) if confirm_action Update; then run_ucg update; fi ;;
+        11) echo 'AdGuard settings changed since the update will be lost.'
+            if confirm_action 'Roll back'; then run_ucg rollback; fi ;;
         *) echo 'Choose a menu option.' ;;
     esac
 done

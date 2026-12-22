@@ -7,7 +7,7 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.19/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.20/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
@@ -20,7 +20,7 @@ Use <kbd>↑</kbd> or <kbd>↓</kbd> and <kbd>Enter</kbd>, or type an app number
 
 ### AdGuard Home
 
-**All networks** starts checked. Press **Enter** to accept or use ↑ ↓ and **Space** to toggle individual networks. Toggle the first row to select or clear all. A plain terminal also accepts numbers like `1,3`. Select at least one network. An empty selection keeps the list open.
+**All networks** starts checked. Use ↑ ↓ to move. **Space** or **Enter** toggles the highlighted network. Select **Continue** and press **Enter** to review. **Tab** jumps to **Continue**. Toggle the first row to select or clear all. A plain terminal also accepts numbers like `1,3`. Select at least one network. An empty selection keeps the list open.
 
 ![AdGuard Home setup](screenshots/adguard.png)
 
@@ -30,13 +30,13 @@ For a private dashboard, a single test device or local DNS only, type **a** and 
 
 ### Tailscale
 
-Use ↑ ↓ and **Space** to choose networks or an exit node. Keep **Link my account** checked to sign in after installation. Press **Enter** to review. [See how each option works](tailscale.md).
+Use ↑ ↓ and **Space** to choose networks or an exit node. Keep **Link my account** checked to sign in after installation. Select **Continue** and press **Enter** to review. [See how each option works](tailscale.md).
 
 ![Tailscale setup](screenshots/tailscale.png)
 
 ## 3. Check and confirm
 
-The wizard shows a summary for the chosen app. Check it before typing `INSTALL`. Any other answer cancels. Keep the console open while the wizard downloads the binaries, verifies them, tests the app in isolation and starts the service.
+The wizard shows a summary for the chosen app. Choose **Install** or **Cancel** with ← → and press **Enter**. On a basic terminal, enter **1** to install or **2** to cancel. Keep the console open while the wizard downloads the binaries, verifies them, tests the app in isolation and starts the service.
 
 ![Review the AdGuard setup](screenshots/review.png)
 

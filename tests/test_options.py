@@ -81,12 +81,12 @@ class Settings(unittest.TestCase):
         run.assert_called_once_with('login','--hostname','edge')
     def test_multi_selection(self):
         run=Mock()
-        with patch('builtins.input',side_effect=['3','edge','2','2','2,1','2','ADVERTISE']):
+        with patch('builtins.input',side_effect=['3','edge','2','2','2,1','2','1']):
             w.tailscale(run,facts(),HOST)
         self.assertEqual(run.call_args_list,[call('login','--hostname','edge'),
             call('ts-options','--hostname','edge','--allow-incoming','--exit-node','--subnet','172.30.0.16/28','--subnet','10.24.0.0/23')])
     def test_exit_only_and_no_route(self):
-        for flag,confirm,extra in [('1','APPLY',[]),('2','ADVERTISE',['--exit-node'])]:
+        for flag,confirm,extra in [('1','1',[]),('2','1',['--exit-node'])]:
             run=Mock()
             with patch('builtins.input',side_effect=['3','edge','2','1',flag,confirm]):
                 w.tailscale(run,facts(),HOST)
@@ -121,7 +121,7 @@ class Settings(unittest.TestCase):
         run.assert_not_called()
     def test_confirm_new_name_only(self):
         run=Mock(return_value=current())
-        with patch('builtins.input',side_effect=['2','edge','1','APPLY']):
+        with patch('builtins.input',side_effect=['2','edge','1','1']):
             w.tailscale(run,facts(),HOST,True)
         self.assertEqual(run.call_args_list,[call('ts-info'),call('ts-options','--hostname','edge')])
     def test_old_routes_need_confirmation(self):
@@ -448,15 +448,17 @@ class GuidedTailscale(unittest.TestCase):
         return result,out.getvalue()
 
     def test_defaults_unlinked_and_cancel(self):
-        default,text=self.options('')
+        default,text=self.options('TAB','')
         self.assertEqual(default,w.initial_node())
+        self.assertIn('Continue',text)
+        self.assertEqual(self.options('','TAB','')[0],{})
         self.assertIn('Share 10.24.0.0/23',text)
         self.assertIn('Share 172.30.0.16/28',text)
-        self.assertEqual(self.options('SPACE','')[0],{})
+        self.assertEqual(self.options('SPACE','TAB','')[0],{})
         self.assertIsNone(self.options('q')[0])
 
     def test_lan_and_exit_require_incoming(self):
-        picked,text=self.options('DOWN','SPACE','DOWN','DOWN','SPACE','DOWN','SPACE','')
+        picked,text=self.options('DOWN','SPACE','DOWN','DOWN','SPACE','DOWN','SPACE','TAB','')
         self.assertEqual(picked['subnets'],['10.24.0.0/23'])
         self.assertTrue(picked['exit_node'] and picked['incoming'])
         self.assertIn('Turn off LAN sharing',text)
@@ -464,7 +466,7 @@ class GuidedTailscale(unittest.TestCase):
 
     def test_pending_link_never_applies_routes(self):
         run=Mock(side_effect=[None,current(state='NeedsMachineAuth')])
-        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['','q']),contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['1','2']),contextlib.redirect_stdout(io.StringIO()):
             w.apply_ts_proposal(run,facts(),current(incoming=True,exit_node=True),True)
         self.assertEqual(run.call_args_list,[call('login','--hostname','gateway'),call('ts-info')])
 
@@ -473,7 +475,7 @@ class GuidedTailscale(unittest.TestCase):
         pending=dict(online=True,settings=desired,primary=[],exit_ready=False)
         ready=dict(pending,primary=desired['subnets'],exit_ready=True)
         run=Mock(side_effect=[None,current(),None,pending,ready])
-        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['','']),contextlib.redirect_stdout(io.StringIO()) as out:
+        with patch.object(w.selector,'reserved_rows',4),patch('builtins.input',side_effect=['1','1']),contextlib.redirect_stdout(io.StringIO()) as out:
             w.apply_ts_proposal(run,facts(),desired,True)
         self.assertEqual([c.args[0] for c in run.call_args_list],['login','ts-info','ts-options','ts-check','ts-check'])
         for value in ('Edit route settings','Use as exit node','active · primary','available'):

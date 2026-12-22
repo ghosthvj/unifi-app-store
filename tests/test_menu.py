@@ -33,14 +33,14 @@ class Assistant(unittest.TestCase):
 
     def test_preview_install_multi_lan(self):
         actions=self.menu(["3","10.77.0.1/23","10.77.1.33","3","172.22.9.33/27","","2",
-                           "10.77.1.5","INSTALL","n"])
+                           "10.77.1.5","1","n"])
         self.assertEqual([x[6] for x in actions],["plan","install"])
         self.assertEqual(actions[0][7:],actions[1][7:])
         for item in ["--extra-lan","172.22.9.33/27","--four-lists","--upstream","10.77.1.5"]:
             self.assertIn(item,actions[1])
 
     def test_tailscale_controls(self):
-        actions=self.menu(["5","1","lab-gateway","5","4","10.77.0.0/23","ADVERTISE","5","5","REMOVE"])
+        actions=self.menu(["5","1","lab-gateway","5","4","10.77.0.0/23","1","5","5","1"])
         self.assertEqual([x[4:] for x in actions],[["login","--hostname","lab-gateway"],
             ["routes","--allow-incoming","--subnet","10.77.0.0/23","--exit-node"],["routes"]])
 

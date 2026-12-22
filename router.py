@@ -110,7 +110,7 @@ def reenable(facts,run):
     if not scopes:raise ValueError('No configured DNS sources')
     if scopes[0].startswith(str(endpoints[0])+'='):scopes.insert(0,'--shared-listener')
     ucg.execute([],'lan-preview',scopes)
-    if w.ask('Type ENABLE to activate these sources and ports')=='ENABLE':
+    if w.actions('Enable',safe_default=True):
         apply_dns(scopes,facts,run)
 
 def edit_dns():
@@ -143,7 +143,7 @@ def edit_dns():
             raise ValueError('This older shared listener requires the management network.')
         scopes.insert(0,'--shared-listener')
     w.note('DNS may briefly use the native resolver. Dashboard access and DHCP stay unchanged.',tone='gold')
-    if w.ask('Type APPLY to change DNS filtering')=='APPLY':
+    if w.actions('Apply',safe_default=True):
         ucg.execute([],'edit-dns',(hashlib.sha256(raw).hexdigest(),*scopes))
 
 

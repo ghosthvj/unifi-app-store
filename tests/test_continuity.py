@@ -219,8 +219,8 @@ class ManagerUpdates(unittest.TestCase):
         from test_options import facts
         site=facts()
         site.manager_updates=True
-        for keys,expected in [(['1'],'manager-check'),(['2','UPDATE'],'manager-apply'),
-                              (['3','AUTO'],'manager-on'),(['4','PREVIEW'],'manager-preview'),
+        for keys,expected in [(['1'],'manager-check'),(['2','1'],'manager-apply'),
+                              (['3','1'],'manager-on'),(['4','1'],'manager-preview'),
                               (['2',''],None),(['4','UPDATE'],None),(['5'],None)]:
             with patch.object(wizard,'maintenance_choice',return_value=('Manager updates','manager','')), \
                  patch.object(wizard.ucg,'execute',return_value=None) as cmd, patch('builtins.input',side_effect=keys), \
@@ -234,7 +234,7 @@ class ManagerUpdates(unittest.TestCase):
         from test_options import facts
         with patch.object(wizard,'maintenance_choice',return_value=('Manager updates','manager','')), \
              patch.object(wizard.ucg.sp,'check_output',return_value='Stable manager update available · 1.4.15\n'), \
-             patch.object(wizard.ucg.sp,'run') as apply,patch('builtins.input',side_effect=['1','UPDATE']), \
+             patch.object(wizard.ucg.sp,'run') as apply,patch('builtins.input',side_effect=['1','1']), \
              contextlib.redirect_stdout(io.StringIO()):
             wizard.maintenance([],None,facts(),'10.24.0.1')
             self.assertEqual(apply.call_args.args[0][-2:],['manager-apply','1.4.15'])

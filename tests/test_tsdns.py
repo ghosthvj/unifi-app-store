@@ -196,7 +196,7 @@ class RemoteDNS(unittest.TestCase):
             self.assertEqual(m.read(),self.obj)
 
     def test_permission_to_enable_is_explicit(self):
-        for inputs,method in [(['1'],'tsdns-status'),(['2','FILTER'],'tsdns-on'),(['3','REMOVE'],'tsdns-off'),
+        for inputs,method in [(['1'],'tsdns-status'),(['2','1'],'tsdns-on'),(['3','1'],'tsdns-off'),
                               (['2','yes'],None),(['4'],None),(['3','n'],None)]:
             run=Mock()
             with patch('builtins.input',side_effect=inputs):

@@ -10,7 +10,7 @@ Run this in Debug or local SSH. The installed menu can open offline.
 
 ## Add another app
 
-Select an **Available** app. The wizard asks about that app only. Review your choices and type `INSTALL`. The download needs internet access. Existing settings and update schedules stay in place.
+Select an **Available** app. The wizard asks about that app only. Review your choices and choose **Install**. The download needs internet access. Existing settings and update schedules stay in place.
 
 ![Adding an app from the catalog](screenshots/add.png)
 
@@ -35,13 +35,13 @@ Select the **Installed** app you want to manage. Use **Back** to return to the s
 
 ## Change DNS networks
 
-Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Press Enter, check the selection and type `APPLY`. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
+Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Choose **Continue**, check the selection and choose **Apply**. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
 
 ## Remove an app
 
-Back up your settings first. Select the app, choose **Delete** and check its name before typing `DELETE`. This removes that app’s active data and disables rollback. Other apps and separate backups remain. Removing the last app also removes the manager. Remove old Tailscale devices separately in Machines.
+Back up your settings first. Select the app, choose **Delete** and check its name before confirming with **Delete**. This removes that app’s active data and disables rollback. Other apps and separate backups remain. Removing the last app also removes the manager. Remove old Tailscale devices separately in Machines.
 
-**Advanced → Uninstall and keep data** stops all managed services. These apps show **Saved data**. Choose one and select **Restore saved apps and settings** to restore the full installation. **Advanced → Delete all installed apps and their data** removes the manager and all its apps after `DELETE`.
+**Advanced → Uninstall and keep data** stops all managed services. These apps show **Saved data**. Choose one and select **Restore saved apps and settings** to restore the full installation. **Advanced → Delete all installed apps and their data** removes the manager and all its apps after confirmation.
 
 ## Change dashboard access
 
@@ -59,13 +59,13 @@ Open **Updates → Manager updates** in the gateway menu. Manager updates are ma
 
 | Choose | What happens |
 | --- | --- |
-| Check for stable updates | If a newer stable release is available, type `UPDATE` to install it or press Enter to leave it unchanged. |
-| Install the latest stable version now | Type `UPDATE` to download, verify and install a newer compatible release. |
-| Automatically install stable updates every 24 hours | Type `AUTO` once. To turn this off, choose **Switch to manual updates** and type `MANUAL`. |
-| Advanced | Type `PREVIEW` to install a newer pre-release once. Daily checks always skip pre-releases. |
+| Check for stable updates | If a newer stable release is available, select **Update** to install it or **Cancel** to keep your version. |
+| Install the latest stable version now | Choose **Update** to download, verify and install a newer compatible release. |
+| Automatically install stable updates every 24 hours | Choose **Enable** once. To turn this off, choose **Switch to manual updates** and select **Disable**. |
+| Advanced | Choose **Update** to install a newer pre-release once. Daily checks always skip pre-releases. |
 
 No stable release yet? Keep your current version or choose a preview for testing. A major version change needs manual review. A manual rollback pauses automatic manager updates. The app schedule is independent.
 
-**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Updates → Update and keep selected apps and data**. Confirm with `UPDATE`. Then use the installed menu.
+**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Updates → Update and keep selected apps and data**. Confirm with **Update**. Then use the installed menu.
 
 Manager updates use the existing apps and settings. Services can restart briefly. Check DNS, the dashboard, Tailscale and Site Manager afterward. UniFi firmware stays unchanged.

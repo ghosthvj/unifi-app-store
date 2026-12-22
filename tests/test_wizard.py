@@ -83,7 +83,7 @@ class Wizard(unittest.TestCase):
             self.assertFalse(pack.call_args.kwargs['seed'])
 
     def test_tailscale_flow_no_panel_or_dns(self):
-        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['','INSTALL']), \
+        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['','1']), \
             patch.object(w,'wizard_status') as status, \
             patch.object(w,'verify_https') as panel,patch.object(w,'enable_dns') as dns_on:
             w.wizard(HOST,'2222','tailscale',['ssh'])
@@ -277,13 +277,13 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual(p.scopes,['10.30.0.1/15=10.30.1.34/32'])
 
     def test_advanced_proposal_is_inert_until_accepted(self):
-        p=self.prepare('both',['','3','router-test','2','2','1','2','ADVERTISE'])
+        p=self.prepare('both',['','3','router-test','2','2','1','2','1'])
         run=Mock()
         with patch('builtins.input',return_value=''):
             self.assertFalse(p.summary())
         self.assertIn('10.30.0.0/23',self.out.getvalue())
         self.assertIn('Internet access · yes',self.out.getvalue())
-        with patch('builtins.input',return_value='INSTALL'):
+        with patch('builtins.input',return_value='1'):
             self.assertTrue(p.summary())
         p.link(run,facts())
         self.assertEqual(run.call_args_list,[
@@ -303,9 +303,9 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual([x.args[0][6] for x in go.call_args_list],['doctor','plan'])
 
     def test_preview_has_no_external_effects(self):
-        for keys in (['1','','INSTALL'],['2','','INSTALL'],['1,2','q'],
-                     ['1','3','3','1,2','1,E3','INSTALL'],
-                     ['2','3','','2','2','1','2','ADVERTISE','INSTALL']):
+        for keys in (['1','','1'],['2','','1'],['1,2','q'],
+                     ['1','3','3','1,2','1,E3','1'],
+                     ['2','3','','2','2','1','2','1','1']):
             with self.subTest(keys=keys),patch('builtins.input',side_effect=keys), \
                  patch.object(w,'session') as ssh,patch.object(ucg,'main') as run, \
                  patch.object(w,'ts_login') as login,patch.object(ucg,'execute') as execute:

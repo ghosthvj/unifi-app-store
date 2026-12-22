@@ -111,7 +111,7 @@ class Access(unittest.TestCase):
             return labels.index("Change dashboard access")+1
         for offline in (False,True):
             with patch.object(w,"choice",side_effect=pick), patch.object(w.sp,"check_output",return_value=RAW), \
-                  patch("builtins.input",side_effect=["1","1,E2","APPLY"]),patch.object(ucg,"execute") as execute:
+                  patch("builtins.input",side_effect=["1","1,E2","1"]),patch.object(ucg,"execute") as execute:
                 w.maintenance(ssh,Mock(),self.f,str(A.ip),offline)
                 execute.assert_called_once_with(ssh,"panel-set",(hashlib.sha256(RAW).hexdigest(),NEW))
 

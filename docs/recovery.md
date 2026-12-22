@@ -17,15 +17,15 @@ Open `/data/ucg-fiber/current/open` locally. If unavailable, repeat the [quick s
 | Situation | What to do |
 | --- | --- |
 | Download interrupted | Check gateway DNS and HTTPS access to GitHub. Restart the verified command. Stop on a checksum mismatch. |
-| Setup disconnected | Start with **Status and diagnostics**. If the manager reports an interrupted operation, choose **Advanced → Repair after a reboot or update** and confirm with `REPAIR`. |
+| Setup disconnected | Start with **Status and diagnostics**. If the manager reports an interrupted operation, choose **Advanced → Repair after a reboot or update** and select **Repair**. |
 | Adding a second app failed | Repair restores the prior selection when a pending addition exists. Verify the first app before retrying. Partial settings can remain in a private `failed-add.*` directory. |
 | Dashboard unavailable | Check its current IP, port, authorized sources and certificate. Confirm the client IP still matches its reservation. |
-| DNS is healthy again | Verify the upstream and the `ucg-block.test` rule. Choose **AdGuard Home → Enable DNS for configured networks**, review the sources and type `ENABLE`. |
+| DNS is healthy again | Verify the upstream and the `ucg-block.test` rule. Choose **AdGuard Home → Enable DNS for configured networks**, review the sources and select **Enable**. |
 | After a reboot | Check services, DNS, dashboard access, Tailscale and Site Manager. Use Repair if startup units are missing on a supported version. |
 | After a firmware change | Recheck the OS and Network versions. Firmware can remove startup units. Stop on incompatible versions and restore native DNS until support is available. |
 
 ## Roll back or uninstall
 
-**Roll back to the previous version** requires a verified backup with the same apps. Type `ROLLBACK` only if you accept restoring the saved AdGuard configuration. Changes made since the backup may be lost. This action cannot undo adding a second app.
+**Roll back to the previous version** requires a verified backup with the same apps. Select **Roll back** only if you accept restoring the saved AdGuard configuration. Changes made since the backup may be lost. This action cannot undo adding a second app.
 
-**Uninstall and keep data** disables the managed services together. Restore any client DNS settings first, then type `UNINSTALL`. Data, credentials and Tailscale identity stay under `/data/ucg-fiber`. Repair can restore the installation. Keep this directory private. Removing a node from the Tailscale account is a separate action.
+**Uninstall and keep data** disables the managed services together. Restore any client DNS settings first, then select **Uninstall**. Data, credentials and Tailscale identity stay under `/data/ucg-fiber`. Repair can restore the installation. Keep this directory private. Removing a node from the Tailscale account is a separate action.

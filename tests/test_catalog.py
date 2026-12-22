@@ -227,10 +227,10 @@ class Catalog(unittest.TestCase):
 
     def test_status_pages_keep_last_result(self):
         with patch.object(selector,'reserved_rows',4),patch.object(selector,'viewport',return_value=(80,12)), \
-                patch.object(w,'ask',return_value='') as more,redirect_stdout(io.StringIO()) as out, \
+                patch.object(w,'actions',return_value=True) as more,redirect_stdout(io.StringIO()) as out, \
                 patch.object(ucg,'execute',side_effect=lambda *a,status_view:status_view('\n'.join('Row '+str(i) for i in range(24)))):
             w.wizard_status([])
-            self.assertEqual(more.call_count,2)
+            self.assertEqual(more.call_count,3)
             self.assertIn('Row 23',out.getvalue())
 
     def test_numbered_menus_with_arrows(self):
@@ -256,8 +256,9 @@ class Catalog(unittest.TestCase):
 
     def test_network_picker_terminal_keys(self):
         import termios
-        for keys, expected in [(b'\n',[0,1,2]),(b'\x1b[B \n',[1,2]),
-                               (b' \n\x1b[A \n',[2]),(b'  \n',[0,1,2]),(b'q\n',None)]:
+        for keys, expected in [(b'\t\n',[0,1,2]),(b'\x1b[B \t\n',[1,2]),
+                               (b' \t\n\x1b[A \x1b[B\n',[2]),(b'  \t\n',[0,1,2]),
+                               (b'\x1b[B\n\t\n',[1,2]),(b'q\n',None)]:
             master,slave=os.openpty()
             try:
                 with os.fdopen(os.dup(slave),'r') as reader,patch.object(selector.sys,'stdin',reader), \
@@ -275,7 +276,7 @@ class Catalog(unittest.TestCase):
     def test_invalid_network_selection_replaces_the_existing_list(self):
         for keys,warning in [(b' \n','Select at least one network.'),(b'1,1\n','without duplicates.')]:
             with patch.object(selector,'keyboard',return_value=nullcontext(1)), \
-                 patch.object(selector,'read_command',side_effect=(['SPACE',''] if keys.startswith(b' ') else ['1,1'])+['all']), \
+                 patch.object(selector,'read_command',side_effect=(['SPACE','TAB',''] if keys.startswith(b' ') else ['1,1'])+['all','']), \
                  patch.object(selector,'viewport',return_value=os.terminal_size((120,26))),redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(selector.network_picker(['Main','IoT','Guest'],w.ink),[0,1,2])
             result=out.getvalue()
@@ -434,8 +435,9 @@ class Catalog(unittest.TestCase):
         with redirect_stdout(Terminal()) as view,patch.dict(os.environ,{'TERM':'xterm'},clear=True), \
                 patch.object(w.shutil,'get_terminal_size',return_value=os.terminal_size((46,20))), \
                 patch('builtins.input',return_value='no') as reply:
-            self.assertEqual(w.ask('Update and keep selected apps and data. To confirm, type UPDATE'),'no')
-            self.assertIn('To confirm, type UPDATE > ',reply.call_args.args[0])
+            self.assertFalse(w.actions('Update'))
+            self.assertIn('2  Cancel',view.getvalue())
+            self.assertIn('Choose [2]',reply.call_args.args[0])
             w.detail('Dashboard','https://192.168.142.248:13443/','accent')
             w.stage(2,'Install and verify services')
             text=re.sub(r'\x1b\[[0-9;]*m','',view.getvalue())
@@ -489,6 +491,25 @@ class InstalledCatalog(unittest.TestCase):
                 current=next(row for row in rows if '›' in row)
                 self.assertEqual(current.split()[1],str(index+1))
                 self.assertEqual('Installed' in current,index<20)
+
+
+    def test_arrow_buttons_confirm_cancel_and_protect_deletion(self):
+        for label,keys,confirmed in [('Install',b'\n',True),('Install',b'\x1b[C\n',False),
+                                     ('Update',b'\t\n',False),('Update',b'\x1b[B\x1b[A\n',True),
+                                     ('Delete',b'\n',False),('Delete',b'\x1b[D\n',True)]:
+            master,slave=os.openpty()
+            try:
+                with os.fdopen(os.dup(slave),'r') as reader,patch.object(selector.sys,'stdin',reader), \
+                     patch.dict(os.environ,{'TERM':'xterm','NO_COLOR':'1'},clear=True),redirect_stdout(Terminal()) as out:
+                    os.write(master,keys+b'NEXT\n')
+                    self.assertEqual(w.actions(label,safe_default=label=='Delete'),confirmed)
+                    self.assertIn(label,out.getvalue())
+                    self.assertIn('Cancel',out.getvalue())
+                    self.assertNotIn('Type ',out.getvalue())
+                    self.assertEqual(reader.readline(),'NEXT\n')
+            finally:
+                os.close(slave)
+                os.close(master)
 
 
 if __name__=='__main__':

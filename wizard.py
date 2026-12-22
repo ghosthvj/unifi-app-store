@@ -124,10 +124,42 @@ def next_page():
         print('\033[5;1H\033[J',end='',flush=True)
 
 
+def actions(primary, secondary='Cancel', *, safe_default=False):
+    """Choose one of two visible actions. Plain terminals use explicit numbers."""
+    with selector.keyboard() as fd:
+        if fd is None:
+            print()
+            note(f'1  {primary}      2  {secondary}',tone='accent')
+            return input('  Choose [2] > ').strip()=='1'
+        print()
+        active=1 if safe_default else 0
+        previous=0
+        while True:
+            if previous:
+                print(f'\r\033[{previous}A\033[J',end='')
+            buttons=[]
+            for index,label in enumerate((primary,secondary)):
+                text=(' › ' if index==active else '   ')+label+'  '
+                buttons.append(ink(text,'band' if index==active else 'muted'))
+            if len(primary)+len(secondary)+14<=width():
+                print('  '+'  '.join(buttons))
+                previous=1
+            else:
+                print('  '+'\n  '.join(buttons))
+                previous=2
+            print(ink(selector.fit('  ← → Choose   Enter Select',width()),'muted'),end='',flush=True)
+            command=selector.read_command(fd,8)
+            if command in ('UP','DOWN','TAB'):
+                active=1-active
+            elif command in ('q','quit',''):
+                print()
+                return not command and active==0
+
+
 def continue_menu():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return False
-    return ask('Press Enter for the main menu or type q to exit').lower() not in ('q','quit')
+    return actions('Main menu','Exit')
 
 
 def brand(where, installed=False, *, preview=False):
@@ -147,7 +179,7 @@ def brand(where, installed=False, *, preview=False):
     if preview:
         note('Local preview. No gateway connection or changes.',tone='muted')
     elif installed:
-        note('Press Enter to accept the value in brackets. Ctrl+C cancels.',tone='muted')
+        note('Use the arrows to move and Enter to select.',tone='muted')
     else:
         note('Back up UniFi first. Console changes may affect your warranty.',tone='gold')
 
@@ -197,16 +229,10 @@ def preview_catalog(large=False):
 def ask(prompt, default=''):
     line=prompt+(f' [{default}]' if default else '')+' > '
     if len(line)+2 > width() and sys.stdout.isatty():
-        # Keep the confirmation verb and the typed answer together.
-        subject,sep,verb=prompt.partition('. To confirm, type ')
-        if sep:
-            note(subject+'.',tone='title')
-            line='To confirm, type '+verb+' > '
-        if len(line)+2 > width():
-            lines=textwrap.wrap(line.rstrip(),width()-2,break_long_words=False,break_on_hyphens=False)
-            for row in lines[:-1]:
-                note(row,tone='title')
-            line=lines[-1]+' '
+        lines=textwrap.wrap(line.rstrip(),width()-2,break_long_words=False,break_on_hyphens=False)
+        for row in lines[:-1]:
+            note(row,tone='title')
+        line=lines[-1]+' '
     answer=input(ink('  '+line,'accent')).strip()
     return answer or default
 
@@ -386,7 +412,7 @@ def change_panel(ssh,facts):
         return
     note('This replaces the current list. Omitted IPs will lose dashboard access.',tone='gold')
     note('Only the HTTPS dashboard will restart. DNS, users and Tailscale stay unchanged.')
-    if ask('Type APPLY to save') != 'APPLY':
+    if not actions('Apply',safe_default=True):
         note('Canceled without changes.')
         return
     ucg.execute(ssh,'panel-set',(hashlib.sha256(raw).hexdigest(),policy))
@@ -643,8 +669,8 @@ def wizard_status(ssh, *, preparing=False):
         for line in capture.getvalue().splitlines():
             cols,lines=selector.viewport()
             count=1+(max(1,len(line))-1)//max(1,cols)
-            if used and used+count>lines-3:
-                if ask('Enter for more or q to stop').lower()=='q':break
+            if used and used+count>lines-5:
+                if not actions('Continue','Stop'):break
                 next_page()
                 used=0
             print(line)
@@ -687,6 +713,7 @@ def sharing_options(facts, info, *, installing=False):
                 ('incoming',required or incoming,'Incoming connections'+(' · required' if required else ''),
                  'Let authorized Tailscale devices reach this router. Sharing a LAN or exit node needs this.'),
                 ('name',None,'Device name · '+name,'Press Space to rename this router in Tailscale.')])
+        rows.append(('continue',None,'Continue','Review the selected options before applying changes.'))
         cols,height = selector.viewport()
         limit = max(20,min(84,cols-2))
         count = max(1,height-12)
@@ -707,7 +734,7 @@ def sharing_options(facts, info, *, installing=False):
         print()
         action,_,_,help_text = rows[focus]
         note(warning or help_text,tone='gold' if warning else 'plain')
-        note('↑ ↓ Move   Space Change   Enter Review   q Cancel',tone='muted')
+        note('↑ ↓ Move   Space Change   Tab Go to Continue   Enter Select   q Cancel',tone='muted')
         print(ink('  Options > ','accent'),end='',flush=True)
         with selector.keyboard() as fd:
             if fd is None:raise ValueError('Terminal changed. Reopen setup.')
@@ -715,7 +742,9 @@ def sharing_options(facts, info, *, installing=False):
         warning=''
         if key in ('UP','DOWN'):
             focus=(focus+(1 if key=='DOWN' else -1))%len(rows)
-        elif key=='SPACE':
+        elif key=='TAB':
+            focus=0 if action=='continue' else len(rows)-1
+        elif key in ('','SPACE') and action!='continue':
             if action=='link':link=not link
             elif action=='exit':internet=not internet
             elif action=='incoming':
@@ -740,7 +769,7 @@ def sharing_options(facts, info, *, installing=False):
             next_page()
             return dict(info,hostname=name,subnets=sorted(routes),exit_node=internet,incoming=required or incoming)
         else:
-            warning='Use Space to change the highlighted option.'
+            warning='Select Continue with Enter to review your settings.'
 
 
 MACHINES='https://login.tailscale.com/admin/machines'
@@ -797,7 +826,7 @@ def approval_check(run, wanted):
         if actual['subnets'] or actual['exit_node']:
             note('Test from another device off Wi-Fi. Access rules and internet connectivity are separate checks.',tone='muted')
         if not pending:return
-        if ask('Press Enter to check again or type q to finish').lower() in ('q','quit'):return
+        if not actions('Check again','Finish'):return
 
 
 def ts_proposal(facts,host,info,new):
@@ -838,8 +867,7 @@ def confirm_sharing(wanted,info,new):
         note('Check permissions, overlapping networks and Site Magic. Auto-approval can activate routes immediately.',tone='gold')
     if exit_node:
         note('Other authorized devices can use the public IP of this gateway for internet access.',tone='gold')
-    word='ADVERTISE' if selected or exit_node else 'APPLY'
-    if ask('To confirm, type '+word)!=word:
+    if not actions('Advertise' if selected or exit_node else 'Apply',safe_default=True):
         print('Canceled. Previous settings kept.')
         return
     return wanted
@@ -858,13 +886,14 @@ def apply_ts_proposal(run,facts,wanted,new):
             note('Sign-in did not finish. The app is installed. Retry in Tailscale → Configure account, subnets and exit node.',tone='gold')
             return
         if selector.reserved_rows:
-            ask('After approving the link, press Enter to check the connection')
+            note('Approve the link before checking the connection.')
+            if not actions('Check connection','Finish'):return
             while run('ts-info')['state']!='Running':
                 next_page()
                 note('Connection pending. Check device approval for '+name+' in Machines.',tone='gold')
                 note(MACHINES)
                 note('Sharing options have not been applied.')
-                if ask('Enter to check again or q to finish').lower() in ('q','quit'):return
+                if not actions('Check again','Finish'):return
     options=['--hostname',name]
     if incoming:options.append('--allow-incoming')
     if exit_node:options.append('--exit-node')
@@ -1041,12 +1070,12 @@ class Setup:
         print()
         note('WAN, gateway DNS and DHCP stay unchanged.')
         if 'tailscale' in self.steps and not preview:
-            note('INSTALL downloads, verifies and installs Tailscale.'+
+            note('Install downloads, verifies and installs Tailscale.'+
                  (' Then open the private sign-in link.' if self.link_name else ''))
         if updates and vendor_updates(self.apps,self.registry):
             note('Stable app updates every 24 hours. Manager updates are manual.',tone='muted')
         if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
-        return ask('Type INSTALL to continue')=='INSTALL'
+        return actions('Install')
 
     def link(self, run, facts):
         if not self.link_name:return
@@ -1109,7 +1138,7 @@ def tailscale(run,facts,host,existing=False):
     if info['state']=='Stopped':
         if info['protected'] and yn('Resume Tailscale with these settings?'):
             if info['exit_node'] or info['subnets']:
-                if ask('Type ADVERTISE to resume sharing routes')!='ADVERTISE':return
+                if not actions('Advertise',safe_default=True):return
             run('ts-resume')
         return
     if info['state']!='Running':
@@ -1123,9 +1152,9 @@ def tailscale(run,facts,host,existing=False):
                                         'Withdraw all routes and block incoming connections','Pause without unlinking this node','Check account and route approvals'])
     if mode==5:return approval_check(run,info)
     if mode==4:
-        if ask('Type PAUSE to disconnect this Tailscale node')=='PAUSE':run('ts-pause')
+        if actions('Pause',safe_default=True):run('ts-pause')
     elif mode==3:
-        if ask('Type REMOVE to withdraw routes and block incoming connections')=='REMOVE':run('routes')
+        if actions('Remove',safe_default=True):run('routes')
     elif mode==2:
         if not info['protected']:raise ValueError('External node preferences require manual review.')
         ts_advanced(run,facts,host,info,False)
@@ -1143,8 +1172,7 @@ def remote_dns(run):
     note('Tailscale may restart briefly. Run this from the LAN.',tone='gold')
     if choice_id==2:
         print('The advertised subnet and process group will be checked. Only DNS from that process to the gateway is redirected.')
-    word='FILTER' if choice_id==2 else 'REMOVE'
-    if ask('To confirm, type '+word)==word:
+    if actions('Enable' if choice_id==2 else 'Remove',safe_default=True):
         run('tsdns-on' if choice_id==2 else 'tsdns-off')
 
 def available_apps(facts, registry=None):
@@ -1346,17 +1374,20 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         if selected==5:return
         action=('manager-check','manager-apply','manager-off' if facts.manager_auto else 'manager-on','manager-preview')[selected-1]
         if selected==4:note('Pre-releases are for testing. Back up your settings first.',tone='gold')
-        word={2:'UPDATE',3:'MANUAL' if facts.manager_auto else 'AUTO',4:'PREVIEW'}.get(selected)
-        if word and ask('Type '+word+' to confirm')!=word:return
+        button={2:'Update',3:'Disable' if facts.manager_auto else 'Enable',4:'Update'}.get(selected)
+        if button and not actions(button,safe_default=selected in (3,4)):return
         release=ucg.execute(ssh,action)
-        if selected==1 and release and ask('Type UPDATE to install '+release+' or press Enter to go back')=='UPDATE':
-            ucg.execute(ssh,'manager-apply',(release,))
+        if selected==1 and release:
+            note('Update the manager to '+release+'?')
+            if actions('Update'):ucg.execute(ssh,'manager-apply',(release,))
         return
     if act=='apps':
         selected=choice('Installed app updates',
             ['Check for updates without installing','Install stable updates now','Automatic every 24 hours','Manual only','Back without saving'])
         if selected==5:return
-        if selected==2 and ask('Service may pause briefly. Type UPDATE to continue')!='UPDATE':return
+        if selected==2:
+            note('Services may pause briefly.',tone='gold')
+            if not actions('Update'):return
         run(('updates-check','updates-apply','updates-on','updates-off')[selected-1])
         if selected==2:
             run('status')
@@ -1375,13 +1406,15 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
         if key in ('adguard','tailscale'):
             note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
-        if ask('Type DELETE to remove '+REGISTRY.labels[key])=='DELETE':
+        heading('Remove '+REGISTRY.labels[key]+'?')
+        if actions('Delete',safe_default=True):
             ucg.execute(ssh,'remove-app',(key,facts.apps))
         return
     if act=='purge':
         note('This permanently deletes the manager, all listed apps, settings and local keys.',tone='gold')
         note('Back up your data and check native DNS first. UniFi settings stay in place.',tone='gold')
-        if ask('Type DELETE to remove '+REGISTRY.label(facts.apps))=='DELETE':
+        heading('Remove '+REGISTRY.label(facts.apps)+'?')
+        if actions('Delete',safe_default=True):
             run('purge','--confirm','DELETE')
             note('Removed the manager, apps and local data.',tone='green')
         return
@@ -1391,7 +1424,9 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         note('All managed services will stop. Their settings and keys stay on the gateway.',tone='gold')
     if act in ('uninstall','dns-off','rollback') and REGISTRY.has(facts.apps,'adguard'):
         note('Check that UniFi can resolve DNS before continuing.',tone='gold')
-    if word and ask(f'{label}. To confirm, type {word}')!=word:return
+    if word:
+        heading(label+'?')
+        if not actions('Roll back' if act=='rollback' else word.title(),safe_default=act!='update'):return
     run(act)
     if act not in ('status','uninstall'):
         run('status')

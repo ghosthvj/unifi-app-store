@@ -5,8 +5,8 @@
 ## Connect the gateway
 
 1. Choose **Tailscale**. Move with ↑ ↓ and press **Space** to change an option. No network is shared by default.
-2. Press **Enter** to review. Type **INSTALL** to download, verify and install the app.
-3. Open the private link, sign in and approve the device. When prompted, press **Enter** in the terminal to check the result.
+2. Choose **Continue** to review. Select **Install** to download, verify and install the app.
+3. Open the private link, sign in and approve the device. Choose **Check connection** in the terminal.
 
 ![Tailscale setup](screenshots/tailscale.png)
 
@@ -24,7 +24,7 @@ On a basic terminal, choose **1** to leave the router unlinked, **2** to sign in
 
 ## Check approvals
 
-Open [Machines](https://login.tailscale.com/admin/machines) and locate your device. If it needs [device approval](https://tailscale.com/docs/features/access-control/device-management/device-approval), ask an administrator to approve it. For advertised networks, open **… → Edit route settings**, enable the selected subnets and, if requested, **Use as exit node**. Save and press **Enter** to check again.
+Open [Machines](https://login.tailscale.com/admin/machines) and locate your device. If it needs [device approval](https://tailscale.com/docs/features/access-control/device-management/device-approval), ask an administrator to approve it. For advertised networks, open **… → Edit route settings**, enable the selected subnets and, if requested, **Use as exit node**. Save and select **Check again**.
 
 You can also open **Tailscale → Configure account, subnets and exit node → Check account and route approvals**. A route that is not primary may be on standby. The router cannot confirm another device’s permissions or internet access. Test over mobile data. To use the exit node, select the router in the client’s [Exit Node menu](https://tailscale.com/docs/features/exit-nodes).
 
@@ -34,7 +34,7 @@ Keep local console access while changing these options. Review your tailnet acce
 
 1. Choose **Tailscale → Configure account, subnets and exit node** and the option to change the node name, incoming connections, subnets or exit node.
 2. Select only the networks you intend to share. Check for overlaps with Site Magic, other VPNs and existing subnet routers. Offering an exit node is a separate choice.
-3. Review the full set of advertisements and type `ADVERTISE` if prompted. Changes replace the previous set. Approve the intended routes and exit node in [Machines](https://login.tailscale.com/admin/machines) if needed.
+3. Review the full set of advertisements and select **Advertise** if prompted. Changes replace the previous set. Approve the intended routes and exit node in [Machines](https://login.tailscale.com/admin/machines) if needed.
 4. Test from a separate tailnet client outside the LAN. Verify access to an allowed device and check [Site Manager](https://unifi.ui.com/). Test IPv4 and IPv6 exit traffic separately. An advertised route may still be awaiting approval or on standby.
 
 To stop sharing, withdraw routes and block incoming connections. **Pause** disconnects the node while keeping its identity. Resuming a node with routes asks for confirmation.

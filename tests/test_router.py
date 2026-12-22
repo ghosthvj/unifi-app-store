@@ -34,22 +34,22 @@ class Native(unittest.TestCase):
                                                        dev='br0',zone='UBIOS_LAN_LOCAL_USER')]))
             with patch('builtins.input',side_effect=['2','cancel']):router.edit_dns()
             cmd.assert_not_called()
-            with patch('builtins.input',side_effect=['2','APPLY']):router.edit_dns()
+            with patch('builtins.input',side_effect=['2','1']):router.edit_dns()
             self.assertEqual(cmd.call_args.args[1],'edit-dns')
             self.assertEqual(cmd.call_args.args[2][1:],('172.30.0.17/28=172.30.0.16/28',))
 
-    def test_delete_requires_exact_confirmation(self):
+    def test_delete_requires_explicit_selection(self):
         f=facts()
         f.remove_one=True
         for action in ['remove-app','purge']:
-            for answer in ['','yes','delete','DELETE']:
+            for answer in ['','yes','delete','DELETE','2','1']:
                 run=Mock()
                 with patch.object(router.w,'maintenance_choice',return_value=('Delete',action,'adguard')), \
                      patch('builtins.input',side_effect=[answer]), \
                      patch.object(ucg,'execute') as cmd:
                     router.w.maintenance([],run,f,'10.24.0.1')
-                    self.assertEqual(cmd.called,action=='remove-app' and answer=='DELETE')
-                    self.assertEqual(run.called,action=='purge' and answer=='DELETE')
+                    self.assertEqual(cmd.called,action=='remove-app' and answer=='1')
+                    self.assertEqual(run.called,action=='purge' and answer=='1')
 
     def test_local_transport(self):
         self.assertEqual(ucg.transport([],['echo','a b']),['echo','a b'])
@@ -123,7 +123,8 @@ class Native(unittest.TestCase):
                     return next(i for i,label in enumerate(labels,1) if label.startswith(prefix))
 
                 def cancel(prompt):
-                    self.assertIn('To confirm, type ' + word, prompt)
+                    self.assertIn('1  '+('Roll back' if word=='ROLLBACK' else word.title()),output.getvalue())
+                    self.assertIn('2  Cancel',output.getvalue())
                     self.assertIn('Services may restart', output.getvalue())
                     return 'no'
 

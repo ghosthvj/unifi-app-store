@@ -119,7 +119,7 @@ class CatalogContract(unittest.TestCase):
         with self.assertRaises(ValueError):replace(DEMO,questions=DEMO.questions*2)
 
     def test_only_selected_service_is_configured(self):
-        with patch('builtins.input',side_effect=['3','1','INSTALL']), \
+        with patch('builtins.input',side_effect=['3','1','1']), \
                 redirect_stdout(StringIO()) as view,patch.object(ucg,'main') as cli, \
                 patch.object(ucg,'execute') as execute,patch.object(ucg,'fetch') as fetch:
             wizard.main(['--demo-wizard','3'])
@@ -284,7 +284,7 @@ class Storefront(unittest.TestCase):
         state=site(PROFILE)
         state.remove_one=state.panel_access=state.edit_dns=state.tsdns=True
         with patch.object(wizard,'REGISTRY',THREE),patch.object(ucg,'execute') as execute, \
-                redirect_stdout(StringIO()),patch('builtins.input',side_effect=['1','6','3','2','DELETE']):
+                redirect_stdout(StringIO()),patch('builtins.input',side_effect=['1','6','3','2','1']):
             wizard.maintenance([],None,state,'10.73.0.1',True)
         execute.assert_called_once_with([],'remove-app',('summary',PROFILE))
 
