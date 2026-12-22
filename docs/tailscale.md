@@ -4,21 +4,30 @@
 
 Puedes elegir las funciones de Tailscale al instalar o volver más tarde. Si ya lo instalaste, ejecuta `/data/ucg-fiber/current/abrir` en el gateway y elige **Configuración de Tailscale** desde la red local.
 
-![Selección entre dejar el nodo pendiente, vincularlo sin rutas y configurar opciones avanzadas](capturas/09-tailscale-opcional.png)
+![En una instalación nueva, Intro vincula el router después de instalar](capturas/09a-primera-vinculacion.png)
 
 | Qué quieres hacer | Qué elegir |
 | --- | --- |
-| Dejar la cuenta para otro día | Pulsa **Intro**. El servicio queda instalado y pendiente de inicio de sesión. |
-| Vincular el router sin dar acceso a la LAN | Escribe **2**. Solo se pregunta el nombre y te pide aprobar el enlace. |
+| Dejar la cuenta para otro día | Escribe **1**. El servicio queda instalado y pendiente de inicio de sesión. |
+| Vincular el router sin dar acceso a la LAN | Pulsa **Intro** en la instalación inicial. Tendrás que aprobar el enlace al terminar. |
 | Compartir una red, permitir entradas o usar la salida a Internet | Escribe **3**. Elige cada función por separado. |
 
 El gestor usa el [modo en espacio de usuario de Tailscale](https://tailscale.com/docs/reference/kernel-vs-userspace-routers). Mantiene desactivados Tailscale SSH, la aceptación de DNS y rutas de otros nodos y la gestión del cortafuegos por Tailscale. Las políticas de acceso de tu cuenta siguen siendo importantes.
 
 ## A. Vinculación simple
 
-Escribe un nombre reconocible o pulsa Intro para aceptar `unifi-gateway`. En el ejemplo se escribió `gw-test`.
+En una instalación nueva, **Intro** propone el nombre `unifi-gateway`. Confirma la instalación con `INSTALAR`.
+
+<details>
+<summary>Vincular desde el menú si lo dejaste pendiente</summary>
+
+En **Configuración de Tailscale** elige **2**. Aquí **Intro** mantiene el nodo pendiente. En la pregunta del nombre, pulsa Intro para aceptar `unifi-gateway` o escribe uno distinto. En este ejemplo se usó `gw-test`.
+
+![Menú para vincular un nodo ya instalado que sigue pendiente](capturas/09-tailscale-opcional.png)
 
 ![La opción 2 solicita el nombre del nodo sin habilitar conexiones entrantes ni rutas](capturas/15-vinculacion-simple.png)
+
+</details>
 
 Abre en tu navegador el enlace de **tu** terminal y autoriza el nodo en la cuenta correcta. No compartas el enlace. El aviso `netfilter=off` es el previsto en esta instalación.
 
@@ -85,7 +94,7 @@ En este ejemplo se escribió `n` y se canceló la propuesta. Se conservó la con
 
 ### 7. Vincula y comprueba la cuenta
 
-En una primera vinculación, abre el enlace privado y aprueba el nodo. Si cambias opciones de un nodo ya conectado, el asistente conserva la identidad que tiene.
+En una instalación nueva revisa el resumen de las aplicaciones y escribe `INSTALAR`. Cuando aparezca el enlace privado, ábrelo y aprueba el nodo. Si cambias opciones de un nodo ya conectado, el asistente conserva la identidad que tiene.
 
 ![Enlace privado del flujo avanzado oculto tras confirmar los anuncios](capturas/26-vinculacion-privada.png)
 

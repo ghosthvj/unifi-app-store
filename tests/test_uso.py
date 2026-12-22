@@ -110,7 +110,7 @@ class Interactive(unittest.TestCase):
             raise ValueError('bad upstream')
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
           patch.object(ucg,'execute',return_value=f),patch.object(ucg,'main',side_effect=execute), \
-          patch('builtins.input',side_effect=['1','','2','','INSTALAR']),patch.object(router,'apply_dns',side_effect=fail), \
+          patch('builtins.input',side_effect=['1','','2','INSTALAR']),patch.object(router,'apply_dns',side_effect=fail), \
           self.assertRaisesRegex(ValueError,'bad upstream'):
             router.wizard()
         self.assertIsNone(ucg.generated_password)
@@ -129,7 +129,7 @@ class Interactive(unittest.TestCase):
                 return f
             with patch.object(router,'D',base),patch.object(ucg,'execute',return_value=f), \
               patch.object(ucg,'main',side_effect=execute),patch.object(router,'panel_details') as show, \
-              patch('builtins.input',side_effect=['1','','2','','INSTALAR']),self.assertRaisesRegex(ValueError,'install conflict'):
+              patch('builtins.input',side_effect=['1','','2','INSTALAR']),self.assertRaisesRegex(ValueError,'install conflict'):
                 router.wizard()
             show.assert_called_once_with(None)
             self.assertIsNone(ucg.generated_password)

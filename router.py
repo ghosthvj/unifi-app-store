@@ -133,7 +133,7 @@ def maintenance(run,facts,host,installed):
         if facts.apps!='tailscale':panel_details()
         w.note('Para volver al menú ejecuta '+str(OFFLINE),tone='accent')
 
-@ucg.interactive()
+@ucg.interactive(brief=True)
 def wizard(installed=False):
     exists=D.exists() or D.is_symlink()
     if installed and not exists:raise ValueError('Falta la instalación guardada.')
@@ -144,22 +144,22 @@ def wizard(installed=False):
     facts=ucg.execute([],'doctor',(apps,),data=(ucg.GATEWAY/'manage').read_bytes())
     if exists!=facts.existing:raise ValueError('El estado local ha cambiado. Repite el diagnóstico.')
     if facts.existing:apps=facts.apps
-    host=local_host(facts) if exists or apps=='tailscale' else select_admin(facts)
+    if exists or apps=='tailscale':
+        host=local_host(facts)
+    else:
+        if not facts.peer:
+            w.app_heading(apps,'adguard')
+            w.note('Puedes consultarla en los ajustes de red de tu ordenador.',tone='muted')
+        host=select_admin(facts)
     def run(*args):
         if args==('status',):return w.wizard_status([])
         return ucg.main(['--host',host,'--apps',apps,*args],connection=[])
     if facts.existing:return maintenance(run,facts,host,installed)
-    opts,scopes=([],[]) if apps=='tailscale' else w.adguard_settings(facts,host)
+    plan=w.configure(apps,facts,host)
+    if plan is None:return
+    opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
-    verb='Se instalarán ' if apps=='both' else 'Se instalará '
-    w.heading(verb+w.LABELS[apps]+'.','ANTES DE INSTALAR')
-    w.note('Primero se comprobarán los archivos y se realizará una prueba aislada.')
-    if scopes:w.note('Las consultas al puerto 53 de las redes elegidas pasarán por AdGuard.',tone='title')
-    w.note('Se mantienen la WAN, el DNS del gateway y la configuración de DHCP.')
-    w.note('Actualizaciones estables automáticas cada 24 h. Puedes cambiarlas a manuales en el menú.')
-    if apps!='tailscale':w.note('Se generará una contraseña para admin. Se mostrará una sola vez. Evita grabar la pantalla.',tone='gold')
-    print()
-    if w.ask('Escribe INSTALAR para continuar')!='INSTALAR':
+    if not plan.summary():
         print('Cancelado antes de instalar.')
         return
     w.stage(1,'Descarga, verificación y prueba aislada')
@@ -178,9 +178,11 @@ def wizard(installed=False):
         w.ensure_link(facts,run('doctor'))
         w.stage(3,'Actualizaciones y opciones de red')
         run('updates-on')
-        if scopes:apply_dns(scopes,facts,run)
+        if scopes:
+            w.heading('AdGuard Home','COMPROBACIÓN DEL DNS')
+            apply_dns(scopes,facts,run)
         if apps!='adguard':
-            w.tailscale(run,facts,host)
+            plan.link(run,facts)
             w.ensure_link(facts,run('doctor'))
             try:info=run('ts-info')
             except (OSError,ValueError,sp.SubprocessError):

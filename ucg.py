@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.8"
+VERSION = "1.4.9"
 generated_password = None
 COMPONENTS = tuple(checked_profiles())
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
@@ -59,9 +59,9 @@ _shown = ContextVar('shown', default=None)
 
 
 @contextmanager
-def interactive():
+def interactive(*, brief=False):
     """Only fold repeated informational lines inside one interactive session."""
-    token = _shown.set({})
+    token = _shown.set({"brief": brief})
     try:
         yield
     finally:
@@ -71,6 +71,10 @@ def interactive():
 def report(key, *parts, force=False):
     """Always show new or changed details and all error messages."""
     last = _shown.get()
+    if not force and last and last.get('brief'):
+        if (key in ('local-panel','listeners','clients','filters','panel','memory','ts-default','planned')
+                or isinstance(key,tuple) and key[0]=='lan'):
+            return
     if force or last is None or last.get(key) != parts:
         print(*parts, flush=True)
     if last is not None:
@@ -611,9 +615,9 @@ def main(argv=None, connection=None):
         first = None
         expected=[]
         if apps=="tailscale":
-            print("Solo Tailscale · sin aceptar DNS ni rutas, con cortafuegos de Tailscale desactivado y acceso entrante bloqueado.")
+            report("ts-default","Solo Tailscale · sin aceptar DNS ni rutas, con cortafuegos de Tailscale desactivado y acceso entrante bloqueado.")
             if action=="plan":
-                print("Simulación completada sin cambios.")
+                report("planned","Simulación completada sin cambios.")
                 return facts
         elif action in ("install", "plan"):
             ports = choose_ports(requested, facts.busy, bool(panel))
@@ -641,7 +645,7 @@ def main(argv=None, connection=None):
             if action == "plan":
                 if facts.existing:
                     print("Ya existe estado previo. No se puede instalar encima.")
-                print("Simulación completada sin cambios.")
+                report("planned","Simulación completada sin cambios.")
                 return facts
             first = build_config(credentials(False))
         elif action == "exercise":

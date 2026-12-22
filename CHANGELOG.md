@@ -6,9 +6,18 @@ Cada número abre la versión de GitHub con su ZIP y su archivo de verificación
 
 El gestor se actualiza ejecutando el instalador de la versión elegida. La comprobación automática de cada 24 horas cubre las aplicaciones instaladas. Para volver atrás, consulta [qué se restaura y qué se conserva](docs/recuperacion.md).
 
-## Documentación posterior a la 1.4.8
+## [1.4.9](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.9) · 2026-12-22
 
-- [Cómo empezar](README.md#cómo-empezar) resume la instalación y las comprobaciones en cuatro pasos. Las opciones del menú pasan a [Mantenimiento](docs/mantenimiento.md#1-vuelve-al-menú-instalado). El instalador sigue en la 1.4.8.
+**Asistente por aplicación**
+
+- Marca una o las dos aplicaciones. Cada pregunta muestra el nombre y la posición, por ejemplo, **Tailscale · Aplicación 2 de 2**.
+- Con **Intro**, AdGuard filtra solo las consultas de tu equipo al router y reserva el panel a ese equipo. Si la consola no detecta tu IP local, te la pide. Para filtrar toda la red desde el principio, elige **2**.
+- Con **Intro**, Tailscale propone vincular el router al terminar, sin conexiones entrantes ni redes compartidas. Elige **1** para aplazarlo. La vinculación requiere tu aprobación personal.
+- **3 · Opciones avanzadas** permite elegir las redes y el acceso al panel de AdGuard o configurar el nombre, las entradas, las subredes y el nodo de salida de Tailscale.
+- Revisa el resumen de todas las aplicaciones antes de escribir `INSTALAR`. Para practicar sin cambiar nada, ejecuta `sh instalar.sh --demo-asistente` en la carpeta del ZIP.
+- La guía de inicio resume la instalación en cuatro pasos. Incluye nueve capturas nuevas o actualizadas.
+
+Pasaron **249 pruebas automáticas y 10 recorridos en Linux aislado**, incluidas la cancelación, la vinculación con un servidor local de pruebas, la actualización desde 1.4.8 y la vuelta a esa versión. La última prueba en un UCG Fiber físico corresponde a 1.4.7.
 
 ## [1.4.8](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.8) · 2026-12-22
 

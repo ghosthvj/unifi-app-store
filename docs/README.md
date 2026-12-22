@@ -11,6 +11,12 @@
 | Actualizar o cambiar opciones | [Menú de mantenimiento](mantenimiento.md) |
 | Recuperar el DNS o desinstalar | [Soluciones paso a paso](recuperacion.md) |
 
+## Probar el asistente sin instalar
+
+En la carpeta del ZIP ejecuta `sh instalar.sh --demo-asistente`. Marca las aplicaciones con **Espacio** y avanza con **Intro**. La opción **3** abre los ajustes avanzados de la aplicación que figura arriba.
+
+![Asistente con AdGuard Home como primera aplicación y Tailscale como segunda](capturas/01h-asistente.png)
+
 ## Si ya está instalado
 
 Abre Debug o SSH en el router y ejecuta esta línea.
@@ -25,7 +31,7 @@ Pulsa **Intro** para ver **Estado y diagnóstico**.
 
 ## Cómo leer las capturas
 
-Las [95 capturas](capturas/) usan datos de laboratorio. Sustituye las IP por las de tu red. En tu equipo, comprueba el acceso a [Site Manager](https://unifi.ui.com/) aunque el ejemplo muestre la nube sin confirmar.
+Las [98 capturas](capturas/) usan datos de laboratorio. Algunos ejemplos de diagnóstico y mantenimiento muestran versiones anteriores. Sustituye las IP por las de tu red. En tu equipo, comprueba el acceso a [Site Manager](https://unifi.ui.com/) aunque el ejemplo muestre la nube sin confirmar.
 
 Para grabar un vídeo, oculta la contraseña, el comando temporal y los enlaces privados de Tailscale.
 

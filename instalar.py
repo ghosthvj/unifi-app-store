@@ -2,6 +2,7 @@
 """Asistente de UniFi Gateway. Se ejecuta en el ordenador del administrador."""
 from __future__ import annotations
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 import hashlib
 import panel_access
 import http.client
@@ -21,7 +22,7 @@ import textwrap
 import ucg
 from gateway.lan import probe, validate as validate_dns
 
-from compat import OS_VERSION, NETWORK_VERSION, checked_profiles
+from compat import OS_VERSION, NETWORK_VERSION, INSTALL_PROFILES, checked_profiles
 import selector
 
 LABELS = checked_profiles()
@@ -75,6 +76,14 @@ def pair(left, right, shade='accent'):
 def heading(title, tag=''):
     print()
     pair('  '+title,tag,'accent')
+
+
+def app_heading(profile, key, *, advanced=False):
+    """Use the installed profile order, never the number of cards in the catalog."""
+    apps=INSTALL_PROFILES[profile]
+    position=apps.index(key)+1
+    title=LABELS[key]+(' · Avanzado' if advanced else '')
+    heading(title, f'Aplicación {position} de {len(apps)}')
 
 
 def note(text, pad=2, tone='plain'):
@@ -346,7 +355,7 @@ def change_panel(ssh,facts):
     note('Acceso del panel actualizado.',tone='green')
 
 
-def adguard_settings(facts,host):
+def adguard_settings(facts,host,*,profile=None):
     available=networks(facts,host)
     a=available[0]
     peer=facts.peer
@@ -358,6 +367,21 @@ def adguard_settings(facts,host):
         src=ucg.source(peer,a)
     except ValueError as err:
         raise ValueError('Ejecuta el asistente desde un ordenador conectado directamente a la red de gestión, sin proxy ni VPN.') from err
+    if profile is not None:
+        note('Intro para probar en tu equipo. El panel quedará privado para '+peer+'.',tone='muted')
+        note('Para ampliar la prueba a toda la red tendrás que reinstalar.',tone='gold')
+        while True:
+            answer=choice('¿Dónde quieres filtrar el DNS?',[
+                'Solo en este equipo · '+peer,
+                'Toda esta red · '+str(a.network),
+                'Opciones avanzadas · redes y acceso al panel'])
+            if answer!=2 or a.network.prefixlen>=16:break
+            note('Red demasiado amplia. Elige un equipo o revisa las opciones avanzadas.',tone='gold')
+        if answer!=3:
+            # Use exactly the same validation as the advanced panel selector.
+            panel_access.encode(facts,a,src)
+            return dns_settings(a,peer,src,answer,[a],peer)
+        app_heading(profile,'adguard',advanced=True)
     heading('Redes disponibles','AdGuard Home')
     note('Estas redes se usarán solo para elegir el ámbito del DNS.')
     print()
@@ -373,6 +397,10 @@ def adguard_settings(facts,host):
         return nets
     chosen=ask_valid('Números de red, incluyendo 1','1',selected) if answer==3 else [a]
     panel=panel_prompt(facts,a,peer=peer)
+    return dns_settings(a,peer,src,answer,chosen,panel)
+
+
+def dns_settings(a,peer,src,answer,chosen,panel):
     opts=['--lan',str(a),'--panel-from',peer if panel==src else panel]
     if answer==4:
         return opts+['--local-dns'],[]
@@ -525,7 +553,9 @@ def display_status(output, *, preparing=False):
             try:info=ucg.ts_info(line)
             except ValueError:pass
             else:
-                ts_summary(info)
+                if not (preparing and info['state']=='NeedsLogin' and info['protected']
+                        and not info['subnets'] and not info['exit_node'] and not info['incoming']):
+                    ts_summary(info)
                 continue
         if line.startswith('[{'):
             try:
@@ -550,7 +580,7 @@ def wizard_status(ssh, *, preparing=False):
     ucg.execute(ssh,'status',status_view=lambda output:display_status(output,preparing=preparing))
 
 
-def ts_advanced(run,facts,host,info,new):
+def ts_proposal(facts,host,info,new):
     name=node_name('unifi-gateway' if new else info['hostname'])
     note('Permitir entradas deja que los equipos autorizados por tu política de Tailscale inicien conexiones.')
     note('Para compartir redes o servir de salida hay que permitirlas. No se abre ningún puerto en la WAN.')
@@ -583,6 +613,14 @@ def ts_advanced(run,facts,host,info,new):
     if ask('Para confirmar escribe '+word)!=word:
         print('Cancelado. Se conserva la configuración anterior.')
         return
+    return wanted
+
+
+def apply_ts_proposal(run,facts,wanted,new):
+    name=wanted['hostname']
+    incoming=wanted['incoming']
+    exit_node=wanted['exit_node']
+    selected=wanted['subnets']
     if new:ts_login(run,name)
     options=['--hostname',name]
     if incoming:options.append('--allow-incoming')
@@ -594,13 +632,115 @@ def ts_advanced(run,facts,host,info,new):
     if selected and facts.apps=='both':
         print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
+
+def ts_advanced(run,facts,host,info,new):
+    wanted=ts_proposal(facts,host,info,new)
+    if wanted is not None:
+        apply_ts_proposal(run,facts,wanted,new)
+
+
 def ts_login(run,name):
     note('Si aparece el aviso «netfilter=off», es el modo previsto. UniFi gestiona el cortafuegos.')
     note('Abre el enlace privado de esta terminal y autoriza el nodo. No compartas el enlace.',tone='gold')
     run('login','--hostname',name)
 
+def initial_node():
+    return dict(state='NeedsLogin',hostname='unifi-gateway',incoming=False,subnets=[],exit_node=False,protected=True)
+
+
+@dataclass
+class Setup:
+    """Answers for a fresh installation. Collecting answers never logs in or installs."""
+    apps: str
+    options: list[str] = field(default_factory=list)
+    scopes: list[str] = field(default_factory=list)
+    link_name: str = ''
+    advanced: dict | None = None
+
+    def summary(self, *, updates=True, preview=False):
+        heading('Revisa tu selección', 'VISTA PREVIA' if preview else 'ANTES DE INSTALAR')
+        for app in INSTALL_PROFILES[self.apps]:
+            note(LABELS[app],tone='title')
+            if app=='adguard':
+                origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
+                panel=self.options[self.options.index('--panel-from')+1]
+                detail('Filtrar DNS',', '.join(origins) or 'Solo en el router')
+                detail('Acceso al panel',', '.join(n.removesuffix('/32') for n in panel.split(',')))
+                if self.scopes:
+                    note('Se filtrarán las consultas al puerto 53 del router para esos equipos.',tone='muted')
+                note('Guarda la contraseña de admin al terminar. Solo aparece una vez.',tone='gold')
+            elif app=='tailscale':
+                if not self.link_name:
+                    note('Quedará instalado, sin vincular.')
+                else:
+                    detail('Vincular al terminar',self.link_name)
+                    if self.advanced:
+                        detail('Entradas','sí' if self.advanced['incoming'] else 'no')
+                        detail('Redes',', '.join(self.advanced['subnets']) or 'ninguna')
+                        detail('Salida a Internet','sí' if self.advanced['exit_node'] else 'no')
+                    else:
+                        note('Sin conexiones entrantes, redes compartidas ni nodo de salida.',tone='muted')
+        print()
+        note('Se mantienen la WAN, el DNS del router y DHCP.')
+        if updates:note('Actualizaciones estables automáticas cada 24 h.',tone='muted')
+        if preview:note('Demostración sin cambios. No se descargará ni instalará nada.',tone='gold')
+        return ask('Escribe INSTALAR para continuar')=='INSTALAR'
+
+    def link(self, run, facts):
+        if not self.link_name:return
+        app_heading(self.apps,'tailscale')
+        if self.advanced:
+            apply_ts_proposal(run,facts,self.advanced,True)
+        else:
+            ts_login(run,self.link_name)
+
+
+def configure(apps,facts,host):
+    """The router, the SSH client and the local preview share the same questions."""
+    plan=Setup(apps)
+    for app in INSTALL_PROFILES[apps]:
+        app_heading(apps,app)
+        if app=='adguard':
+            if not facts.gateway_python:
+                raise ValueError('El panel requiere Python 3.9 o posterior en el gateway')
+            plan.options,plan.scopes=adguard_settings(facts,host,profile=apps)
+        elif app=='tailscale':
+            initial=initial_node()
+            note('Pulsa Intro y aprueba el enlace de '+initial['hostname']+' al terminar.',tone='muted')
+            labels=['Dejar sin vincular','Vincular al terminar · sin compartir redes']
+            if facts.gateway_python:labels.append('Opciones avanzadas · nombre, redes y nodo de salida')
+            mode=choice('¿Quieres conectar tu cuenta?',labels,default=2)
+            if mode==2:plan.link_name=initial['hostname']
+            if mode==3:
+                app_heading(apps,app,advanced=True)
+                plan.advanced=ts_proposal(facts,host,initial,True)
+                if plan.advanced is None:
+                    note('Se ha cancelado la instalación. No se ha aplicado ningún cambio.')
+                    return None
+                plan.link_name=plan.advanced['hostname']
+        else:
+            raise ValueError('Falta el asistente de '+LABELS[app]+'.')
+    return plan
+
+
+def preview_setup():
+    brand('VISTA PREVIA',preview=True)
+    apps=catalog()
+    if apps is None:return
+    demo=ucg.Facts('arm64',{'10.73.0.1/24':['br0'],'10.73.10.1/24':['br10']},set(),False,
+                   apps=apps,peer='10.73.0.2',
+                   zones={'br0':'UBIOS_LAN_LOCAL_USER','br10':'UBIOS_CUSTOM1_LOCAL_USER'},
+                   neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
+    note('Redes y equipos de ejemplo. Intro acepta la opción entre corchetes.',tone='muted')
+    plan=configure(apps,demo,'10.73.0.1')
+    if plan and plan.summary(preview=True):
+        note('En el router empezarían la descarga y las comprobaciones.')
+        if plan.link_name:note('Tailscale te pediría aprobar un enlace privado.')
+    note('Fin de la vista previa. No se han hecho cambios.')
+
+
 def tailscale(run,facts,host,existing=False):
-    initial=dict(state='NeedsLogin',hostname='unifi-gateway',incoming=False,subnets=[],exit_node=False,protected=True)
+    initial=initial_node()
     if existing and not facts.ts_options:
         print('Para configurar Tailscale actualiza primero el instalador del gateway y comprueba Python 3.')
         return
@@ -710,7 +850,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         run('status')
         ensure_link(facts,run('doctor'))
 
-@ucg.interactive()
+@ucg.interactive(brief=True)
 def wizard(host,port,apps,ssh):
     def run(*args):
         if args==('status',):return wizard_status(ssh)
@@ -718,22 +858,16 @@ def wizard(host,port,apps,ssh):
     facts=run('doctor')
     if facts.existing:
         return maintenance(ssh,run,facts,host)
-    opts,scopes=([],[]) if apps=='tailscale' else adguard_settings(facts,host)
-    if apps != 'tailscale' and not facts.gateway_python:
-        raise ValueError('El panel requiere Python 3.9 o posterior en el gateway')
+    plan=configure(apps,facts,host)
+    if plan is None:return
+    opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
-    heading('Antes de instalar',host)
-    note(f'Vas a instalar {LABELS[apps]} en {host}. Se hará primero una prueba aislada.',tone='title')
-    if scopes:
-        print('El puerto 53 se activará solo para las redes elegidas. Se mantienen las políticas previas de UniFi.')
-        print('En invitados se permite el DNS traducido tras la regla nativa del puerto 53.')
-    print('No se modifican los ajustes de WAN, el DNS de la consola ni DHCP.')
-    if facts.gateway_python:print('Las aplicaciones se actualizarán cada 24 h. Puedes pasar a modo manual desde el menú.')
-    if apps!='tailscale':note('Se generará una contraseña para admin. Evita grabar la pantalla.',tone='gold')
-    if ask('Escribe INSTALAR para continuar')!='INSTALAR':
+    if not plan.summary(updates=facts.gateway_python):
         print('Cancelado antes de instalar.')
         return
+    stage(1,'Descarga, verificación y prueba aislada')
     run('trial')
+    stage(2,'Instalación y comprobación de los servicios')
     password=secrets.token_urlsafe(21) if apps!='tailscale' else None
     try:
         ucg.generated_password=password
@@ -746,18 +880,22 @@ def wizard(host,port,apps,ssh):
         note('Guárdala ahora. Esta contraseña solo se muestra una vez.',tone='gold')
     wizard_status(ssh,preparing=True)
     ensure_link(facts,run('doctor'))
+    stage(3,'Actualizaciones y opciones de red')
     if facts.gateway_python:run('updates-on')
     if apps!='tailscale':
+        heading('AdGuard Home','COMPROBACIÓN DEL PANEL')
         verify_https(ssh,host)
         if scopes:enable_dns(ssh,host,scopes,facts,lambda:run('doctor'))
     if apps!='adguard':
-        tailscale(run,facts,host)
+        plan.link(run,facts)
         ensure_link(facts,run('doctor'))
     note('Instalación verificada. Puedes volver a ejecutar este mismo asistente para mantenimiento.',tone='green')
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args:
+        if args == ['--demo-asistente']:
+            return preview_setup()
         if args == ['--demo-menu']:
             brand('VISTA PREVIA',preview=True)
             demo=ucg.Facts('arm64',{},set(),True,updates=True,tsdns=True,panel_access=True)
@@ -777,7 +915,8 @@ def main(argv=None):
         if args in (['--demo'],['--demo','20']):
             return preview_catalog(len(args)>1)
         if args in (['--help'],['-h']):
-            print('Uso · instalar.sh [--demo [20] | --demo-panel | --demo-menu]')
+            print('Uso · instalar.sh [--demo [20] | --demo-asistente | --demo-panel | --demo-menu]')
+            print('Con --demo-asistente recorres la configuración completa sin instalar.')
             print('Con --demo-menu puedes elegir una opción de mantenimiento sin ejecutarla.')
             print('Con --demo-panel eliges equipos y redes ficticias para la web de AdGuard.')
             print('Sin opciones abre el asistente. --demo muestra el selector sin acceder al router.')

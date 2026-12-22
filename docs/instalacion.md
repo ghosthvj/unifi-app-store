@@ -2,7 +2,7 @@
 
 [Guía visual](README.md) · [Tailscale](tailscale.md) · [Mantenimiento](mantenimiento.md) · [Recuperación](recuperacion.md)
 
-[Cómo empezar en cuatro pasos](../README.md#cómo-empezar) · [Vincular Tailscale](#7-elige-cuándo-vincular-tailscale) · [Comprobar el DNS](#9-prueba-antes-de-cambiar-dhcp)
+[Cómo empezar en cuatro pasos](../README.md#cómo-empezar) · [Vincular Tailscale](#7-aprueba-el-enlace-de-tailscale) · [Comprobar el DNS](#9-prueba-antes-de-cambiar-dhcp)
 
 ## 1. Abre la consola y pega la línea
 
@@ -50,7 +50,11 @@ Si la consola no admite flechas, escribe `1` para AdGuard, `2` para Tailscale o 
 
 </details>
 
-Con **solo Tailscale**, pasa al [resumen](#5-revisa-el-resumen). Con **solo AdGuard**, omite el paso 7.
+El encabezado indica qué aplicación estás configurando y cuántas has elegido. Si solo instalas una, verás **Aplicación 1 de 1**. Pulsa **Intro** para aceptar la opción resaltada o **3** para personalizar esa aplicación.
+
+![Las dos preguntas de la primera instalación con el nombre y la posición de cada aplicación](capturas/01h-asistente.png)
+
+Con **solo Tailscale**, pasa a [la pregunta de vinculación](#elige-si-quieres-vincular-tailscale). Con **solo AdGuard**, omite las instrucciones de Tailscale.
 
 <details>
 <summary>Practicar sin conectar al router y recorrer un catálogo de 20 fichas</summary>
@@ -59,6 +63,7 @@ Con Python 3.9 o posterior, abre la carpeta del proyecto en macOS o Linux. Estas
 
 | Vista previa | Comando |
 | --- | --- |
+| Asistente completo con datos de ejemplo | `sh instalar.sh --demo-asistente` |
 | Selector de aplicaciones | `sh instalar.sh --demo` |
 | Menú de mantenimiento | `sh instalar.sh --demo-menu` |
 | Acceso al panel de AdGuard | `sh instalar.sh --demo-panel` |
@@ -93,7 +98,7 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 Esta línea solo funcionará cuando el repositorio y la versión sean públicos. Mientras sean privados, usa el paso 1.
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.8/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.9/install.sh) && bash -c "$instalador" )
 ```
 
 ![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)
@@ -109,7 +114,7 @@ Esta línea solo funcionará cuando el repositorio y la versión sean públicos.
 
 ![Fin de la instalación de AdGuard Home con la contraseña y la huella ocultas](capturas/12-acceso-a-adguard.png)
 
-**Solo Tailscale**. El asistente omite las preguntas de AdGuard. Confirma con `INSTALAR` y elige [cómo vincular Tailscale](tailscale.md) o déjalo pendiente.
+**Solo Tailscale**. El asistente omite las preguntas de AdGuard. Elige [cómo vincular Tailscale](tailscale.md) o déjalo pendiente. Después confirma con `INSTALAR`.
 
 ![Resumen de Tailscale sin activar DNS ni instalar AdGuard Home](capturas/13-solo-tailscale.png)
 
@@ -127,6 +132,13 @@ Reserva esa IP en UniFi para que el permiso siga asociado al mismo equipo.
 
 ## 4. Decide quién usará el DNS
 
+- **Intro** filtra las consultas de tu equipo a la IP del router. Para ampliar esta prueba necesitarás reinstalar.
+- **2** filtra las consultas de toda la red indicada al router. El panel sigue reservado a tu equipo en ambos casos.
+- **3** abre las opciones avanzadas de AdGuard. Puedes incluir otras redes, dejar el DNS de UniFi o dar acceso al panel a más equipos.
+
+<details>
+<summary>Opciones avanzadas de AdGuard · elegir redes y acceso al panel</summary>
+
 ![Selección de un equipo, toda la red principal, varias redes o solo el servicio local](capturas/03-alcance-del-dns.png)
 
 | Elige | Cuándo usarlo |
@@ -141,13 +153,13 @@ Reserva esa IP en UniFi para que el permiso siga asociado al mismo equipo.
 <details>
 <summary>Ver un ejemplo con dos redes</summary>
 
-![Red principal e invitados con sus IP de gateway y la pregunta por la selección](capturas/04-varias-redes.png)
+![Dos redes seleccionadas para el filtro y acceso al panel reservado al ordenador](capturas/04-varias-redes.png)
 
 </details>
 
 ### Elige quién puede abrir el panel
 
-El acceso a la web se elige por separado. Pulsa **Intro** para autorizar solo tu equipo en una instalación nueva. Si añades otros, incluye también el tuyo.
+En el modo avanzado el acceso a la web se elige por separado. Pulsa **Intro** para autorizar solo tu equipo en una instalación nueva. Si añades otros, incluye también el tuyo.
 
 | Escribe | Resultado en el ejemplo |
 | --- | --- |
@@ -190,13 +202,26 @@ Si la interfaz, el origen o la política no se reconocen, detente y revisa [las 
 
 </details>
 
+</details>
+
 > **El asistente conserva DHCP.** Si un dispositivo ya consulta la IP del router, el filtro puede afectarle en cuanto confirmes la instalación. Si usa otro servidor, seguirá haciéndolo hasta que cambie su configuración. Pueden intervenir también el DNS cifrado, IPv6 y las políticas previas de UniFi.
+
+### Elige si quieres vincular Tailscale
+
+Pulsa **Intro** para vincular `unifi-gateway` al terminar, con las conexiones entrantes bloqueadas y sin compartir redes. Escribe **1** para hacerlo otro día. Con **3** puedes [cambiar el nombre, compartir redes o activar el nodo de salida](tailscale.md#b-vinculación-avanzada).
 
 ## 5. Revisa el resumen
 
-Comprueba las aplicaciones y, si usas AdGuard, las redes y los permisos del panel. Escribe `INSTALAR` para continuar. Cualquier otra respuesta cancela la instalación.
+Comprueba a quién se aplica el filtro, quién puede abrir el panel y si se vinculará Tailscale. Escribe `INSTALAR` para continuar. Cualquier otra respuesta cancela la instalación.
 
-![Resumen de AdGuard y Tailscale con puertos, redes, acceso al panel y confirmación](capturas/05-revisar-e-instalar.png)
+![Resumen de la vista previa con las opciones predeterminadas de AdGuard y Tailscale](capturas/05-revisar-e-instalar.png)
+
+<details>
+<summary>Ejemplo avanzado con dos redes y el panel reservado a un equipo</summary>
+
+![Resumen por aplicación después de configurar las dos desde el modo avanzado](capturas/05b-resumen-avanzado.png)
+
+</details>
 
 <details>
 <summary>Qué pasa si un puerto está ocupado</summary>
@@ -214,7 +239,7 @@ El instalador verifica los archivos, prueba las aplicaciones en una red aislada 
 **Avisos previstos** · `NeedsLogin` indica que falta vincular Tailscale. Con `netfilter=off`, UniFi gestiona el cortafuegos.
 
 <details>
-<summary>Ver la descarga, la prueba y la activación paso a paso</summary>
+<summary>Ver la descarga, la prueba y la activación de una versión anterior con más detalles en pantalla</summary>
 
 ![Prueba temporal con verificación de archivos, red aislada y comprobación del bloqueo](capturas/06-prueba-aislada.png)
 
@@ -232,11 +257,9 @@ En el laboratorio la nube figura sin confirmar. Comprueba [Site Manager](https:/
 
 </details>
 
-## 7. Elige cuándo vincular Tailscale
+## 7. Aprueba el enlace de Tailscale
 
-Elige **2** para vincular sin anunciar rutas. Confirma el nombre y abre el enlace privado. Para dejarlo pendiente elige **1**. Para compartir redes u ofrecer salida a Internet, [configura la opción 3](tailscale.md#b-vinculación-avanzada).
-
-![Las tres opciones de vinculación de Tailscale](capturas/09-tailscale-opcional.png)
+Si elegiste vincularlo, abre el enlace privado de tu terminal y autoriza el router. Comprueba el nombre en [Machines](https://login.tailscale.com/admin/machines). Si lo dejaste pendiente, puedes [vincularlo desde el menú](tailscale.md#a-vinculación-simple) cuando quieras.
 
 ## 8. Guarda la contraseña y abre el panel
 

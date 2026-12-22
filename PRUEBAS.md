@@ -1,5 +1,11 @@
 # Pruebas de UniFi App Store
 
+## Asistente guiado de la 1.4.9
+
+El recorrido de prueba usa las mismas preguntas que una instalación nueva. Ejecuta `sh instalar.sh --demo-asistente` en la carpeta del ZIP. Marca una aplicación o ambas, acepta las propuestas con Intro o elige **3** para personalizar cada una. Comprueba el resumen. Incluso si escribes `INSTALAR`, la simulación termina sin descargar programas, vincular cuentas ni modificar el router.
+
+Las pruebas automáticas cubren el orden y el número de aplicaciones, los accesos del panel, el alcance del DNS, la vinculación inmediata o aplazada, las opciones avanzadas y la cancelación antes de aplicar cambios. La última versión probada en un UCG Fiber físico es la 1.4.7.
+
 ## Interfaz de la 1.4.8
 
 El ZIP pasó 238 pruebas automáticas y cinco recorridos en Linux aislado. Se instaló AdGuard Home solo, Tailscale solo y ambos juntos. Se probó el menú local y se actualizó desde 1.4.7 con puertos alternativos. Se conservaron los procesos de las aplicaciones, los filtros, el certificado y la cuenta. Se verificaron la repetición del mismo paquete, el rechazo de una descarga anterior y la recuperación de 1.4.7. La última prueba en un UCG Fiber físico corresponde a 1.4.7.

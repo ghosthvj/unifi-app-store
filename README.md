@@ -1,6 +1,6 @@
 # UniFi App Store
 
-Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.8 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.8).
+Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.9 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.9).
 
 ## Cómo empezar
 
@@ -24,13 +24,12 @@ Desde la red local, abre **UniFi Network → Dispositivos → tu router → Ajus
 
 Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar.
 
-| Cuando aparezca… | Qué hacer |
-| --- | --- |
-| AdGuard | Indica la IP local del Mac si te la pide. Elige **Solo este ordenador para probar** y pulsa **Intro** en **Acceso al panel**. |
-| Resumen | Revisa la selección y escribe `INSTALAR`. |
-| Tailscale | Elige **2** para vincular sin anunciar rutas. Confirma el nombre y abre el enlace de autorización. Con **1** lo dejas pendiente. |
+Si eliges las dos, verás **AdGuard Home · Aplicación 1 de 2** y después **Tailscale · Aplicación 2 de 2**. Pulsa **Intro** en cada pregunta para usar estas opciones.
 
-**Si quieres filtrar toda la red**, [elígela durante la instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#4-decide-quién-usará-el-dns). Ampliar la prueba requiere reinstalar. El asistente conserva DHCP.
+- **AdGuard Home** filtra solo las consultas de tu equipo al router. Solo ese equipo abre el panel. Si te pide la IP local, escribe la de tu ordenador. Para filtrar toda esta red, elige **2** desde el principio. Ampliar el filtrado requiere reinstalar.
+- **Tailscale** te pedirá vincular el router al terminar, sin compartir redes. Elige **1** para dejarlo pendiente.
+
+Para personalizar una aplicación, elige **3 · Opciones avanzadas** en su pantalla. Revisa el resumen y escribe `INSTALAR`. Si elegiste vincular Tailscale, abre el enlace privado y aprueba el router.
 
 ### 4. Comprueba que funciona
 
@@ -39,6 +38,8 @@ Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar
 - **Tailscale** · Si lo vinculaste, comprueba que aparece conectado en [Machines](https://login.tailscale.com/admin/machines).
 
 Antes de [cambiar el DNS de la red](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#9-prueba-antes-de-cambiar-dhcp), comprueba que puedes navegar y abrir [Site Manager](https://unifi.ui.com/).
+
+¿Quieres practicar? Descomprime el ZIP de la versión y ejecuta `sh instalar.sh --demo-asistente` en esa carpeta. Usa datos de ejemplo y termina sin instalar nada.
 
 ## Opciones del menú
 
@@ -50,4 +51,4 @@ Si ya está instalado, vuelve al menú desde **Debug o SSH en el router**.
 
 [Menú y actualizaciones](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md#1-vuelve-al-menú-instalado) · [Configurar Tailscale](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) · [Recuperar o desinstalar](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md)
 
-[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.8/install.sh)
+[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.9/install.sh)
