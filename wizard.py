@@ -162,6 +162,11 @@ def continue_menu():
     return actions('Main menu','Exit')
 
 
+def return_to_catalog(result):
+    """Refresh immediately after deletion. Keep other results visible until dismissed."""
+    return result in ('removed','purged') or (result=='again' and continue_menu())
+
+
 def brand(where, installed=False, *, preview=False):
     print()
     version = 'UniFi App Store · '+ucg.VERSION
@@ -1409,6 +1414,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         heading('Remove '+REGISTRY.labels[key]+'?')
         if actions('Delete',safe_default=True):
             ucg.execute(ssh,'remove-app',(key,facts.apps))
+            return 'removed'
         return
     if act=='purge':
         note('This permanently deletes the manager, all listed apps, settings and local keys.',tone='gold')
@@ -1416,7 +1422,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         heading('Remove '+REGISTRY.label(facts.apps)+'?')
         if actions('Delete',safe_default=True):
             run('purge','--confirm','DELETE')
-            note('Removed the manager, apps and local data.',tone='green')
+            return 'purged'
         return
     if act=='rollback':
         note('Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
@@ -1442,6 +1448,7 @@ def wizard(host,port,apps,ssh):
     if adding:
         apps=facts.apps
         result=maintenance(ssh,run,facts,host)
+        if result in ('purged','removed'):return result
         apps=addition_key(result,facts)
         if not apps:return 'exit' if result=='exit' else 'again'
         note('Keeping '+REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
@@ -1451,12 +1458,12 @@ def wizard(host,port,apps,ssh):
         facts=run('doctor')
         if facts.existing:raise ValueError('Installation changed. Reopen the menu.')
     plan=configure(apps,facts,host)
-    if plan is None:return
+    if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
     if not plan.summary(updates=facts.gateway_python and not adding):
         print('Canceled before installation.')
-        return
+        return 'again'
     stage(1,'Download, verify and test in isolation')
     run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     stage(2,'Install and verify services')
@@ -1481,7 +1488,8 @@ def wizard(host,port,apps,ssh):
     if REGISTRY.has(apps,'tailscale'):
         plan.link(run,facts)
         ensure_link(facts,run('doctor'))
-    note('Installation verified. Run this wizard again for maintenance.',tone='green')
+    note('Installation verified.',tone='green')
+    return 'again'
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
@@ -1527,8 +1535,11 @@ def main(argv=None):
     host,port=endpoint(ask('Gateway IP (optional SSH port, e.g. 192.168.1.1:2222)',suggest()))
     note('Select an installed app to manage its settings.')
     with session(host,port) as ssh:
-        while wizard(host,port,None,ssh)=='again' and continue_menu():
+        while True:
+            result=wizard(host,port,None,ssh)
+            if not return_to_catalog(result):return
             next_page()
+            if result=='purged':note('All apps and the manager were removed.',tone='green')
 
 if __name__=='__main__':
     try:

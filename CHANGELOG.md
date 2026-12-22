@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.21](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.21) · 2026-12-22
+
+**Keep the catalog open after removal · Pre-release**
+
+- Return directly to the catalog after deleting an app. Remaining apps keep their settings and show as installed.
+- After deleting the last app, choose a new app or press **q** to quit. The manager and local data stay deleted.
+- The installed shortcut can show the empty catalog offline. Selecting a new app downloads the matching installer and opens its setup for review.
+
 ## [1.4.20](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.20) · 2026-12-22
 
 **Continue, review and confirm · Pre-release**

@@ -158,17 +158,19 @@ def maintenance(run,facts,host,installed):
             and not (D/'scope').exists() and not (D/'lan.json').exists()):
         dns_setup=lambda:reenable(facts,run)
     result=w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
-    if result=='exit' or w.addition_key(result,facts):return result
-    if (D/'current/open').is_file():return 'again'
+    if result in ('exit','removed','purged') or w.addition_key(result,facts):return result
+    return 'again'
 
 
 @ucg.interactive(brief=True)
-def wizard(installed=False,add=False):
+def wizard(installed=False,add=False,new=None):
     exists=D.exists() or D.is_symlink()
     if (installed or add) and not exists:raise ValueError('Saved installation missing.')
+    if new is not None and (exists or new not in w.REGISTRY.keys):
+        raise ValueError('Cannot start a fresh setup. Reopen the catalog.')
     apps='both'
     if not exists:
-        apps=w.catalog()
+        apps=w.REGISTRY.encode((new,)) if new is not None else w.catalog()
         if apps is None:return
     facts=ucg.execute([],'doctor',(apps,),data=ucg.manager_source())
     if exists!=facts.existing:raise ValueError('Local state changed. Run diagnostics again.')
@@ -258,12 +260,41 @@ def installed_paths():
     os.chdir(D)
     ucg.GATEWAY=D/'current'
 
-def session(installed,add):
+def detached_catalog(launcher):
+    """The local menu was deleted. Browsing and quitting still work offline."""
+    os.chdir(D.parent)
+    while True:
+        key=w.catalog()
+        if key is None:return
+        if D.exists() or D.is_symlink():
+            raise ValueError('Installation changed. Reopen the catalog.')
+        w.note('Downloading the matching installer from GitHub…')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'install.sh'
+            path.write_bytes(launcher)
+            result=sp.run(['bash',str(path),'--new',key])
+        if not result.returncode:return
+        if result.returncode<0 or D.exists() or D.is_symlink():result.check_returncode()
+        w.next_page()
+        w.note('Setup stopped. Check internet access and try again, or press q to quit.',tone='gold')
+
+
+def session(installed,add,new=None):
+    # The installed UI is part of the tree deleted by purge. Keep only the
+    # verified launcher in memory, never the old installation or credentials.
+    launcher=(ucg.ROOT/'install.sh').read_bytes() if installed else None
     while True:
         release=(D/'current').resolve()
-        result=wizard(installed,add)
-        if result!='again' or not w.continue_menu():return
-        add=False
+        result=wizard(installed,add,new)
+        add,new=False,None
+        if not w.return_to_catalog(result):return
+        if result=='purged':
+            if D.exists() or D.is_symlink():
+                raise ValueError('Installation still present. Reopen the catalog to check its status.')
+            w.next_page()
+            w.note('All apps and the manager were removed.',tone='green')
+            if installed:return detached_catalog(launcher)
+            continue
         if installed and release!=(D/'current').resolve():
             return 'reload'
         w.next_page()
@@ -274,6 +305,7 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--installed',action='store_true')
     mode.add_argument('--add',nargs='?',const=True,default=False)
+    mode.add_argument('--new',choices=w.REGISTRY.keys)
     args=parser.parse_args()
     if os.geteuid()!=0 or sys.platform!='linux' or not Path('/run/systemd/system').is_dir() or not Path('/data').is_dir():
         raise ValueError('Run this menu as an administrator on the UniFi gateway.')
@@ -287,7 +319,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='.unifi-app-',dir='/data') as tmp:
             tempfile.tempdir=tmp
             ucg.CACHE=Path(tmp)/'downloads'
-            result=session(args.installed,args.add)
+            result=session(args.installed,args.add,args.new)
     if result=='reload':
         os.execv('/bin/bash',['bash',str(OFFLINE)])
 

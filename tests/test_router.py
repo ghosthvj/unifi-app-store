@@ -1,5 +1,5 @@
 """Native installation and update tests without privileges or networking."""
-import contextlib,hashlib,io,json,os,ssl,subprocess as sp,sys,tempfile,unittest
+import contextlib,hashlib,io,json,os,shutil,ssl,subprocess as sp,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
 import command,router,ucg
@@ -145,6 +145,124 @@ class Native(unittest.TestCase):
                     url+'$(echo 1)',url+'\n',url.split('?')[0]]:
             with self.assertRaises(ValueError):command.command(bad,'f'*64)
         with self.assertRaises(ValueError):command.command(url,'unknown')
+
+class RemovalNavigation(unittest.TestCase):
+    """Run the actual catalog against a disposable installation on disk."""
+    def setUp(self):
+        stack=contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.out=stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.base=Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.state=self.base/'managed'
+        self.ui=self.state/'current/ui'
+        self.ui.mkdir(parents=True)
+        (self.ui/'install.sh').write_bytes(b'# verified test launcher')
+        (self.state/'current/open').touch()
+        (self.state/'current/manage').write_text('remove-app) lock;')
+        (self.state/'enabled').touch()
+        self.site=facts()
+        self.site.apps='adguard'
+        self.site.panel_access=True
+        self.site.can_add=True
+        stack.enter_context(patch.object(router,'D',self.state))
+        stack.enter_context(patch.object(ucg,'execute',side_effect=self.execute))
+        self.run=stack.enter_context(patch.object(ucg,'main',side_effect=self.remove))
+        self.resume=stack.enter_context(patch.object(router.w,'continue_menu',return_value=False))
+        self.download=stack.enter_context(patch.object(router.sp,'run',side_effect=AssertionError('unexpected download')))
+        stack.callback(os.chdir,Path.cwd())
+
+    def execute(self,ssh,action,args,**kwargs):
+        if action=='remove-app':
+            self.assertEqual(args,('adguard','both'))
+            self.site.apps='tailscale'
+        else:self.assertEqual(action,'doctor')
+        return self.site
+
+    def remove(self,argv,connection):
+        self.assertEqual(argv[4:],['purge','--confirm','DELETE'])
+        shutil.rmtree(self.state)
+        self.site.existing=False
+
+    def play(self,answers,installed=False,**kwargs):
+        if installed:
+            os.chdir(self.state)
+        with patch.object(ucg,'ROOT',self.ui if installed else ucg.ROOT), \
+             patch('builtins.input',side_effect=answers) as prompt:
+            router.session(installed,False,**kwargs)
+            self.assertEqual(prompt.call_count,len(answers))
+
+    def test_last_app_returns_to_catalog_until_quit(self):
+        self.play(['1','4','1','q'])
+        self.assertFalse(self.state.exists())
+        self.run.assert_called_once()
+        self.resume.assert_not_called()
+        empty=self.out.getvalue().split('All apps and the manager were removed.')[-1]
+        self.assertIn('Choose one app',empty)
+        self.assertEqual(empty.count('Available'),2)
+        self.assertNotIn('Installed',empty)
+
+    def test_local_shortcut_survives_deleting_its_own_directory(self):
+        self.site.apps='tailscale'
+        self.play(['2','3','1','q'],True)
+        self.assertFalse(self.ui.exists())
+        self.assertEqual(Path.cwd(),self.base)
+        self.download.assert_not_called()
+        self.resume.assert_not_called()
+
+    def test_saved_data_purge_allows_reselection_and_cleans_up_launcher(self):
+        self.site.saved_only=True
+        paths=[]
+        def start(cmd):
+            self.assertFalse(self.state.exists())
+            self.assertEqual(cmd[0],'bash')
+            self.assertEqual(cmd[2:],['--new','adguard'])
+            paths.append(Path(cmd[1]))
+            self.assertEqual(paths[-1].read_bytes(),b'# verified test launcher')
+            return sp.CompletedProcess(cmd,0)
+        self.download.side_effect=start
+        self.play(['1','2','1','1'],True)
+        self.assertEqual(len(paths),1)
+        self.assertFalse(paths[0].exists())
+
+    def test_offline_download_failure_keeps_catalog_open(self):
+        self.download.side_effect=lambda cmd:sp.CompletedProcess(cmd,1)
+        self.play(['1','4','1','2','q'],True)
+        self.assertEqual(self.out.getvalue().count('Choose one app'),2)
+        self.assertFalse(self.state.exists())
+
+    def test_removing_one_app_refreshes_remaining_app(self):
+        self.site.apps='both'
+        self.play(['1','4','1','q'])
+        self.assertTrue(self.state.exists())
+        self.assertEqual(self.site.apps,'tailscale')
+        self.resume.assert_not_called()
+        self.assertRegex(self.out.getvalue(),r'Tailscale +Installed')
+        self.assertRegex(self.out.getvalue(),r'AdGuard Home +Available')
+
+    def test_cancel_does_not_empty_the_store(self):
+        self.play(['1','4','2'])
+        self.run.assert_not_called()
+        self.assertTrue(self.state.exists())
+        self.assertNotIn('were removed',self.out.getvalue())
+
+    def test_failed_or_incomplete_deletion_does_not_report_success(self):
+        self.run.side_effect=sp.CalledProcessError(1,['purge'])
+        with self.assertRaises(sp.CalledProcessError):self.play(['1','4','1'])
+        self.run.side_effect=None
+        with self.assertRaisesRegex(ValueError,'still present'):self.play(['1','4','1'])
+        self.assertNotIn('were removed',self.out.getvalue())
+
+    def test_new_app_is_used_only_once_and_requires_a_clean_gateway(self):
+        with self.assertRaisesRegex(ValueError,'fresh setup'):router.wizard(new='adguard')
+        shutil.rmtree(self.state)
+        self.site.existing=False
+        for invalid in ('both','unknown',''):
+            with self.assertRaisesRegex(ValueError,'fresh setup'):router.wizard(new=invalid)
+        self.resume.return_value=True
+        with patch.object(router.w,'configure',return_value=None) as configure:
+            self.play(['q'],new='adguard')
+        configure.assert_called_once_with('adguard',self.site,'10.24.0.1')
+
 
 class ScreenOutput(unittest.TestCase):
     def render(self,lines,**kwargs):
