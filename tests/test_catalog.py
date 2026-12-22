@@ -212,6 +212,27 @@ class Catalog(unittest.TestCase):
             os.close(slave)
             os.close(master)
 
+    def test_numbered_menus_with_arrows(self):
+        import termios
+        labels = ['Option '+str(n) for n in range(1,15)]
+        for keys, expected in [(b'\n',2), (b'\x1b[A\x1bOA\n',14),
+                               (b'\x1b[B\x1bOB\n',4), (b'99\n12\n',12),
+                               (b'\x1b[B1\x7f7\n',7)]:
+            master,slave=os.openpty()
+            try:
+                env = dict(TERM='xterm-256color', LINES='7', COLUMNS='42', NO_COLOR='1')
+                with os.fdopen(os.dup(slave),'r') as reader, patch.object(selector.sys,'stdin',reader), \
+                     patch.dict(os.environ,env,clear=True), redirect_stdout(Terminal()) as out:
+                    original=termios.tcgetattr(slave)
+                    os.write(master,keys+b'NEXT\n')
+                    self.assertEqual(w.choice('Menu',labels,2,sections={1:'GROUP'}),expected)
+                    self.assertIn('›  2  Option 2',out.getvalue())
+                    self.assertEqual(reader.readline(),'NEXT\n')
+                    self.assertEqual(original,termios.tcgetattr(slave))
+            finally:
+                os.close(master)
+                os.close(slave)
+
     def test_network_picker_terminal_keys(self):
         import termios
         for keys, expected in [(b'\n',[0,1,2]),(b'\x1b[B \n',[1,2]),

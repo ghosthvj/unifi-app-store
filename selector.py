@@ -95,7 +95,7 @@ def keyboard():
     """Keep ISIG, restore the original TTY even on Ctrl+C, EOF or exceptions."""
     term = os.environ.get('TERM','')
     if (os.name!='posix' or not sys.stdin.isatty() or not sys.stdout.isatty()
-            or 'NO_COLOR' in os.environ or not term.startswith(
+            or not term.startswith(
                 ('xterm','screen','tmux','linux','rxvt','vt100','ansi','alacritty','foot'))):
         yield None
         return
@@ -292,6 +292,63 @@ def draw(picker, ink, keys, columns, height, message):
             unicodedata.east_asian_width(ch) in 'WF' for row in rows for ch in row):
         return compact(picker,ink,keys,width,size,message)
     return rows, size
+
+
+def menu_picker(labels, default, sections, ink):
+    """Use one-based indices, or return None for line-oriented terminals."""
+    with keyboard() as fd:
+        if fd is None:
+            return None
+        focus = default
+        last = None
+        error = False
+        digits = len(str(len(labels)))
+        while True:
+            dims = shutil.get_terminal_size((80, 24))
+            width = max(1, dims.columns - 1)
+            if width < 24 or dims.lines < 5:
+                return None
+            grouped = len(labels) + len(sections) + 3 <= dims.lines
+            size = len(labels) if grouped else min(len(labels), dims.lines - 3)
+            start = max(1, min(focus - size // 2, len(labels) - size + 1))
+            rows = []
+            for i in range(start, start + size):
+                if grouped and i in sections:
+                    rows.append(ink(fit('  ─ ' + sections[i], width), 'muted'))
+                active = i == focus
+                prefix = ('  › ' if active else '    ') + str(i).rjust(digits) + '  '
+                label = labels[i-1]
+                # Wrap long descriptions without pushing the cursor off screen.
+                parts = textwrap.wrap(label, width - len(prefix)) or ['']
+                room = dims.lines - 3 - len(rows) - (start + size - i - 1)
+                if grouped:
+                    room -= sum(k > i for k in sections)
+                if len(parts) > room:
+                    parts = parts[:room]
+                    parts[-1] = fit(parts[-1], width - len(prefix) - 1) + '…'
+                rows.append(ink(prefix + parts[0], 'band' if active else 'plain'))
+                rows.extend(ink(' '*len(prefix) + part, 'title' if active else 'plain')
+                            for part in parts[1:])
+            hint = '  ↑ ↓ Move   Enter Select   1–%d Jump   Ctrl+C Cancel' % len(labels)
+            if error:
+                hint = '  Enter a number from 1 to %d.' % len(labels)
+            rows.append(ink(fit(hint, width), 'gold' if error else 'muted'))
+            if last and last[0] == dims:
+                print(f'\r\033[{last[1]}A\033[J', end='')
+            print('\n'.join(rows))
+            print(ink(f'  Choose [{focus}] > ', 'accent'), end='', flush=True)
+            last = (dims, len(rows))
+            command = read_command(fd, 8)
+            error = False
+            if command in ('UP', 'DOWN'):
+                focus = (focus - 1 + (1 if command == 'DOWN' else -1)) % len(labels) + 1
+            elif not command or command in map(str, range(1, len(labels)+1)):
+                print()
+                return int(command) if command else focus
+            elif command in ('q', 'quit'):
+                raise KeyboardInterrupt
+            else:
+                error = True
 
 
 def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None, single=False):

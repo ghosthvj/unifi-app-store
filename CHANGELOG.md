@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.15](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.15) · 2026-12-22
+
+**Keyboard navigation · Pre-release**
+
+- Move with the arrow keys and press Enter in numbered wizard, maintenance and update menus. Number shortcuts still work.
+- Keep the selected row visible on short terminals. Use arrows without color, or use numbered prompts on basic terminals.
+- Keep typed confirmations for changes and deletions.
+
 ## [1.4.14](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.14) · 2026-12-22
 
 **Manager updates · Pre-release**

@@ -197,6 +197,9 @@ def node_name(default):
 
 def choice(prompt, labels, default=1, *, sections=None):
     heading(prompt)
+    selected = selector.menu_picker(labels, default, sections or {}, ink)
+    if selected is not None:
+        return selected
     for i,label in enumerate(labels,1):
         if sections and i in sections:
             print()
