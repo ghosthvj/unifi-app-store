@@ -182,7 +182,9 @@ def exercise(script,token=''):
     proc = sp.run(['bash','-s','--','--comprobar'],input=script,capture_output=True,env=env,timeout=185)
     text = proc.stdout.decode('utf-8',errors='replace')
     if proc.returncode:
-        for line in proc.stderr.splitlines():\n            if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):\n                print('Descarga',line[:120].decode(errors='ignore'))
+        for line in proc.stderr.splitlines():
+            if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):
+                print('Descarga',line[:120].decode(errors='ignore'))
         print('Código del lanzador',proc.returncode, 'HTTP',re.findall(rb'error: (\d{3})',proc.stderr))
     require(proc.returncode==0 and all(s in text for s in ('AdGuard Home','Tailscale','Aplicación 1 de 2',
             'Aplicación 2 de 2','En el router empezarían','No se han hecho cambios')), 'Falló el recorrido del instalador')
@@ -201,6 +203,7 @@ def deliver(release,trial):
     require(release['draft'] is False and number(tag),'Borrador o etiqueta no válida')
     eligible(release)
     current = read_current()
+    public_command(current)
     if current and not trial:
         if current['version']==tag[1:]:
             print('La estable ya está publicada',tag)
@@ -248,7 +251,8 @@ def main():
     target = select(rest('/releases?per_page=100',True),trial)
     if not target:
         require(read_current() is None,'La versión publicada ya no figura como estable en GitHub. Revisa el canal.')
-        public_command(None)\n        print('Sin versión estable. Sigue activo el aviso de espera.')
+        public_command(None)
+        print('Sin versión estable. Sigue activo el aviso de espera.')
         return
     deliver(target,trial)
 
