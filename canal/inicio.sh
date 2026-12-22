@@ -1,7 +1,7 @@
 #!/bin/bash
 # Todo el lanzamiento forma una única orden. Una descarga cortada no la ejecuta.
 (
-set -eu
+set -euo pipefail
 umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 version='@VERSION@'
@@ -25,7 +25,7 @@ trap 'cd /; rm -r -- "$d"' EXIT
 trap 'exit 1' HUP TERM INT
 cd "$d"
 echo "Descargando UniFi App Store $version…"
-@AUTH@curl -q @CONFIG@--proto '=https' --max-time 150 --retry 2 --max-filesize 25165824 -fsS "$url" -o app.zip
+@AUTH@curl -q @CONFIG@--user-agent "UniFi-App-Store/$version (+https://unifi.jonatancastro.com/)" --proto '=https' --max-time 150 --retry 2 --max-filesize 25165824 -fsS "$url" -o app.zip
 unset UNIFI_ENSAYO
 echo "$digest  app.zip" | sha256sum -c --quiet
 python3 -IB -m zipfile -e app.zip .

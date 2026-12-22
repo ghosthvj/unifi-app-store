@@ -164,14 +164,25 @@ def unavailable(path):
     raise ValueError('Descarga prematura desde la URL pública')
 
 
+def public_command(current):
+    # Reproduce la primera petición de la consola desde un equipo externo.
+    p = sp.run(['curl','-q','--max-time','20','-fsS',ORIGIN],capture_output=True,timeout=22)
+    print('Descarga del comando público con curl',p.returncode,flush=True)
+    require(p.returncode==0 and (b'--comprobar' in p.stdout if current else
+            b'No se ha instalado nada' in p.stdout), 'La consola externa no recibió el lanzador esperado')
+
+
 def exercise(script,token=''):
     require(b'--comprobar' in script and b'sha256sum' in script,'No se recibió el lanzador')
     # No se heredan las credenciales de GitHub ni las del proceso que publica.
     env = dict(PATH='/usr/bin:/bin',LANG='C.UTF-8',NO_COLOR='1',TERM='dumb',UNIFI_ENSAYO=token)
+    # Solo se registran cabeceras públicas de la respuesta en caso de error.
+    # No se registra el cuerpo, el comando ni las cabeceras de la solicitud.
+    script = script.replace(b'curl -q ', b'curl -q --dump-header /dev/stderr ',1)
     proc = sp.run(['bash','-s','--','--comprobar'],input=script,capture_output=True,env=env,timeout=185)
     text = proc.stdout.decode('utf-8',errors='replace')
     if proc.returncode:
-        # Solo exponemos el tipo de error de descarga, nunca las cabeceras ni la respuesta completa.
+        for line in proc.stderr.splitlines():\n            if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):\n                print('Descarga',line[:120].decode(errors='ignore'))
         print('Código del lanzador',proc.returncode, 'HTTP',re.findall(rb'error: (\d{3})',proc.stderr))
     require(proc.returncode==0 and all(s in text for s in ('AdGuard Home','Tailscale','Aplicación 1 de 2',
             'Aplicación 2 de 2','En el router empezarían','No se han hecho cambios')), 'Falló el recorrido del instalador')
@@ -237,7 +248,7 @@ def main():
     target = select(rest('/releases?per_page=100',True),trial)
     if not target:
         require(read_current() is None,'La versión publicada ya no figura como estable en GitHub. Revisa el canal.')
-        print('Sin versión estable. Sigue activo el aviso de espera.')
+        public_command(None)\n        print('Sin versión estable. Sigue activo el aviso de espera.')
         return
     deliver(target,trial)
 
