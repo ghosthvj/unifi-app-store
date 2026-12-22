@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-version=1.4.10
+version=1.4.11
 root="UniFi-App-Store-$version"
 base="https://github.com/jcastro/unifi-app-store/releases/download/v$version"
 [[ $EUID = 0 && -d /data && -d /run/systemd/system ]] || { echo 'Abre la consola del gateway como administrador.' >&2; exit 1; }

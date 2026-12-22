@@ -4,6 +4,10 @@ El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documen
 
 ## Preparar una versión
 
+[GitHub Actions](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml) genera una entrega con cada envío que supera las pruebas. Abre la ejecución del commit, descarga el archivo de **Artifacts** y descomprímelo una vez. Dentro están el ZIP del instalador, su `.sha256` y `notas.md`. Se conservan siete días. Usa los dos adjuntos del mismo lote y copia el contenido de `notas.md` en la publicación.
+
+### Generar una copia local
+
 Desde una copia de confianza del proyecto en macOS o Linux, ejecuta en su carpeta principal
 
 ```sh
@@ -18,20 +22,20 @@ Para cambiar de versión revisa `ucg.py`, `comando.py`, `install.sh` y los docum
 
 1. Añade la versión al principio de [CHANGELOG.md](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) siguiendo el formato de la entrada anterior. Usa el mismo número en el enlace y la etiqueta. Explica las opciones nuevas, lo que se conserva al actualizar y cualquier interrupción prevista. Distingue las pruebas en laboratorio de las realizadas en el gateway físico.
 2. Actualiza los enlaces de descarga del README y revisa las capturas afectadas. Genera el paquete desde la revisión que vas a etiquetar. Conserva los archivos de las versiones anteriores sin sustituirlos.
-3. En una copia del repositorio, genera las notas con el siguiente comando. Sustituye el número por el de la versión preparada. El programa comprueba la entrada del historial, la etiqueta escrita en el enlace, la suma y la versión interna del ZIP. Solo escribe las notas en la terminal.
+3. Si usas la entrega de GitHub Actions, las notas ya están en `notas.md`. Si trabajas en local, genera las notas con el siguiente comando. Sustituye el número por el de la versión preparada. El programa comprueba la entrada del historial, la etiqueta escrita en el enlace, la suma y la versión interna del ZIP. Solo escribe las notas en la terminal.
 
 ```sh
-python3 -IB tools/notas_version.py 1.4.10
+python3 -IB tools/notas_version.py 1.4.11
 ```
 
 4. En [Releases](https://github.com/jcastro/unifi-app-store/releases), crea un borrador con la etiqueta `v` seguida del número. Apunta la etiqueta al commit que generó el paquete. Pega las notas y adjunta el ZIP original y su archivo `.zip.sha256`. Marca **Pre-release** mientras esté en pruebas.
-5. Descarga los dos archivos del borrador y compáralos con los originales. Comprueba el comando de instalación en un entorno de prueba. Tras publicar, verifica de nuevo la etiqueta, los adjuntos y el comando desde una cuenta con acceso al repositorio.
+5. Descarga los dos archivos del borrador y compáralos con los originales. Comprueba el comando de instalación en un entorno de prueba. Tras publicar, abre la ejecución **release** en Actions. Descarga los adjuntos publicados, comprueba los archivos contra la etiqueta y coteja las notas con el historial. Prueba también el comando desde una cuenta con acceso al repositorio.
 
 Las versiones de GitHub corresponden al gestor. Las actualizaciones automáticas de AdGuard Home y Tailscale se configuran aparte. El historial y el generador de notas se mantienen en el repositorio.
 
 ## Comprobar el archivo
 
-En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.10.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.10.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
+En macOS utiliza `shasum -a 256 -c UniFi-App-Store-1.4.11.zip.sha256` desde la carpeta que contiene ambos archivos. En Linux puedes utilizar `sha256sum -c UniFi-App-Store-1.4.11.zip.sha256`. Contrasta también la suma con una fuente de confianza independiente. La suma comprueba integridad y no autentica por sí sola al distribuidor.
 
 ## Dependencias
 

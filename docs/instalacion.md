@@ -99,7 +99,7 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 Esta línea solo funcionará cuando el repositorio y la versión sean públicos. Mientras sean privados, usa el paso 1.
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.10/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )
 ```
 
 ![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)

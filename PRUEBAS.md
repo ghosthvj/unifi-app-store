@@ -1,5 +1,26 @@
 # Pruebas de UniFi App Store
 
+## Pruebas automáticas desde la 1.4.11
+
+[Ver los resultados de GitHub Actions](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml) · [Qué hacer si falla la publicación](DISTRIBUCION.md#mantener-el-historial-y-las-versiones-de-github)
+
+Cada envío de código, cambio de documentación o del historial, solicitud de cambios y etiqueta `v*` ejecuta las pruebas. La publicación y la edición de una versión también las ejecutan. Para repetirlas, abre **Actions → Pruebas del instalador → Run workflow**. Elige la rama para revisar el código o una etiqueta publicada a partir de la 1.4.11 para revisar también la descarga.
+
+| Comprobación | Qué se verifica |
+| --- | --- |
+| Asistente | Las siete combinaciones con tres aplicaciones de ejemplo, una respuesta básica por aplicación, orden, opciones avanzadas, petición de IP solo si hace falta y cancelación sin cambios. |
+| Compatibilidad | Python 3.9, 3.12 y 3.14 en Linux. En publicaciones y ensayos manuales se añade macOS. El diagnóstico de modelos y versiones de UniFi usa datos simulados. |
+| Servicios reales | En Linux ARM64 y x86-64 se descargan y verifican los programas fijados. Se arrancan por separado y juntos sin acceso externo. Se comprueban bloqueo y respuesta DNS por TCP y UDP, protección del panel y Tailscale sin vincular. |
+| Panel | El auxiliar HTTPS real recibe 24 solicitudes por arquitectura desde seis clientes en tres redes aisladas. Se comprueban los equipos admitidos y los excluidos. |
+| Tercera aplicación | La unidad de ejemplo se inicia sin privilegios. Se comprueban la memoria, el aislamiento de red, el reinicio, el rechazo de ajustes incorrectos y la recuperación. |
+| Distribución | Enlaces, capturas, versión, historial, ZIP, permisos, integridad, notas y ejecución de las pruebas desde una extracción limpia. Al publicar también se descargan y contrastan los dos adjuntos. |
+
+### Si algo falla
+
+Abre la ejecución roja y el primer paso marcado en rojo. Las pruebas de ambas arquitecturas continúan de forma independiente. Una descarga fallida puede deberse al proveedor. Si la huella no coincide, investiga el cambio antes de actualizar la versión fijada. Para recibir avisos de tus ejecuciones, revisa [las notificaciones de Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs).
+
+El flujo solo tiene acceso de lectura al repositorio. Genera archivos para revisar y deja la publicación en manos del responsable. Una comprobación posterior a la publicación puede avisar de un problema, pero no retira la versión. Los controles de red se ejecutan sin acceder a equipos de producción, cuentas de Tailscale ni consolas UniFi. La prueba física de arranque, firmware, rendimiento bajo carga y Site Manager sigue siendo independiente.
+
 ## Catálogo modular de la 1.4.10
 
 En una copia de laboratorio se registró [Resumen local](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo). Se instaló solo, con AdGuard, con Tailscale y con ambas aplicaciones. También se canceló la instalación de las tres en el resumen. Se comprobaron los servicios seleccionados, el filtrado DNS cuando correspondía, la cuenta sin privilegios, el aislamiento de red y la memoria asignada al ejemplo. Se verificaron la reparación, la conservación de ajustes, el rechazo de una actualización defectuosa antes de parar el servicio y la vuelta a la versión anterior.

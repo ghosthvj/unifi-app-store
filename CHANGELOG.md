@@ -6,6 +6,17 @@ Cada número abre la versión de GitHub con su ZIP y su archivo de verificación
 
 El gestor se actualiza ejecutando el instalador de la versión elegida. La comprobación automática de cada 24 horas cubre AdGuard Home y Tailscale cuando están instalados. Para volver atrás, consulta [qué se restaura y qué se conserva](docs/recuperacion.md).
 
+## [1.4.11](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.11) · 2026-12-22
+
+**Pruebas automáticas del instalador**
+
+- El asistente mantiene una pregunta básica por aplicación. Los nuevos recorridos verifican las siete selecciones con tres aplicaciones, el orden, la petición de IP en Debug y la cancelación antes de instalar.
+- GitHub Actions prueba los programas reales en Linux ARM64 y x86-64 con la red aislada. Las publicaciones y las pruebas manuales incluyen el asistente en macOS.
+- El flujo comprueba el historial y los enlaces, construye el ZIP, repite las pruebas desde una copia limpia y genera la suma SHA-256 y las notas. Al publicar revisa los adjuntos contra el código de la etiqueta.
+- [Ver los resultados](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml) y [consultar el alcance de las pruebas](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/PRUEBAS.md).
+
+Esta versión se centra en las pruebas y la documentación. Mantiene los ajustes de AdGuard y Tailscale. No necesitas actualizar el router para beneficiarte de las pruebas en GitHub. La última versión verificada en un UCG Fiber físico es la 1.4.9.
+
 ## [1.4.10](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.10) · 2026-12-22
 
 **Catálogo ampliable y configuración por aplicación**

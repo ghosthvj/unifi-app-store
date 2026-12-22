@@ -1,6 +1,8 @@
 # UniFi App Store
 
-Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.10 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.10).
+[![Pruebas del instalador](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml)
+
+Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.11 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.11).
 
 ## Cómo empezar
 
@@ -24,7 +26,7 @@ Desde la red local, abre **UniFi Network → Dispositivos → tu router → Ajus
 
 Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar.
 
-Configura una aplicación cada vez, en el orden del catálogo. Si eliges las dos, verás **AdGuard Home · Aplicación 1 de 2** y después **Tailscale · Aplicación 2 de 2**. Pulsa **Intro** en cada pregunta para usar estas opciones.
+Pulsa **Intro** una vez por aplicación para aceptar las propuestas. Si eliges las dos, primero configuras **AdGuard Home · Aplicación 1 de 2** y luego **Tailscale · Aplicación 2 de 2**.
 
 - **AdGuard Home** filtra solo las consultas de tu equipo al router. Solo ese equipo abre el panel. Si te pide la IP local, escribe la de tu ordenador. Para filtrar toda esta red, elige **2** desde el principio. Ampliar el filtrado requiere reinstalar.
 - **Tailscale** te pedirá vincular el router al terminar, sin compartir redes. Elige **1** para dejarlo pendiente.
@@ -51,4 +53,4 @@ Si ya está instalado, vuelve al menú desde **Debug o SSH en el router**.
 
 [Menú y actualizaciones](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md#1-vuelve-al-menú-instalado) · [Configurar Tailscale](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) · [Recuperar o desinstalar](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md)
 
-[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Añadir una aplicación](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.10/install.sh)
+[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Añadir una aplicación](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/install.sh)
