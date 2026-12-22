@@ -1,4 +1,4 @@
-"""Selector de aplicaciones. Solo los perfiles conocidos llegan al instalador."""
+"""App picker. Only known profiles reach the installer."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -16,6 +16,7 @@ from compat import APPLICATIONS, BUNDLES, profiles
 class Selection:
     """Keep the selection by stable app ID, independently of visible rows."""
     def __init__(self, apps, bundles, *, registry=None):
+        self.single = False
         self.registry = registry
         profiles(apps, bundles)
         self.apps = {app.key:app for app in apps}
@@ -38,24 +39,24 @@ class Selection:
 
     def confirm(self):
         if not self.chosen:
-            raise ValueError('Marca al menos una aplicación antes de continuar.')
+            raise ValueError('Select at least one app before continuing.')
         if self.registry is not None:
             return self.registry.encode(self.chosen)
         if len(self.chosen)==1:
             return next(iter(self.chosen))
         profile = self.groups.get(frozenset(self.chosen))
         if not profile:
-            raise ValueError('Estas aplicaciones aún no se pueden instalar juntas.')
+            raise ValueError('These apps cannot be installed together yet.')
         return profile
 
     def toggle(self, text):
         parts = [s.strip().casefold() for s in text.split(',')]
         ids = [self.aliases.get(t) for t in parts]
         if not ids or None in ids or len(set(ids)) != len(ids):
-            raise ValueError('Elige números o nombres de la lista, sin repetirlos.')
+            raise ValueError('Choose numbers or names from the list without duplicates.')
         hits = self.matches()
         if not all(k in hits for k in ids):
-            raise ValueError('Esa opción está oculta. Escribe / para ver todas.')
+            raise ValueError('That option is hidden. Type / to show all.')
         # Validate the entire input before changing a single checkbox.
         self.chosen.symmetric_difference_update(ids)
         self.focus = hits.index(ids[-1])
@@ -78,7 +79,7 @@ class Selection:
         elif command.startswith('/'):
             query = command[1:].strip().casefold()
             if len(query)>70 or not query.isprintable():
-                raise ValueError('Usa un texto breve para buscar.')
+                raise ValueError('Use a shorter search term.')
             self.query,self.focus = query,0
         elif command=='*':
             self.query,self.focus = ('' if self.query=='*' else '*'),0
@@ -173,18 +174,18 @@ def fit(text, limit):
 def compact(picker, ink, keys, width, size, message):
     """Keep the current item, the selection and the controls on screen."""
     shown, page, pages = picker.page(size)
-    count = f'{len(picker.chosen)}/{len(picker.apps)}'
-    title = 'Marcadas' if picker.query=='*' else 'Aplicaciones'
+    count = 'Choose one' if picker.single else f'{len(picker.chosen)}/{len(picker.apps)}'
+    title = 'Selected' if picker.query=='*' else 'Apps'
     rows = [ink(fit(f'{title} · {count} · {page}/{pages}',width),'title')]
     if picker.query and picker.query!='*':
-        rows.append(ink(fit('Buscar · '+picker.query,width),'accent'))
+        rows.append(ink(fit('Search · '+picker.query,width),'accent'))
     digits = len(str(len(picker.apps)))
     for index,key in enumerate(shown):
         app = picker.apps[key]
         checked = key in picker.chosen
         focus = keys and index==picker.focus % size
         lead = ('› ' if focus else '  ') + picker.numbers[key].rjust(digits)
-        mark = '[x]' if checked else '[ ]'
+        mark = '' if picker.single else '[x]' if checked else '[ ]'
         available = max(4,width-len(lead)-7)
         name = app.name
         info = name+' · '+app.category+' v'+app.version
@@ -194,15 +195,15 @@ def compact(picker, ink, keys, width, size, message):
                     ink(mark,'green' if checked else 'muted')+'  '+
                     ink(fit(name,available),'title' if checked or focus else 'plain'))
     if not shown:
-        rows.append(ink('Sin resultados · / ver todas','gold'))
-    names = ', '.join(picker.names()) or 'ninguna'
-    rows.append(ink(fit('Selección · '+names,width),'green' if picker.chosen else 'muted'))
+        rows.append(ink('No results · / show all','gold'))
+    names = ', '.join(picker.names()) or 'none'
+    if not picker.single:rows.append(ink(fit('Selected · '+names,width),'green' if picker.chosen else 'muted'))
     if pages>1 or picker.query or len(picker.apps)>size:
-        rows.append(ink('n/p páginas · * marcadas','muted'))
-        rows.append(ink('/texto buscar · / ver todas','muted'))
+        rows.append(ink('n/p pages' if picker.single else 'n/p pages · * selected','muted'))
+        rows.append(ink('/text search · / show all','muted'))
     if keys:
-        rows.append(ink('↑ ↓ mover · Espacio marcar','muted'))
-    rows.append(ink('Nº · Intro sigue · q salir','muted'))
+        rows.append(ink('↑ ↓ move · Enter choose' if picker.single else '↑ ↓ move · Space toggle','muted'))
+    rows.append(ink('No. · Enter next · q quit','muted'))
     if message:
         rows.append(ink(fit(message,width),'gold'))
     return rows, size
@@ -214,13 +215,13 @@ def draw(picker, ink, keys, columns, height, message):
     spacious = width>=62 and height>=21
     size = max(2,min(7,(height-11)//(3 if spacious else 2)))
     shown, page, pages = picker.page(size)
-    count = f'{len(picker.chosen)} de {len(picker.apps)}'
-    title = '¿Qué quieres instalar?'
+    count = f'{len(picker.chosen)} of {len(picker.apps)}'
+    title = 'What would you like to install?'
     rows = ['']
     def note(s,tone='muted',pad=2):
         for line in textwrap.wrap(s,width-pad,break_on_hyphens=False):
             rows.append(' '*pad+ink(line,tone))
-    counter = count+' marcadas' if len(picker.apps)>1 else count
+    counter = 'Choose one app' if picker.single else count+' selected' if len(picker.apps)>1 else count
     gap = width-2-len(title)-len(counter)
     if gap >= 2:
         rows.append('  '+ink(title,'title')+' '*gap+ink(counter,'green' if picker.chosen else 'muted'))
@@ -228,12 +229,12 @@ def draw(picker, ink, keys, columns, height, message):
         note(title,'title')
         note(counter)
     if picker.query or pages>1:
-        caption = f'Página {page}/{pages}'
+        caption = f'Page {page}/{pages}'
         if picker.query=='*':
-            caption += ' · Solo marcadas'
+            caption += ' · Selected only'
         elif picker.query:
             n = len(picker.matches())
-            caption += f' · Buscar «{picker.query}» · {n} '+('resultado' if n==1 else 'resultados')
+            caption += f' · Search for “{picker.query}” · {n} '+('result' if n==1 else 'results')
         note(caption)
     rows.append('')
     digits = len(str(len(picker.apps)))
@@ -242,7 +243,7 @@ def draw(picker, ink, keys, columns, height, message):
         focused = keys and i==picker.focus % size
         active = k in picker.chosen
         number = '  '+picker.numbers[k].rjust(digits)+'  '
-        mark = '[x]' if active else '[ ]'
+        mark = '' if picker.single else '[x]' if active else '[ ]'
         lead = '  '+ink('▌' if focused else ' ','accent')
         pad = 3+len(number)+len(mark)+2
         lines = textwrap.wrap(app.name,max(8,width-pad))
@@ -263,15 +264,16 @@ def draw(picker, ink, keys, columns, height, message):
         if spacious:
             note(app.description,'muted',pad)
             rows.append('')
-    if not shown:note('Sin coincidencias. Escribe / para volver al catálogo.','gold')
+    if not shown:note('No matches. Type / to return to the catalog.','gold')
     if not spacious:rows.append('')
     names = picker.names()
-    note('Selección · '+(', '.join(names) if names else 'ninguna'),'green' if names else 'muted')
+    if not picker.single:note('Selected · '+(', '.join(names) if names else 'none'),'green' if names else 'muted')
     if pages>1 or picker.query:
-        note(('n siguiente · p anterior · ' if pages>1 else '')+
-             '/texto buscar · * marcadas · / ver todas')
-    hints = [('↑ ↓','mover'),('Espacio','marcar')] if keys else []
-    hints += [('Intro','continuar'),('q','salir')]
+        note(('n next · p previous · ' if pages>1 else '')+
+             ('/text search · / show all' if picker.single else '/text search · * selected · / show all'))
+    hints = [('↑ ↓','move'),('Space','toggle')] if keys else []
+    if picker.single: hints = [('↑ ↓','move')] if keys else []
+    hints += [('Enter','choose' if picker.single else 'continue'),('q','quit')]
     line = []
     length = 2
     for key,action in hints:
@@ -284,7 +286,7 @@ def draw(picker, ink, keys, columns, height, message):
     rows.append('  '+'   '.join(line))
     if shown and not keys:
         example = ','.join(picker.numbers[k] for k in shown[:2])
-        note('Número o nombre + Intro para marcar. Ejemplo · '+example)
+        note('Enter one app number or name.' if picker.single else 'Number or name + Enter to toggle. Example · '+example)
     if message:note(message,'gold')
     if len(rows)+1 >= height or any(
             unicodedata.east_asian_width(ch) in 'WF' for row in rows for ch in row):
@@ -292,8 +294,9 @@ def draw(picker, ink, keys, columns, height, message):
     return rows, size
 
 
-def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None):
+def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None, single=False):
     picker = Selection(apps,bundles,registry=registry)
+    picker.single = single
     message = ''
     last = None
     with keyboard() as fd:
@@ -305,18 +308,31 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
             if last and last[0]==dimensions and last[1]+1<dimensions.lines:
                 print('\r\033['+str(last[1])+'A\033[J',end='')
             print('\n'.join(rows))
-            prompt = ink('  Selección > ','accent')
+            prompt = ink('  App > ' if single else '  Selected > ','accent')
             if fd is None:
                 command = input(prompt).strip().casefold()
             else:
                 print(prompt,end='',flush=True)
                 command = read_command(fd,max(8,min(70,dimensions.columns-18)))
                 last = (dimensions,len(rows))
-            if command in ('q','salir'):
+            if command in ('q','quit'):
                 if fd is not None:print()
-                print('  Cancelado antes de instalar.')
+                print('  Canceled before installation.')
                 return None
             try:
+                if single:
+                    if command in ('UP','DOWN','p','n') or command.startswith('/'):
+                        picker.update(command,size)
+                        continue
+                    if not command and fd is not None and picker.matches():
+                        chosen = picker.matches()[picker.focus]
+                    else:
+                        chosen = picker.aliases.get(command)
+                    if chosen is None or chosen not in picker.matches():
+                        raise ValueError('Choose one app by number or name.')
+                    if registry is not None:registry.encode((chosen,))
+                    if fd is not None:print()
+                    return (picker.apps[chosen].name,) if preview else chosen
                 if not command:
                     # A preview returns only labels. The installer always needs
                     # a known, validated profile and can never deploy these.

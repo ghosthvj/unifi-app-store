@@ -1,4 +1,4 @@
-"""Ejecutar las funciones reales de identificación con respuestas de sistema simuladas."""
+"""Run real identification functions with simulated system responses."""
 import subprocess
 import unittest
 import shutil
@@ -7,13 +7,13 @@ import os
 import ucg
 
 
-@unittest.skipUnless(shutil.which("bash"), "Hace falta Bash")
+@unittest.skipUnless(shutil.which("bash"), "Bash required")
 class Identification(unittest.TestCase):
     def probe(self, **overrides):
         text = (ucg.GATEWAY / 'manage').read_text()
         block = text[text.index("platform() {"):text.index("check_units() {")]
-        # Solo se extrae el diagnóstico sin operaciones de escritura. Simulamos
-        # root, Linux, /data y systemd sin requerir privilegios locales.
+        # Extract only read-only diagnostics. Simulate
+        # root, Linux, /data and systemd without local privileges.
         block = (block.replace("$EUID", "0").replace("-d /data", "-d /")
                  .replace("-d /run/systemd/system", "-d /").replace("-w /data", "-w /tmp"))
         stub = r'''

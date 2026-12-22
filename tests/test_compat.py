@@ -1,4 +1,4 @@
-"""Matriz local para los diagnósticos y la generación de configuración."""
+"""Local diagnostics and configuration generation matrix."""
 import unittest
 import io
 import ipaddress

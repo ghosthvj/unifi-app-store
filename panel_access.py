@@ -1,4 +1,4 @@
-"""Panel HTTPS. La política no se comparte con el ámbito del DNS."""
+"""HTTPS dashboard. Access is independent of DNS scope."""
 from __future__ import annotations
 
 import hashlib
@@ -20,7 +20,7 @@ GUEST = 'UBIOS_GUEST_LOCAL_USER'
 
 
 def available(facts):
-    """Solo interfaces de LAN locales, inequívocas y sin solapamientos."""
+    """Only unique, non-overlapping local LAN interfaces."""
     result = []
     for address, devices in facts.addresses.items():
         a = lan(address)
@@ -40,24 +40,24 @@ def selection(raw, networks):
     """Numbers denote entire detected networks. IPs denote individual clients."""
     entries = raw.split(',')
     if len(entries) > 64:
-        raise ValueError('Elige hasta 64 equipos o redes')
+        raise ValueError('Choose up to 64 devices or networks')
     result = []
     for item in entries:
         item = item.strip()
         if item.isascii() and item.isdecimal():
             if item not in {str(i + 1) for i in range(len(networks))}:
-                raise ValueError('Ese número de red no aparece en la lista')
+                raise ValueError('This network number is not in the list')
             item = str(networks[int(item) - 1].network)
         try:
             n = ip.IPv4Network(item, strict=True)
         except ValueError:
-            raise ValueError('Escribe números de red o direcciones IPv4 separados por comas') from None
+            raise ValueError('Enter network numbers or IPv4 addresses separated by commas') from None
         candidates = [a for a in networks if n.subnet_of(a.network)]
         if len(candidates) != 1:
-            raise ValueError(f'{item} no pertenece a una LAN de administración disponible')
+            raise ValueError(f'{item} does not belong to an available management LAN')
         source(str(n), candidates[0])
         if any(prev.overlaps(n) for prev in result):
-            raise ValueError(f'{item} ya está incluido o se solapa con otra selección')
+            raise ValueError(f'{item} is already included or overlaps another selection')
         result.append(n)
     return result
 
@@ -65,7 +65,7 @@ def selection(raw, networks):
 def encode(facts, primary, values):
     networks = available(facts)
     if primary not in networks:
-        raise ValueError('La LAN de gestión no está disponible o se solapa con otra red')
+        raise ValueError('The management LAN is unavailable or overlaps another network')
     rows = []
     devs = {facts.addresses[str(primary)][0]}
     for n in selection(values, networks):
@@ -74,9 +74,9 @@ def encode(facts, primary, values):
         devs.add(dev)
         rows.append((dev, a, n))
     if len(devs) > 16:
-        raise ValueError('Máximo de 16 interfaces contando la de gestión')
+        raise ValueError('Up to 16 interfaces including the management interface')
     if len(rows) == 1 and rows[0][1] == primary:
-        return str(rows[0][2])  # formato compatible con el gestor anterior
+        return str(rows[0][2])  # compatible with the previous manager format
     return ','.join(f'{dev}@{a}@{n}' for dev, a, n in rows)
 
 
@@ -91,7 +91,7 @@ def describe(policy):
 def read_config():
     f = D/'panel.conf'
     if f.is_symlink() or not f.is_file() or f.stat().st_size > 8192:
-        raise ValueError('Falta el panel HTTPS administrado')
+        raise ValueError('Managed HTTPS dashboard missing')
     raw = f.read_bytes()
     addr, policy = raw.decode('ascii').split()
     return lan(addr), policy, hashlib.sha256(raw).hexdigest()
@@ -102,7 +102,7 @@ def validate_live(primary, policy):
     raw = sp.check_output([str(D/'current/manage'), 'panel-inventory'], text=True, timeout=12)
     facts = Facts.parse(raw)
     if encode(facts, primary, origins(policy)) != policy:
-        raise ValueError('Las redes han cambiado. Revisa el acceso al panel desde el menú.')
+        raise ValueError('Networks have changed. Review dashboard access in the menu.')
     return facts.addresses[str(primary)][0]
 
 
@@ -133,13 +133,13 @@ def restart():
         except FileNotFoundError:
             pass
         time.sleep(.1)
-    raise ValueError('El servicio HTTPS no ha arrancado correctamente')
+    raise ValueError('The HTTPS service failed to start')
 
 
 def change(digest, policy):
     primary, old, current = read_config()
     if current != digest:
-        raise ValueError('El acceso cambió desde que abriste el menú. Vuelve a elegir.')
+        raise ValueError('Access changed while the menu was open. Select again.')
     validate_live(primary, policy)
     if old == policy:
         return
@@ -148,26 +148,26 @@ def change(digest, policy):
         restart()
     except (Exception, KeyboardInterrupt):
         save(primary, old)
-        print('Se ha restaurado la configuración anterior del panel.', file=sys.stderr)
+        print('Previous dashboard settings restored.', file=sys.stderr)
         restart()
         raise
 
 
 def listeners(primary, policy, dev, address):
-    """Un socket por interfaz, siempre en la IP original del certificado."""
+    """One socket per interface on the original IP in the certificate."""
     groups = {dev: []}
     for record in policy.split(','):
         if '@' in record:
             device, addr, net = record.split('@')
             if (device == dev) != (lan(addr) == primary):
-                raise ValueError('Interfaz de gestión incorrecta')
+                raise ValueError('Incorrect management interface')
         else:
             device, addr, net = dev, str(primary), record
         groups.setdefault(device, []).append(source(net, lan(addr)))
     sockets = [socket.socket(fileno=3)]
     first = sockets[0]
     if first.getsockname() != address or first.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 32).rstrip(b'\0') != dev.encode():
-        raise ValueError('El socket no pertenece a la interfaz de gestión')
+        raise ValueError('Socket does not belong to the management interface')
     for device in list(groups)[1:]:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sockets.append(sock)
@@ -180,11 +180,11 @@ def listeners(primary, policy, dev, address):
 
 def serve(endpoint, dev, cert, key):
     if os.environ.get('LISTEN_PID') != str(os.getpid()) or os.environ.get('LISTEN_FDS') != '1':
-        raise ValueError('Falta el socket de systemd')
+        raise ValueError('Missing systemd socket')
     primary, policy, _ = read_config()
     host, port = endpoint.split(':')
     if str(primary.ip) != host:
-        raise ValueError('La dirección del panel ha cambiado')
+        raise ValueError('Dashboard address changed')
     opened, groups = listeners(primary, policy, dev, (host, int(port)))
     for num, sock in enumerate(opened, 3):
         if sock.fileno() != num:
@@ -202,10 +202,10 @@ if __name__ == '__main__':
             serve(*args)
         elif action == 'check':
             if validate_live(*read_config()[:2]) != args[0]:
-                raise ValueError('La interfaz de gestión ha cambiado')
+                raise ValueError('Management interface changed')
         elif action == 'set':
             change(*args)
         else:
-            raise ValueError('Operación no admitida')
+            raise ValueError('Unsupported operation')
     except (OSError, ValueError, sp.SubprocessError) as exc:
-        sys.exit('Panel HTTPS · ' + str(exc))
+        sys.exit('HTTPS dashboard · ' + str(exc))

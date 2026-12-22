@@ -16,18 +16,18 @@ from unittest.mock import patch
 import compat
 from compat import App, BUNDLES, LocalService, Question, Registry
 from gateway import updates
-import instalar as wizard
+import wizard as wizard
 import selector
-from tools import crear_paquete as pack
+from tools import build_package as pack
 import ucg
 
 DEMO = compat.SAMPLE_SERVICE
 THREE = Registry((DEMO,))
-PROFILE = 'adguard+resumen+tailscale'
+PROFILE = 'adguard+summary+tailscale'
 
 
 def service(i):
-    return LocalService(App('local'+str(i), 'Local '+str(i), 'Ejemplo', '1.2.3', 'Servicio de prueba.'))
+    return LocalService(App('local'+str(i), 'Local '+str(i), 'Example', '1.2.3', 'Test service.'))
 
 
 def site(profile):
@@ -68,7 +68,7 @@ class CatalogContract(unittest.TestCase):
         with patch('builtins.input',side_effect=['','1']), redirect_stdout(StringIO()) as view:
             plan = wizard.configure(profile,site(profile),'10.73.0.1',registry=registry)
         self.assertEqual(tuple(plan.steps),ids)
-        self.assertEqual(view.getvalue().count(' de 20'),20)
+        self.assertEqual(view.getvalue().count(' of 20'),20)
         self.assertEqual(len(json.loads(plan.local_options[1])),18)
         self.assertEqual(registry.members('both'),('adguard','tailscale'))
 
@@ -76,7 +76,7 @@ class CatalogContract(unittest.TestCase):
         template = ('UCG_ARCH=arm64\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\n'
                     'UCG_EXISTS=1\nUCG_BUSY=53\nUCG_TSDNS=1\n')
         with patch.object(compat,'REGISTRY',THREE):
-            for profile in ('both',PROFILE,'resumen','resumen+tailscale','adguard+resumen'):
+            for profile in ('both',PROFILE,'summary','summary+tailscale','adguard+summary'):
                 facts = compat.Facts.parse(template+'UCG_APPS='+profile+'\n')
                 self.assertEqual(facts.tsdns,profile in ('both',PROFILE))
             self.assertEqual(compat.Facts.parse(template).apps,'both')
@@ -86,76 +86,79 @@ class CatalogContract(unittest.TestCase):
     def test_dependencies_and_conflicts_can_be_corrected_in_picker(self):
         app = replace(DEMO,requires=('adguard',),conflicts=('tailscale',))
         registry = Registry((app,))
-        keys = ['3','','2,1','','2','']
+        keys = ['3','2,1','1']
         with patch('builtins.input',side_effect=keys),redirect_stdout(StringIO()) as view:
-            self.assertEqual(wizard.catalog(registry),'adguard+resumen')
-        self.assertIn('requiere AdGuard',view.getvalue())
-        self.assertIn('incompatible con Tailscale',view.getvalue())
-        for fields in (dict(requires=('missing',)),dict(conflicts=('resumen',)),
+            self.assertEqual(wizard.catalog(registry),'adguard')
+        self.assertIn('requires AdGuard',view.getvalue())
+        self.assertIn('Choose one app',view.getvalue())
+        with self.assertRaisesRegex(ValueError,'conflicts with Tailscale'):
+            registry.encode(('adguard','tailscale','summary'))
+        for fields in (dict(requires=('missing',)),dict(conflicts=('summary',)),
                        dict(requires=('adguard',),conflicts=('adguard',))):
             with self.assertRaises(ValueError):Registry((replace(DEMO,**fields),))
 
     def test_reject_ambiguous_or_injected_profiles(self):
-        for name in ('','unknown','both+resumen','adguard+tailscale','tailscale+adguard',
-                     'adguard+adguard','resumen+','resumen/../x','resumen;true','resumen\n'):
+        for name in ('','unknown','both+summary','adguard+tailscale','tailscale+adguard',
+                     'adguard+adguard','summary+','summary/../x','summary;true','summary\n'):
             with self.subTest(name=name),self.assertRaises(ValueError):THREE.members(name)
-        for key in ('both','resumen+otro','a b','bad$','../x','a/b','a.b','n'):
+        for key in ('both','summary+other','a b','bad$','../x','a/b','a.b','n'):
             with self.assertRaises(ValueError):Registry((replace(DEMO,card=replace(DEMO.card,key=key)),))
 
     def test_questions_are_namespaced_and_validated(self):
         other = replace(service(2),questions=DEMO.questions)
         registry = Registry((DEMO,other))
-        self.assertEqual(registry.settings('local2+resumen',{'local2':{'interval':'60'}}),
-                         {'resumen':{'interval':'300'},'local2':{'interval':'60'}})
-        for invalid in ([],None,{'local2':{}},{'adguard':{}},{'resumen':[]},
-                        {'resumen':{'extra':'60'}},{'resumen':{'interval':'60;echo'}},
-                        {'resumen':{'interval':True}},{'resumen':{'interval':['60']}}):
-            with self.assertRaises(ValueError):registry.settings('resumen',invalid)
+        self.assertEqual(registry.settings('local2+summary',{'local2':{'interval':'60'}}),
+                         {'summary':{'interval':'300'},'local2':{'interval':'60'}})
+        for invalid in ([],None,{'local2':{}},{'adguard':{}},{'summary':[]},
+                        {'summary':{'extra':'60'}},{'summary':{'interval':'60;echo'}},
+                        {'summary':{'interval':True}},{'summary':{'interval':['60']}}):
+            with self.assertRaises(ValueError):registry.settings('summary',invalid)
         for changes in (dict(key='a+b'),dict(title='x\n'),dict(choices=()),
                         dict(default='invalid'),dict(choices=(('300','x'),('300','y')))):
             with self.assertRaises(ValueError):replace(DEMO.questions[0],**changes)
         with self.assertRaises(ValueError):replace(DEMO,questions=DEMO.questions*2)
 
-    def test_order_and_independent_defaults(self):
-        with patch('builtins.input',side_effect=['3,2,1','','','1','1','INSTALAR']), \
+    def test_only_selected_service_is_configured(self):
+        with patch('builtins.input',side_effect=['3','1','INSTALL']), \
                 redirect_stdout(StringIO()) as view,patch.object(ucg,'main') as cli, \
                 patch.object(ucg,'execute') as execute,patch.object(ucg,'fetch') as fetch:
-            wizard.main(['--demo-asistente','3'])
+            wizard.main(['--demo-wizard','3'])
         text = view.getvalue()
-        markers = ['Aplicación 1 de 3','¿Dónde quieres filtrar','Aplicación 2 de 3',
-                   '¿Quieres conectar','Aplicación 3 de 3','Frecuencia del resumen','Revisa tu selección']
+        markers = ['App setup','Summary interval','Review your selection']
+        self.assertNotIn('Where should AdGuard filter',text)
+        self.assertNotIn('Connect your account',text)
         positions = [text.index(m) for m in markers]
         self.assertEqual(positions,sorted(positions))
-        self.assertIn('Cada minuto',text[positions[-1]:])
-        self.assertNotIn('aprobar un enlace privado',text)
+        self.assertIn('Every minute',text[positions[-1]:])
+        self.assertNotIn('approve a private link',text)
         for item in (cli,execute,fetch):item.assert_not_called()
 
     def test_advanced_is_per_app_and_skipped_by_default(self):
-        question = Question('mode','Detalle del informe',(('low','Breve'),('high','Completo')),'low',True)
+        question = Question('mode','Report detail',(('low','Brief'),('high','Full')),'low',True)
         registry = Registry((replace(DEMO,questions=DEMO.questions+(question,)),))
         for keys,mode in ((['',''],'low'),(['','2','2'],'high')):
             with patch('builtins.input',side_effect=keys), redirect_stdout(StringIO()) as view:
-                plan = wizard.configure('resumen',site('resumen'),'10.73.0.1',registry=registry)
-            self.assertEqual('Detalle del informe' in view.getvalue(),mode=='high')
-            self.assertEqual(json.loads(plan.options[1])['resumen']['mode'],mode)
+                plan = wizard.configure('summary',site('summary'),'10.73.0.1',registry=registry)
+            self.assertEqual('Report detail' in view.getvalue(),mode=='high')
+            self.assertEqual(json.loads(plan.options[1])['summary']['mode'],mode)
             self.assertFalse(plan.link_name or plan.scopes)
             self.assertNotIn('Tailscale',view.getvalue())
             self.assertNotIn('AdGuard',view.getvalue())
 
     def test_local_only_menu_has_no_network_or_update_actions(self):
-        state=site('resumen')
+        state=site('summary')
         state.updates=state.panel_access=state.tsdns=True
         with patch.object(wizard,'REGISTRY',THREE), patch('builtins.input',return_value='1'), \
                 redirect_stdout(StringIO()) as view:
             wizard.maintenance_choice(state,offline=True,can_activate=True)
-        for word in ('Tailscale','AdGuard','DNS','frecuencia'):
+        for word in ('Tailscale settings','AdGuard dashboard access','DNS','frequency'):
             self.assertNotIn(word,view.getvalue())
 
     def test_native_payloads_are_selected_by_membership(self):
         with patch.object(ucg,'REGISTRY',THREE):
-            for profile in ('resumen','adguard+resumen','resumen+tailscale',PROFILE):
-                plain = {'resumen':None,'adguard+resumen':'adguard',
-                         'resumen+tailscale':'tailscale',PROFILE:'both'}[profile]
+            for profile in ('summary','adguard+summary','summary+tailscale',PROFILE):
+                plain = {'summary':None,'adguard+summary':'adguard',
+                         'summary+tailscale':'tailscale',PROFILE:'both'}[profile]
                 self.assertEqual(ucg.selected_sources('arm64',profile),
                                  ucg.selected_sources('arm64',plain) if plain else {})
 
@@ -166,8 +169,8 @@ class ServiceContract(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name).resolve()
         (self.root/'apps').mkdir()
-        self.file=self.root/'apps/resumen.py'
-        self.example=pack.ROOT/'examples/resumen.py'
+        self.file=self.root/'apps/summary.py'
+        self.example=pack.ROOT/'examples/summary.py'
         shutil.copyfile(self.example,self.file)
 
     def test_only_reviewed_source_no_link_or_implicit_discovery(self):
@@ -195,9 +198,9 @@ class ServiceContract(unittest.TestCase):
             script=ucg.manager_source().decode().split('DNS_PORT=1053',1)[0]
         script=script.replace('set -Eeuo pipefail','set -Eeo pipefail')
         script+='APPS=$1\nparse_apps\nselected_units\nprintf "%s\\n" "${ACTIVE[@]}"\n'
-        for profile in ('both','adguard','tailscale',PROFILE,'resumen','adguard+resumen',
-                        'resumen+tailscale','unknown','../a','resumen+resumen','resumen;id',
-                        'both+resumen','tailscale+adguard','adguard+tailscale','a++b'):
+        for profile in ('both','adguard','tailscale',PROFILE,'summary','adguard+summary',
+                        'summary+tailscale','unknown','../a','summary+summary','summary;id',
+                        'both+summary','tailscale+adguard','adguard+tailscale','a++b'):
             r=sp.run(['bash','-c',script,'test',profile],cwd=self.root,capture_output=True,text=True)
             try:ids=THREE.members(profile)
             except ValueError:
@@ -213,35 +216,35 @@ class ServiceContract(unittest.TestCase):
                 patch.object(LocalService,'source',return_value=self.file.read_bytes()), \
                 patch.object(ucg.sp,'run') as download:
             for update in (False,True):
-                ucg.package(archive,apps='resumen',settings={'resumen':{'interval':'60'}},update=update)
+                ucg.package(archive,apps='summary',settings={'summary':{'interval':'60'}},update=update)
                 with tarfile.open(archive) as tar:
                     names=tar.getnames()
                     def read(name):return tar.extractfile(name).read().decode()
-                    self.assertIn('LOCAL_KEYS=(resumen)',read('manage'))
-                    self.assertEqual('init-resumen.json' in names,not update)
+                    self.assertIn('LOCAL_KEYS=(summary)',read('manage'))
+                    self.assertEqual('init-summary.json' in names,not update)
                     if not update:
-                        self.assertEqual(json.loads(read('init-resumen.json')),{'interval':'60'})
+                        self.assertEqual(json.loads(read('init-summary.json')),{'interval':'60'})
                     for path in ('AdGuardHome','tailscale','tailscaled','tsdns.py','panel.service','ucg-helper'):
                         self.assertNotIn(path,names)
-                    unit=read('local/resumen.service')
+                    unit=read('local/summary.service')
                     for guard in ('PrivateNetwork=yes','DynamicUser=yes','NoNewPrivileges=yes',
                                   'CapabilityBoundingSet=\n','ProtectSystem=strict','MemoryMax=64M',
                                   'SystemCallFilter=~@network-io','SystemCallErrorNumber=EPERM',
-                                  'CPUQuota=10%','/apps/resumen.json','--check'):
+                                  'CPUQuota=10%','/apps/summary.json','--check'):
                         self.assertIn(guard,unit)
                     self.assertNotIn('@APP@',unit)
-                    self.assertIn('  local/resumen.py\n',read('SHA256SUMS'))
-                    self.assertIn('  local/resumen.service\n',read('SHA256SUMS'))
-                    self.assertEqual(updates.versions(read('versions')),{'local:resumen':'1.0.0'})
+                    self.assertIn('  local/summary.py\n',read('SHA256SUMS'))
+                    self.assertIn('  local/summary.service\n',read('SHA256SUMS'))
+                    self.assertEqual(updates.versions(read('versions')),{'local:summary':'1.0.0'})
             download.assert_not_called()
 
     def test_update_cannot_drop_or_downgrade_local_app(self):
         target=self.root/'target'
         target.mkdir()
         fmt='UniFi Gateway 1.4.10 · arm64 · Tailscale 1.106.6'
-        (self.root/'versions').write_text(fmt+' · Local resumen 1.0.0')
-        for suffix in ('',' · Local resumen 0.9.9',' · Local otro 1.0.0'):
+        (self.root/'versions').write_text(fmt+' · Local summary 1.0.0')
+        for suffix in ('',' · Local summary 0.9.9',' · Local other 1.0.0'):
             (target/'versions').write_text(fmt+suffix)
             with self.assertRaises(ValueError):updates.retain_newer(self.root,target)
-        for suffix in (' · Local resumen invalid',' · Local x 1.2.3 · Local x 1.2.3'):
+        for suffix in (' · Local summary invalid',' · Local x 1.2.3 · Local x 1.2.3'):
             with self.assertRaises(ValueError):updates.versions(fmt+suffix)

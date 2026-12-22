@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actualización estable de aplicaciones, independiente de UniFi OS y del instalador."""
+"""Update apps to stable versions independently of UniFi OS and the installer."""
 from __future__ import annotations
 import hashlib
 import json
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 D=Path('/data/ucg-fiber')
 C=D/'current'
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
-from compat import PLATFORMS,check_binary
+from compat import PLATFORMS,check_binary,REGISTRY
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
@@ -29,7 +29,7 @@ def require(ok,why):
     if not ok:raise ValueError(why)
 
 def version(text):
-    require(isinstance(text,str) and re.fullmatch(VERSION,text,re.ASCII),'Versión no estable o no reconocida')
+    require(isinstance(text,str) and re.fullmatch(VERSION,text,re.ASCII),'Unstable or unrecognized version')
     return tuple(map(int,text.split('.')))
 
 def versions(body):
@@ -38,22 +38,22 @@ def versions(body):
     for part in items:
         if part.startswith('Local '):
             match=re.fullmatch(r'Local ([a-z][a-z0-9_-]{0,40}) (.+)',part)
-            require(match and 'local:'+match[1] not in parsed,'Servicio local no reconocido o repetido')
+            require(match and 'local:'+match[1] not in parsed,'Unrecognized or duplicate local service')
             version(match[2])
             parsed['local:'+match[1]]=match[2]
             continue
         for app,key in KEYS.items():
             if part.startswith(key):
-                require(app not in parsed,'Versión repetida')
+                require(app not in parsed,'Duplicate version')
                 value=part[len(key):]
                 version(value)
                 parsed[app]=value
-    require(parsed,'Falta la versión de las aplicaciones')
+    require(parsed,'Missing app versions')
     return parsed
 
 def available(old,candidate):
     a,b=version(old),version(candidate)
-    require(a[0]==b[0],'El cambio de versión principal requiere revisión manual')
+    require(a[0]==b[0],'Major version changes require manual review')
     return b>a
 
 def sha(path):
@@ -63,7 +63,7 @@ def sha(path):
     return h.hexdigest()
 
 def validate_pin(text):
-    require(isinstance(text,str) and re.fullmatch('[a-f0-9]{64}',text),'Falta una huella SHA-256 oficial válida')
+    require(isinstance(text,str) and re.fullmatch('[a-f0-9]{64}',text),'Missing valid official SHA-256 checksum')
     return text
 
 def get(url,path=None,maximum=2*1024*1024):
@@ -72,7 +72,7 @@ def get(url,path=None,maximum=2*1024*1024):
           '--max-filesize',str(maximum),'--user-agent','UniFi-App-Store/1']
     if path:args+=['-o',str(path)]
     data=sp.check_output([*args,url],timeout=390 if path else 85,stderr=sp.DEVNULL)
-    require(0<(path.stat().st_size if path else len(data))<=maximum,'Tamaño inesperado en una descarga')
+    require(0<(path.stat().st_size if path else len(data))<=maximum,'Unexpected download size')
     return data
 
 @dataclass(frozen=True)
@@ -88,37 +88,37 @@ def metadata(app,arch):
         info=json.loads(get(AGH_API))
         tag=info['tag_name']
         require(tag.startswith('v') and info.get('prerelease') is False and info.get('draft') is False,
-                'No hay una versión estable de AdGuard Home')
+                'No stable AdGuard Home release available')
         ver=tag[1:]
         version(ver)
         filename=f'AdGuardHome_linux_{PLATFORMS[arch].agh_arch}.tar.gz'
         asset,=[x for x in info['assets'] if x['name']==filename]
         url=f'https://github.com/AdguardTeam/AdGuardHome/releases/download/{tag}/{filename}'
         require(asset.get('browser_download_url')==url and asset.get('state')=='uploaded',
-                'El archivo no coincide con la publicación oficial de AdGuard Home')
+                'File differs from the official AdGuard Home release')
         digest=asset.get('digest') or ''
-        require(digest.startswith('sha256:'),'Falta la firma de integridad publicada por GitHub')
+        require(digest.startswith('sha256:'),'Missing checksum published by GitHub')
         return Artifact(app,ver,url,validate_pin(digest[7:]),{'AdGuardHome':'AdGuardHome/AdGuardHome'})
-    require(app=='tailscale','Aplicación desconocida')
+    require(app=='tailscale','Unknown app')
     info=json.loads(get(TS_BASE+'?mode=json'))
     ver=info['TarballsVersion']
     version(ver)
-    require(int(ver.split('.')[1])%2==0,'No se admiten compilaciones de desarrollo de Tailscale')
+    require(int(ver.split('.')[1])%2==0,'Development builds of Tailscale are unsupported')
     prefix=f'tailscale_{ver}_{arch}'
-    require(info['Tarballs'][arch]==prefix+'.tgz','Archivo de Tailscale inesperado')
+    require(info['Tarballs'][arch]==prefix+'.tgz','Unexpected Tailscale archive')
     url=TS_BASE+prefix+'.tgz'
     digest=get(url+'.sha256',maximum=1024).decode('ascii').strip()
     return Artifact(app,ver,url,validate_pin(digest),{m:prefix+'/'+m for m in NAMES[app]})
 
 def unpack(artifact,arch,archive,out):
-    require(sha(archive)==artifact.pin,'No coincide la huella de la descarga')
+    require(sha(archive)==artifact.pin,'Download checksum mismatch')
     with tarfile.open(archive,mode='r:gz') as package:
         members=package.getmembers()
-        require(len(members)<512,'Archivo con demasiados elementos')
+        require(len(members)<512,'Too many archive entries')
         for executable,source in artifact.members.items():
             options=[m for m in members if m.name.removeprefix('./')==source]
             require(len(options)==1 and options[0].isreg() and 52<=options[0].size<=128*1024**2,
-                    'Entrada no reconocida en el paquete oficial')
+                    'Unrecognized entry in the official package')
             member=package.extractfile(options[0])
             header=member.read(64)
             check_binary(header,arch,executable)
@@ -126,7 +126,7 @@ def unpack(artifact,arch,archive,out):
             with dest.open('xb') as f:
                 f.write(header)
                 shutil.copyfileobj(member,f,1024*1024)
-            require(dest.stat().st_size==options[0].size,'Ejecutable incompleto')
+            require(dest.stat().st_size==options[0].size,'Incomplete executable')
             dest.chmod(0o700)
 
 def inventory(base):
@@ -134,12 +134,12 @@ def inventory(base):
     for line in (base/'SHA256SUMS').read_text().splitlines():
         digest,sep,name=line.partition('  ')
         require(sep and re.fullmatch(r'[A-Za-z0-9_./-]+',name) and name not in items and
-                not name.startswith('/') and '..' not in name.split('/'),'Referencia de archivo no válida')
+                not name.startswith('/') and '..' not in name.split('/'),'Invalid file reference')
         f=base/name
         require(f.resolve().is_relative_to(base.resolve()) and not f.is_symlink() and f.is_file() and
-                sha(f)==validate_pin(digest),'Hay un archivo local alterado. Se cancela la actualización')
+                sha(f)==validate_pin(digest),'Local file modified. Update canceled')
         items.append(name)
-    require(all(x in items for x in ('manage','versions','architecture')),'Manifiesto incompleto')
+    require(all(x in items for x in ('manage','versions','architecture')),'Incomplete manifest')
     return items
 
 def refresh_manifest(base,names):
@@ -147,6 +147,46 @@ def refresh_manifest(base,names):
     tmp=base/'.SHA256SUMS.new'
     with tmp.open('x') as out:out.write(body)
     tmp.replace(base/'SHA256SUMS')
+
+def extend(installed, incoming, target):
+    """Build a combined release without replacing a running app or its data."""
+    before, extra = inventory(installed), inventory(incoming)
+    def read(base,name):
+        return (base/name).read_text().strip()
+    current, addition = read(installed,'components'), read(incoming,'components')
+    require(read(incoming,'existing-apps') == current, 'Apps changed. Reopen the menu.')
+    old, new = REGISTRY.members(current), REGISTRY.members(addition)
+    require(len(new) == 1 and addition not in old, 'Choose one app that is not installed.')
+    combined = REGISTRY.encode((*old,*new))
+    first = read(installed,'versions').split(' · ')
+    second = read(incoming,'versions').split(' · ')
+    require(first[:2] == second[:2] and read(installed,'architecture') == read(incoming,'architecture'),
+            'Update the manager first, then reopen the menu to add an app.')
+    def check_parts(base, members, names):
+        keys = set(versions(read(base,'versions')))
+        require(keys == {k if k in NAMES else 'local:'+k for k in members}, 'App versions do not match selection')
+        for k in members:
+            require(set(NAMES.get(k,(f'local/{k}.py',f'local/{k}.service'))).issubset(names),
+                    'Missing app files')
+        require({'components','open','ui/install.sh','updates.py'}.issubset(names),'Update the manager before adding an app.')
+    check_parts(installed,old,before)
+    check_parts(incoming,new,extra)
+    names = before + [k for k in extra if k not in before]
+    if REGISTRY.has(combined,'tailscale','adguard'):
+        require({'tsdns.service','tsdns.py'}.issubset(names),'Incomplete DNS integration')
+    require(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),'Invalid staging directory')
+    for name in names:
+        if name in ('versions','components'):continue
+        if name in before and name in extra:
+            require(sha(installed/name)==sha(incoming/name),'Manager files differ. Update the manager first.')
+        dst = target/name
+        dst.parent.mkdir(exist_ok=True,parents=True)
+        shutil.copy2((installed if name in before else incoming)/name,dst)
+    (target/'components').write_text(combined+'\n')
+    (target/'versions').write_text(' · '.join(first + second[2:])+'\n')
+    refresh_manifest(target,names)
+    return combined
+
 
 def menu_only(installed,target):
     """Only update administration files live. A daemon, unit or network change needs a restart."""
@@ -173,9 +213,9 @@ def menu_only(installed,target):
         return False
     if candidate >= (1,4,2) and set(versions(after))=={'adguard','tailscale'} and not optional<=new:
         return False
-    management={'abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
-                'ui/ucg.py','ui/instalar.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
-    required={'architecture','components','manage','versions','updates.service','on-boot','abrir'}
+    management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
+                'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
+    required={'architecture','components','manage','versions','updates.service','on-boot','open'}
     for app in versions(before):
         required.update(NAMES[app])
         required.update({'ucg-helper','adguard.service','dns.service','panel.socket','panel.service','lan.py'}
@@ -191,28 +231,28 @@ def retain_newer(installed,target):
     source,destination=(re.match(declared,v) for v in (a,b))
     if source and destination:
         require(version(destination[1])>=version(source[1]),
-                'El instalador es anterior al instalado. Para volver atrás utiliza el menú de recuperación')
+                'This installer is older than the installed version. Use the recovery menu to roll back')
     old=versions(a)
     new=versions(b)
-    require(old.keys()==new.keys(),'Las aplicaciones del paquete no coinciden')
+    require(old.keys()==new.keys(),'Package apps do not match')
     keep=[app for app in new if version(old[app])>version(new[app])]
-    require(all(app in KEYS for app in keep),'No se puede bajar de versión un servicio local desde Actualizar')
+    require(all(app in KEYS for app in keep),'Update cannot downgrade a local service')
     if not keep:return
     names=inventory(target)
     prior=inventory(installed)
     for app in keep:
         for name in NAMES[app]:
-            require(name in prior and name in names,'Falta un binario verificado')
+            require(name in prior and name in names,'Missing verified binary')
             shutil.copy2(installed/name,target/name)
         b=b.replace(KEYS[app]+new[app],KEYS[app]+old[app])
     (target/'versions').write_text(b)
     refresh_manifest(target,names)
-    print('Se mantienen las versiones más recientes que ya estaban instaladas.')
+    print('Newer installed versions were kept.')
 
 def stage(current,changes,arch,target):
     names=inventory(current)
     excluded={name for artifact in changes for name in artifact.members}
-    require(excluded.issubset(names),'La aplicación no pertenece a esta instalación')
+    require(excluded.issubset(names),'This app is not part of this installation')
     for name in names:
         if name in excluded:continue
         dst=target/name
@@ -222,7 +262,7 @@ def stage(current,changes,arch,target):
     old=versions(body)
     for artifact in changes:
         key=KEYS[artifact.app]
-        require(available(old[artifact.app],artifact.release),'La actualización no es posterior')
+        require(available(old[artifact.app],artifact.release),'Update is not newer')
         path=target/'incoming.tar.gz'
         get(artifact.url,path,96*1024**2)
         unpack(artifact,arch,path,target)
@@ -232,7 +272,7 @@ def stage(current,changes,arch,target):
         out=sp.check_output([str(target/binary),'--version' if binary=='AdGuardHome' else 'version'],
                             stderr=sp.STDOUT,timeout=12,text=True)
         require(re.search(r'(?<![0-9.])'+re.escape(artifact.release)+r'(?![0-9.-])',out),
-                'El binario no confirma la versión publicada')
+                'The binary does not match the published version')
     (target/'versions').write_text(body)
     refresh_manifest(target,names)
     if 'AdGuardHome' in excluded:
@@ -268,40 +308,41 @@ def last():
     return {}
 
 def check(action):
-    require(action in ('check','apply','daily'),'Acción desconocida')
+    require(action in ('check','apply','daily'),'Unknown action')
     if action=='daily' and (not (D/'autoupdate').is_file() or not due(time.time(),last())):return
     require((D/'enabled').is_file() and not (D/'pending').exists() and not (D/'site-dns').exists(),
-            'Hay trabajo pendiente o una integración local sin migrar')
+            'Pending operation or unmigrated local integration')
     old=os.readlink(C)
-    require(re.fullmatch(r'rel\.[A-Za-z0-9]+',old) and not (D/old).is_symlink(),'Versión activa incorrecta')
+    require(re.fullmatch(r'rel\.[A-Za-z0-9]+',old) and not (D/old).is_symlink(),'Incorrect active version')
     here=D/old
     arch=(here/'architecture').read_text().strip()
     installed=versions((here/'versions').read_text())
-    require(arch in PLATFORMS,'Arquitectura no admitida')
+    require(arch in PLATFORMS,'Unsupported architecture')
     inventory(here)
     changes=[]
     for app,prev in installed.items():
         if app.startswith('local:'):
-            print(f'{app[6:]} · {prev} · se actualiza con el gestor',flush=True)
+            print(f'{app[6:]} · {prev} · updated with the manager',flush=True)
             continue
         art=metadata(app,arch)
         update=available(prev,art.release)
-        print(f'{app} · local {prev} · estable {art.release} · '+('actualización disponible' if update else 'al día'),flush=True)
+        print(f'{app} · local {prev} · stable {art.release} · '+('update available' if update else 'up to date'),flush=True)
         if update:changes.append(art)
     if action=='check':return
     if changes:
-        require(shutil.disk_usage(D).free>560*1024**2,'Falta espacio para conservar una copia de recuperación')
+        require(shutil.disk_usage(D).free>560*1024**2,'Not enough space for a recovery copy')
         with tempfile.TemporaryDirectory(prefix='.ucgf-update.',dir=D.parent) as tmp:
             stage(here,changes,arch,Path(tmp))
-            require(os.readlink(C)==old,'La instalación cambió durante la descarga')
-            if action=='daily':require((D/'autoupdate').is_file(),'Se ha desactivado la actualización diaria')
+            require(os.readlink(C)==old,'The installation changed during download')
+            if action=='daily':require((D/'autoupdate').is_file(),'Daily updates disabled')
             sp.run(['./manage','update',old],cwd=tmp,check=True)
-    record(True,','.join(f'{x.app} {x.release}' for x in changes) or 'al día')
+    record(True,','.join(f'{x.app} {x.release}' for x in changes) or 'up to date')
 
 if __name__=='__main__':
     os.umask(0o077)
     try:
         if sys.argv[1]=='retain':retain_newer(C,Path.cwd())
+        elif sys.argv[1]=='extend':extend(C,Path.cwd(),Path(sys.argv[2]))
         elif sys.argv[1]=='menu-only':
             print('yes' if menu_only(C,Path.cwd()) else 'no')
         elif sys.argv[1]=='delay':
@@ -310,11 +351,11 @@ if __name__=='__main__':
         elif sys.argv[1]=='status':
             entry=last()
             if entry:
-                print('Última comprobación ·',time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(entry['time'])),
-                      '·',entry.get('summary','sin detalle'))
+                print('Last check ·',time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(entry['time'])),
+                      '·',entry.get('summary','no details'))
         else:check(sys.argv[1])
     except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,sp.SubprocessError,tarfile.TarError) as err:
-        if sys.argv[1] in ('apply','daily') and D.is_dir():record(False,'revisar actualización')
+        if sys.argv[1] in ('apply','daily') and D.is_dir():record(False,'check update')
         if isinstance(err,ValueError) and not isinstance(err,json.JSONDecodeError):
-            sys.exit('Actualización detenida · '+str(err))
-        sys.exit('Actualización detenida. Revisa la conectividad, el espacio y el estado del servicio.')
+            sys.exit('Update stopped · '+str(err))
+        sys.exit('Update stopped. Check connectivity, free space and service status.')

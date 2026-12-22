@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opciones del nodo. Nunca enviar las preferencias completas por SSH."""
+"""Node settings. Never transmit the full preferences over SSH."""
 from __future__ import annotations
 import ipaddress as ip
 import json
@@ -22,19 +22,19 @@ def require(yes, reason):
 
 def run(*args, timeout=12):
     result=sp.run(args, text=True, capture_output=True, timeout=timeout)
-    require(result.returncode == 0, 'No se pudo completar la operación. Revisa el estado de Tailscale en el gateway.')
+    require(result.returncode == 0, 'Could not complete the operation. Check Tailscale status on the gateway.')
     return result.stdout
 
 def ts(*args, **kwargs):
     return run(str(C/'tailscale'), '--socket='+SOCK, *args, **kwargs)
 
 def checked_networks(routes):
-    require(len(routes)<=16,'Admite hasta 16 redes.')
+    require(len(routes)<=16,'Up to 16 networks are supported.')
     nets=[]
     for raw in routes:
         n=ip.IPv4Network(raw, strict=True)
-        require(n.prefixlen>=16 and any(n.subnet_of(p) for p in PRIVATE),'Solo LAN privadas IPv4 /16 o más específicas.')
-        require(not any(n.overlaps(old) for old in nets),'Hay redes repetidas o solapadas.')
+        require(n.prefixlen>=16 and any(n.subnet_of(p) for p in PRIVATE),'Only private IPv4 LANs with a prefix of /16 or longer.')
+        require(not any(n.overlaps(old) for old in nets),'Duplicate or overlapping networks.')
         nets.append(n)
     return nets
 
@@ -45,26 +45,26 @@ def connected(nets):
     for n in nets:
         interfaces=[d for d,a in inventory if n.subnet_of(ip.IPv4Interface(a).network)]
         require(len(interfaces)==1 and sum(1 for dev,a in inventory if dev==interfaces[0])==1,
-                f'La red {n} no pertenece a una única LAN del gateway.')
+                f'Network {n} does not match exactly one LAN on this gateway.')
         matches=[]
         for r in rules:
             if r[:4]!=['-A','UBIOS_INPUT_USER_HOOK','-i',interfaces[0]]:continue
             if r[4:7]==['-m','comment','--comment']:r=r[:4]+r[8:]
             if len(r)==6 and r[-2]=='-j':matches.append(r[-1])
         require(len(matches)==1 and re.fullmatch(r'UBIOS_(?:LAN|GUEST|CUSTOM[0-9]+)_LOCAL_USER',matches[0]),
-                f'No se puede confirmar la zona local de {n}.')
+                f'Cannot verify the local zone for {n}.')
 
 def public(state,prefs):
     require(state in ('Running','NeedsLogin','NeedsMachineAuth','Starting','Stopped','NoState'),
-            'Estado desconocido de Tailscale.')
+            'Unknown Tailscale state.')
     name=prefs.get('Hostname','')
-    require(isinstance(name,str) and (not name or re.fullmatch(HOST,name)), 'Nombre del nodo no reconocido.')
+    require(isinstance(name,str) and (not name or re.fullmatch(HOST,name)), 'Unrecognized node name.')
     for key in ('ShieldsUp','RunSSH','CorpDNS','RouteAll'):
-        require(type(prefs.get(key)) is bool,'Preferencias de Tailscale incompletas.')
+        require(type(prefs.get(key)) is bool,'Incomplete Tailscale preferences.')
     raw=prefs.get('AdvertiseRoutes') or []
-    require(isinstance(raw,list) and all(isinstance(s,str) for s in raw),'Formato de rutas desconocido.')
+    require(isinstance(raw,list) and all(isinstance(s,str) for s in raw),'Unrecognized route format.')
     exit_routes=set(raw)&DEFAULTS
-    require(not exit_routes or exit_routes==DEFAULTS,'El nodo tiene un anuncio de salida incompleto.')
+    require(not exit_routes or exit_routes==DEFAULTS,'Incomplete exit node advertisement.')
     routes=checked_networks([s for s in raw if s not in DEFAULTS])
     connector=prefs.get('AppConnector',{})
     protected=(not prefs['CorpDNS'] and not prefs['RouteAll'] and not prefs['RunSSH'] and
@@ -88,29 +88,29 @@ def report():
     if cur['state']!='Running':return
     node=status.get('Self') or {}
     if node.get('Online') is not True:
-        print('Conexión al servicio de Tailscale pendiente de confirmar.')
+        print('Tailscale service connection unconfirmed.')
     if cur['subnets']:
         primary=set(node.get('PrimaryRoutes') or [])
         for route in cur['subnets']:
-            role='principal' if route in primary else 'sin confirmar como principal · comprueba aprobación o respaldo'
-            print('Red anunciada ·',route,'·',role)
+            role='primary' if route in primary else 'primary status unconfirmed · check approval or standby status'
+            print('Advertised subnet ·',route,'·',role)
     if cur['exit_node']:
         ok=node.get('ExitNodeOption') is True
-        print('Salida anunciada ·', 'aprobada' if ok else 'pendiente de confirmar en el panel')
+        print('Exit node advertised ·', 'approved' if ok else 'approval pending or unconfirmed in the admin console')
         try:
             if not run('ip','-6','route','show','default').strip():
-                print('No hay ruta IPv6 predeterminada en la tabla principal. Comprueba la salida IPv6 por separado.')
+                print('No default IPv6 route in the main table. Test IPv6 exit traffic separately.')
         except (OSError,ValueError,sp.SubprocessError):
-            print('Salida IPv6 sin comprobar.')
+            print('IPv6 exit traffic unverified.')
     if node.get('KeyExpiry'):
-        print('La clave del nodo tiene fecha de caducidad. Revísala en Tailscale.')
+        print('The node key expires. Check it in Tailscale.')
     if (prefs.get('AutoUpdate') or {}).get('Apply') is True:
-        print('Hay otro actualizador de Tailscale activo. Revisa las preferencias del nodo.')
-    if not cur['protected']:print('Revisa los ajustes externos antes de cambiar las opciones.')
+        print('Another Tailscale updater is active. Check the node preferences.')
+    if not cur['protected']:print('Check externally managed settings before making changes.')
 
 def args_for(name, nets, exit_node, incoming):
-    require(not name or re.fullmatch(HOST,name),'Nombre de nodo no válido.')
-    require(incoming or not (nets or exit_node),'Compartir redes o salida exige permitir conexiones entrantes.')
+    require(not name or re.fullmatch(HOST,name),'Invalid node name.')
+    require(incoming or not (nets or exit_node),'Sharing subnets or an exit node requires incoming connections.')
     return [*PROTECTED, '--shields-up='+str(not incoming).lower(),
             '--advertise-routes='+','.join(map(str,nets)),
             '--advertise-exit-node='+str(exit_node).lower()]+(['--hostname='+name] if name else [])
@@ -121,7 +121,7 @@ def wait(expected):
         if all((actual[k]==v if k!='subnets' else sorted(actual[k])==sorted(v)) for k,v in expected.items()):
             return actual
         time.sleep(1)
-    raise ValueError('El nodo no ha confirmado los cambios. Consulta su estado antes de continuar.')
+    raise ValueError('The node did not confirm the changes. Check its status before continuing.')
 
 def change(action,*args):
     old=info()
@@ -129,14 +129,14 @@ def change(action,*args):
         print(json.dumps(old))
         return
     if action=='ts-pause':
-        require(old['state']=='Running','El nodo no está conectado.')
+        require(old['state']=='Running','The node is offline.')
         ts('down')
         wait({'state':'Stopped'})
-        print('Tailscale pausado. Se conserva la cuenta vinculada.')
+        print('Tailscale paused. Your account is still linked.')
         return
-    require(old['protected'],'Revisa los ajustes externos de Tailscale antes de modificar el nodo.')
+    require(old['protected'],'Check external Tailscale settings before changing this node.')
     if action=='ts-resume':
-        require(old['state']=='Stopped','El nodo no está en pausa.')
+        require(old['state']=='Stopped','The node is not paused.')
         nets=checked_networks(old['subnets'])
         connected(nets)
         try:
@@ -149,21 +149,21 @@ def change(action,*args):
                 ts('down')
                 wait({'state':'Stopped'})
             except (ValueError,OSError,sp.SubprocessError):
-                raise ValueError('Reanudación incompleta. Revisa el estado del nodo y sus anuncios.') from err
-            raise ValueError('No se pudo verificar la reanudación. El nodo sigue en pausa.') from err
-        print('Nodo conectado con sus preferencias anteriores.')
+                raise ValueError('Resume incomplete. Check the node and its advertised routes.') from err
+            raise ValueError('Cannot verify the connection. The node remains paused.') from err
+        print('Node connected with its previous preferences.')
         return
-    require(action in ('routes','ts-options') and old['state']=='Running','Vincula o reanuda el nodo primero.')
+    require(action in ('routes','ts-options') and old['state']=='Running','Link or resume the node first.')
     if action=='routes':
-        require(len(args)==2,'Faltan los anuncios solicitados.')
+        require(len(args)==2,'Requested routes are missing.')
         routes,exit_flag=args
         inbound_flag=str(bool(routes) or exit_flag=='true').lower()
         name=old['hostname']
     else:
-        require(len(args)==4,'Faltan opciones del nodo.')
+        require(len(args)==4,'Missing node settings.')
         routes,exit_flag,inbound_flag,name=args
         name=name or old['hostname']
-    require(exit_flag in ('true','false') and inbound_flag in ('true','false'),'Opción de Tailscale no válida.')
+    require(exit_flag in ('true','false') and inbound_flag in ('true','false'),'Invalid Tailscale option.')
     nets=checked_networks(routes.split(',') if routes else [])
     connected(nets)
     exit_node=exit_flag=='true'
@@ -185,10 +185,10 @@ def change(action,*args):
             except (ValueError,OSError,sp.SubprocessError):
                 try: ts('down')
                 except (ValueError,OSError,sp.SubprocessError):
-                    raise ValueError('Reversión no confirmada. Comprueba el nodo manualmente.') from err
-                raise ValueError('Reversión no confirmada. Se ha pausado Tailscale por precaución.') from err
-            raise ValueError('Cambios sin confirmar. Se han restaurado las opciones anteriores.') from err
-    print('Opciones de Tailscale verificadas.')
+                    raise ValueError('Rollback unconfirmed. Check the node manually.') from err
+                raise ValueError('Rollback unconfirmed. Tailscale has been paused as a precaution.') from err
+            raise ValueError('Changes unconfirmed. Previous settings restored.') from err
+    print('Tailscale settings verified.')
 
 if __name__=='__main__':
     try:
@@ -196,5 +196,5 @@ if __name__=='__main__':
         else:change(*sys.argv[1:])
     except (ValueError,OSError,sp.SubprocessError,KeyError,TypeError,AttributeError) as exc:
         sys.exit('Tailscale · '+(str(exc) if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError)
-                                 else 'No se pudo confirmar la configuración.'))
+                                 else 'Could not verify the configuration.'))
 

@@ -1,4 +1,4 @@
-"""Importación, rechazos y redes alternativas. Nunca se conecta a un gateway."""
+"""Import, rejection and alternate networks. Never connects to a gateway."""
 from contextlib import redirect_stdout
 import io
 import json
@@ -38,8 +38,8 @@ class Profile(unittest.TestCase):
         try:
             raw = merge(base,obj)
         except ValueError as err:
-            if "PyYAML o Ruby" in str(err):
-                self.skipTest("Sin lector YAML opcional")
+            if "PyYAML or Ruby" in str(err):
+                self.skipTest("Optional YAML reader unavailable")
             raise
         cfg = json.loads(raw)
         self.assertEqual(cfg["dns"]["port"],1060)
@@ -137,6 +137,6 @@ class Profile(unittest.TestCase):
 
     def test_purge_does_not_depend_on_incomplete_release(self):
         with patch.object(ucg.sp,"run") as run:
-            ucg.main(["purge","--confirm","BORRAR"])
+            ucg.main(["purge","--confirm","DELETE"])
         self.assertIn("bash -s -- purge",run.call_args.args[0][-1])
         self.assertIn(b"check_units",run.call_args.kwargs["input"])

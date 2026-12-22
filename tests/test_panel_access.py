@@ -1,4 +1,4 @@
-"""Acceso HTTPS independiente del alcance DNS. Datos de laboratorio."""
+"""HTTPS access independent of DNS scope. Lab data."""
 import contextlib
 import hashlib
 import io
@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 from compat import Facts, lan
-import instalar as w
+import wizard as w
 import panel_access as panel
 import ucg
 
@@ -76,7 +76,7 @@ class Access(unittest.TestCase):
             args,scope=w.adguard_settings(self.f,str(A.ip))
         self.assertIn("10.73.0.0/24,10.73.10.0/24",args)
         self.assertEqual(scope,[str(A)+"="+OLD])
-        self.assertIn("Incluye tu equipo",self.out.getvalue())
+        self.assertIn("Include your device",self.out.getvalue())
 
     def test_local_dns_with_two_clients(self):
         with patch("builtins.input",side_effect=["4","10.73.0.2,10.73.0.3"]):
@@ -97,10 +97,10 @@ class Access(unittest.TestCase):
     def test_menu(self):
         ssh=["ssh","test"]
         def pick(question,labels,**kw):
-            return labels.index("Acceso al panel de AdGuard")+1
+            return labels.index("AdGuard dashboard access")+1
         for offline in (False,True):
             with patch.object(w,"choice",side_effect=pick), patch.object(w.sp,"check_output",return_value=RAW), \
-                  patch("builtins.input",side_effect=["1,E2","APLICAR"]),patch.object(ucg,"execute") as execute:
+                  patch("builtins.input",side_effect=["1,E2","APPLY"]),patch.object(ucg,"execute") as execute:
                 w.maintenance(ssh,Mock(),self.f,str(A.ip),offline)
                 execute.assert_called_once_with(ssh,"panel-set",(hashlib.sha256(RAW).hexdigest(),NEW))
 
@@ -109,7 +109,7 @@ class Access(unittest.TestCase):
                   Facts.parse(REPORT.replace("APPS=adguard","APPS=tailscale"))):
             with patch.object(w,"choice",return_value=1) as choose:
                 w.maintenance([],Mock(),f,str(A.ip))
-                self.assertNotIn("Acceso al panel de AdGuard",choose.call_args.args[1])
+                self.assertNotIn("AdGuard dashboard access",choose.call_args.args[1])
 
     def test_cancel_or_keep(self):
         for answers in ([""],["10.73.0.2"],["1","no"]):

@@ -1,4 +1,4 @@
-"""Pruebas offline de la opción de DNS para el encaminador en espacio de usuario."""
+"""Offline tests for DNS on the userspace router."""
 import contextlib
 import io
 import json
@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import instalar
+import wizard
 from gateway import tsdns as m
 from gateway import updates as up
 from test_options import current, facts
@@ -188,7 +188,7 @@ class RemoteDNS(unittest.TestCase):
 
     def test_unchanged_on_partial_failure_and_recovery(self):
         m.FILE.write_text(json.dumps(self.obj))
-        with patch.object(m,'reconcile',side_effect=[ValueError('fallo'),None]) as reconcile, \
+        with patch.object(m,'reconcile',side_effect=[ValueError('failed'),None]) as reconcile, \
                 patch.object(m,'clear') as clear,patch.object(m.time,'sleep',side_effect=[None,KeyboardInterrupt]):
             with self.assertRaises(KeyboardInterrupt):m.watch()
             clear.assert_called_once_with(self.obj)
@@ -196,11 +196,11 @@ class RemoteDNS(unittest.TestCase):
             self.assertEqual(m.read(),self.obj)
 
     def test_permission_to_enable_is_explicit(self):
-        for inputs,method in [(['1'],'tsdns-status'),(['2','FILTRAR'],'tsdns-on'),(['3','RETIRAR'],'tsdns-off'),
-                              (['2','si'],None),(['4'],None),(['3','n'],None)]:
+        for inputs,method in [(['1'],'tsdns-status'),(['2','FILTER'],'tsdns-on'),(['3','REMOVE'],'tsdns-off'),
+                              (['2','yes'],None),(['4'],None),(['3','n'],None)]:
             run=Mock()
             with patch('builtins.input',side_effect=inputs):
-                instalar.remote_dns(run)
+                wizard.remote_dns(run)
             if method:run.assert_called_once_with(method)
             else:run.assert_not_called()
 
@@ -210,9 +210,9 @@ class RemoteDNS(unittest.TestCase):
                 f=facts()
                 f.tsdns=available
                 f.apps=profile
-                with patch.object(instalar,'choice',return_value=1) as choose:
-                    instalar.maintenance([],Mock(),f,'10.24.0.1')
-                    self.assertEqual('DNS de Tailscale con AdGuard' in choose.call_args.args[1],available and profile=='both')
+                with patch.object(wizard,'choice',return_value=1) as choose:
+                    wizard.maintenance([],Mock(),f,'10.24.0.1')
+                    self.assertEqual('Tailscale DNS with AdGuard' in choose.call_args.args[1],available and profile=='both')
 
     def test_remove_even_if_one_rule_failed(self):
         with patch.object(m.lan,'remove',side_effect=[RuntimeError(),None]) as remove:
@@ -221,13 +221,13 @@ class RemoteDNS(unittest.TestCase):
 
     def test_withdraw_instead_of_capturing_after_failure(self):
         m.FILE.write_text(json.dumps(self.obj))
-        with patch.object(m,'reconcile',side_effect=ValueError('fallo')), \
+        with patch.object(m,'reconcile',side_effect=ValueError('failed')), \
              patch.object(m,'clear') as clear,patch.object(m.time,'sleep',side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):m.watch()
             clear.assert_called_once_with(self.obj)
 
     def test_142_optional_pair_only(self):
-        from test_continuidad import SafeRelease
+        from test_continuity import SafeRelease
         test=SafeRelease()
         test.setUp()
         self.addCleanup(test.doCleanups)

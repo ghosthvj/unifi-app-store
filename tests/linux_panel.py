@@ -1,4 +1,4 @@
-"""Linux amd64/arm64, root, disposable network namespace. See PRUEBAS.md."""
+"""Linux amd64/arm64, root, disposable network namespace. See TESTING.md."""
 import contextlib
 import http.server
 import os
@@ -36,7 +36,7 @@ def peer(stack, i, clients):
             break
         time.sleep(.01)
     else:
-        raise RuntimeError('No se pudo aislar el cliente')
+        raise RuntimeError('Could not isolate client')
     def client(*args):
         run('nsenter', '-t', ns, '-n', 'ip', *args)
     ip('link', 'add', dev, 'type', 'veth', 'peer', 'name', 'guest')
@@ -61,7 +61,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
 def main():
     if socket.if_nameindex() != [(1, 'lo')]:
-        sys.exit('Se exige una red aislada solo con loopback')
+        sys.exit('An isolated loopback-only network is required')
     ip('link', 'set', 'lo', 'up')
     with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
         panel.D = base = Path(d)
@@ -103,7 +103,7 @@ panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key
                 try:
                     for _ in range(100):
                         if p.poll() is not None:
-                            raise RuntimeError('Falló el proceso del panel')
+                            raise RuntimeError('Dashboard process failed')
                         if Path('/proc',str(p.pid),'exe').samefile(base/'current/ucg-helper'):
                             break
                         time.sleep(.03)
@@ -127,7 +127,7 @@ panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key
              {(0,2),(0,3),(10,2),(10,3)})
         test('br10@10.73.10.1/24@10.73.10.2/32',{(10,2)})
         test('10.73.0.0/24',{(0,2),(0,3),(0,4)})
-        print('24 comprobaciones HTTPS correctas')
+        print('24 HTTPS checks passed')
 
 
 if __name__ == '__main__':

@@ -20,6 +20,7 @@ __pycache__/
 .pilot/
 .ssh/
 data/
+monitoring/
 seguimiento/
 *known_hosts*
 dist/

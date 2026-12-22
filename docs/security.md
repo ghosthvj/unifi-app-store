@@ -1,0 +1,16 @@
+# What changes on the gateway
+
+[Installation](installation.md) · [Compatibility](../COMPATIBILITY.md) · [Recovery](recovery.md)
+
+Review the [launcher](../install.sh) and [manager](../gateway/manage) before running them. Use a trusted local connection. The installer needs administrative access. A backup and a working local recovery path are important.
+
+| Component | Changes and checks |
+| --- | --- |
+| Gateway | Files live in `/data/ucg-fiber`. The manager installs `ucgf-*` units in `/etc/systemd/system`. An existing compatible UniFi Common installation can also receive `/data/on_boot.d/61-ucg-fiber.sh`. |
+| Accounts | The installer leaves the root password, authorized keys and SSH configuration unchanged. The generated admin account belongs to AdGuard. |
+| Dashboard | The internal HTTP service uses loopback. HTTPS access is restricted to configured interfaces and sources. Verify the local certificate fingerprint before signing in. |
+| DNS | Managed rules redirect selected IPv4 queries addressed to the gateway. The manager leaves WAN settings, DHCP and the gateway’s own upstream DNS unchanged. Test the fallback path. |
+| Tailscale | Sharing is optional. Review tailnet permissions, existing routes and key expiry. A VPN can grant access without a WAN port forward. |
+| Downloads | The launcher checks the ZIP against the published SHA-256 digest and checks the extracted files. Vendor binaries have separate integrity checks. Protect the publishing account and review new code before updating. |
+
+Test the dashboard from both an allowed and an excluded device. Review pre-existing WAN rules, port forwards and VPN access. Disable temporary SSH access when finished. Keep the admin password, private login URLs, Tailscale state and backups out of logs, videos and issues.

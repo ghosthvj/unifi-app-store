@@ -1,0 +1,1072 @@
+#!/usr/bin/env python3
+"""UniFi Gateway wizard for the admin computer."""
+from __future__ import annotations
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+import hashlib
+import panel_access
+import http.client
+import ipaddress as ip
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess as sp
+import sys
+import tempfile
+import textwrap
+import ucg
+from gateway.lan import probe, validate as validate_dns
+
+from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE
+import selector
+
+# Dark and light 256-colour palettes, then the terminal's own basic colours.
+# Keep the default foreground for ordinary text and never change the TTY theme.
+_STYLES = {
+    'title': ('1', '1', '1'),
+    'accent': ('1;38;5;111', '1;38;5;26', '1;36'),
+    'muted': ('38;5;248', '38;5;240', ''),
+    'rule': ('38;5;240', '38;5;250', '2'),
+    'green': ('38;5;79', '38;5;29', '32'),
+    'gold': ('38;5;221', '38;5;130', '33'),
+    'error': ('1;38;5;210', '1;38;5;124', '1;31'),
+    'band': ('1;38;5;17;48;5;111', '1;38;5;231;48;5;26', '1;37;44'),
+    'focus': ('1;38;5;231;48;5;237', '1;38;5;17;48;5;254', '1;37;44'),
+    'picked': ('1;38;5;79;48;5;237', '1;38;5;22;48;5;254', '1;37;44'),
+}
+
+
+def ink(text, style='title', *, stream=None):
+    term = os.environ.get('TERM','')
+    if ('NO_COLOR' in os.environ or (term in ('','dumb','unknown') and os.environ.get('FORCE_COLOR')!='1')
+            or not (stream or sys.stdout).isatty() or style == 'plain' or not text):
+        return text
+    bg = os.environ.get('COLORFGBG','').split(';')[-1]
+    light = bg in ('7', '15', '231', '255')
+    extended = '256color' in term or os.environ.get('COLORTERM','').lower() in ('truecolor','24bit')
+    code = _STYLES[style][int(light) if extended else 2]
+    return '\033['+code+'m'+text+'\033[0m' if code else text
+
+
+def width():
+    return max(28, min(84, shutil.get_terminal_size((80,24)).columns - 2))
+
+
+def pair(left, right, shade='accent'):
+    gap = width()-len(left)-len(right)
+    if len(left)>width():
+        note(left.lstrip(),len(left)-len(left.lstrip()),shade)
+        if right:note(right)
+    elif not right:
+        print(ink(left,shade))
+    elif gap >= 2:
+        print(ink(left,shade)+' '*gap+ink(right,'muted'))
+    else:
+        print(ink(left,shade))
+        if right:
+            note(right)
+
+
+def heading(title, tag=''):
+    print()
+    pair('  '+title,tag,'accent')
+
+
+def app_heading(profile, key, *, advanced=False, registry=REGISTRY):
+    """Use the installed profile order, never the number of cards in the catalog."""
+    apps=registry.members(profile)
+    position=apps.index(key)+1
+    title=registry.labels[key]+(' · Advanced' if advanced else '')
+    heading(title, 'App setup' if len(apps)==1 else f'App {position} of {len(apps)}')
+
+
+def note(text, pad=2, tone='plain'):
+    for row in textwrap.wrap(text, max(18,width()-pad),break_on_hyphens=False,break_long_words=False):
+        print(' '*pad+ink(row,tone))
+
+
+def detail(label, value, tone='title'):
+    """Keep long URLs and credentials intact, including on narrow consoles."""
+    prefix = '  '+label+' · '
+    if len(prefix)+len(value)>width():
+        note(label,tone='muted')
+        note(value,tone=tone)
+    else:
+        print(ink(prefix,'muted')+ink(value,tone))
+
+
+def brand(where, installed=False, *, preview=False):
+    print()
+    version = 'UniFi App Store · '+ucg.VERSION
+    right = 'LOCAL MENU' if installed else where
+    platform = 'UniFi OS '+OS_VERSION+'   /   Network '+NETWORK_VERSION
+    if width() >= 9 + max(len(platform),len(version)+len(right)+2):
+        logo = ink('  █   █','accent')
+        print(logo+'  '+ink(version)+' '*(width()-9-len(version)-len(right))+ink(right,'accent'))
+        print(ink('  ▀▄▄▄▀','accent')+'  '+ink(platform,'muted'))
+    else:
+        pair('  '+version,right,'title')
+        note('OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION,tone='muted')
+    print(ink('  '+'─'*(width()-2),'rule'))
+    if preview:
+        note('Local preview. No gateway connection or changes.',tone='muted')
+    elif installed:
+        note('Press Enter to accept the value in brackets. Ctrl+C cancels.',tone='muted')
+    else:
+        note('Back up UniFi first. Console changes may affect your warranty.',tone='gold')
+        note('Keep passwords and private links off camera.',tone='muted')
+
+
+def option(i, label, active=False, digits=1):
+    number = str(i).rjust(digits)
+    code = ink(' '+number+' ','band' if active else 'accent')
+    style = 'title' if active else 'plain'
+    prefix = '  '+code+' '
+    rows = textwrap.wrap(label, width()-digits-5, break_on_hyphens=False, break_long_words=False)
+    for n,row in enumerate(rows):
+        print((prefix if not n else ' '*(digits+5))+ink(row,style))
+
+
+def stage(number, label):
+    badge = f' {number} of 3 '
+    print()
+    lines = textwrap.wrap('· '+label, width()-len(badge)-2, break_on_hyphens=False)
+    for i,line in enumerate(lines):
+        lead = ink(badge,'band') if i==0 else ' '*len(badge)
+        print('  '+lead+ink(line,'title'),flush=True)
+
+
+def catalog(registry=REGISTRY):
+    return selector.catalog(ink,registry.cards,registry=registry,single=True)
+
+
+def preview_catalog(large=False):
+    """Rehearse the same checkbox UI without looking for a gateway or credentials."""
+    from compat import APPLICATIONS, App
+    brand('PREVIEW',preview=True)
+    apps=APPLICATIONS
+    if large and len(apps)<20:
+        note('Demo entries are examples. Try /vpn, n, p or / to show all.')
+        apps+=tuple(App(f'demo{i}',f'Demo {i:02d}','Example','0.0',
+                        'Sample app for exploring the catalog.')
+                    for i in range(1,21-len(apps)))
+    names=selector.catalog(ink,apps,preview=True,single=True)
+    if names:
+        heading('Selected '+str(len(names))+' of '+str(len(apps)))
+        for name in names:
+            note('✓ '+name,tone='green')
+    note('Preview complete. No changes were made.')
+
+
+def ask(prompt, default=''):
+    line=prompt+(f' [{default}]' if default else '')+' > '
+    if len(line)+2 > width() and sys.stdout.isatty():
+        # Keep the confirmation verb and the typed answer together.
+        subject,sep,verb=prompt.partition('. To confirm, type ')
+        if sep:
+            note(subject+'.',tone='title')
+            line='To confirm, type '+verb+' > '
+        if len(line)+2 > width():
+            lines=textwrap.wrap(line.rstrip(),width()-2,break_long_words=False,break_on_hyphens=False)
+            for row in lines[:-1]:
+                note(row,tone='title')
+            line=lines[-1]+' '
+    answer=input(ink('  '+line,'accent')).strip()
+    return answer or default
+
+def ask_valid(prompt, default, parse):
+    """Keep earlier answers when a field is invalid. Ctrl+C and EOF still cancel."""
+    while True:
+        raw=ask(prompt,default)
+        try:
+            return parse(raw)
+        except ValueError as exc:
+            note(str(exc).rstrip('.')+'. Try again or press Ctrl+C to cancel.',tone='gold')
+
+def node_name(default):
+    def parse(name):
+        if not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',name):
+            raise ValueError('Use 1 to 63 lowercase letters, digits or hyphens. Start and end with a letter or digit.')
+        return name
+    return ask_valid('Tailscale device name',default,parse)
+
+def choice(prompt, labels, default=1, *, sections=None):
+    heading(prompt)
+    for i,label in enumerate(labels,1):
+        if sections and i in sections:
+            print()
+            note('─ '+sections[i],tone='muted')
+        option(i,label,i==default,len(str(len(labels))))
+    while True:
+        reply=ask('Choose',str(default))
+        if reply in [str(i) for i in range(1,len(labels)+1)]:
+            return int(reply)
+        note('Enter a number from the list.',tone='gold')
+
+def endpoint(text):
+    host,sep,port=text.partition(':')
+    address=ip.IPv4Address(host)
+    if not any(address in n and address not in (n.broadcast_address,n.network_address) for n in ucg.PRIVATE):
+        raise ValueError('Use the private IPv4 address of your console')
+    if not sep: port='22'
+    if not re.fullmatch('[1-9][0-9]{0,4}',port) or int(port)>65535:
+        raise ValueError('Enter the IP by itself or with a valid SSH port')
+    return str(address),port
+
+def suggest():
+    try:
+        if sys.platform=='darwin':
+            text=sp.check_output(['route','-n','get','default'],text=True,stderr=sp.DEVNULL,timeout=3)
+            return endpoint(re.search(r'gateway:\s*([0-9.]+)',text)[1])[0]
+        text=sp.check_output(['ip','-4','route','show','default'],text=True,stderr=sp.DEVNULL,timeout=3)
+        hosts=re.findall(r'^default via ([0-9.]+)',text,re.M)
+        return endpoint(hosts[0])[0] if len(hosts)==1 else ''
+    except (OSError,ValueError,TypeError,sp.SubprocessError):
+        return ''
+
+@contextmanager
+def session(host,port):
+    # Reuse one verified connection. No private keys, SSH or VPN credentials are stored.
+    with tempfile.TemporaryDirectory(prefix='ug-',dir='/tmp') as tmp:
+        dst='root@'+host
+        common=['ssh','-p',port,'-o','ConnectTimeout=9','-o','StrictHostKeyChecking=ask',
+                '-o','ForwardAgent=no','-o','ForwardX11=no','-o','ClearAllForwardings=yes',
+                '-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3','-S',tmp+'/s']
+        sp.run([*common,'-M','-N','-f','-o','ControlPersist=120',dst],check=True)
+        try:
+            yield [*common,'-o','ControlMaster=no',dst]
+        finally:
+            sp.run([*common,'-O','exit',dst],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=8)
+
+def eligible_lans(facts):
+    permitted=[]
+    for addr,devs in facts.addresses.items():
+        if len(devs)!=1 or not facts.zones.get(devs[0]):
+            continue
+        a=ucg.lan(addr)
+        if sum(1 for items in facts.addresses.values() if devs[0] in items)>1:
+            continue
+        permitted.append(a)
+    return permitted
+
+def networks(facts,host):
+    main=facts.resolve('auto',ip.IPv4Address(host))
+    permitted=eligible_lans(facts)
+    if main not in permitted:
+        raise ValueError('The management IP does not identify a unique local UniFi LAN. Check the interfaces before installing AdGuard.')
+    return [main,*sorted([a for a in permitted if a!=main],key=lambda a:int(a.ip))]
+
+def selection(text,available):
+    numbers=text.split(',')
+    if len(numbers)>16 or any(x.strip() not in {str(n+1) for n in range(len(available))} for x in numbers):
+        raise ValueError('Enter up to 16 network numbers separated by commas')
+    selected=[available[int(x)-1] for x in numbers]
+    if available[0] not in selected:
+        raise ValueError('Include network 1 so the wizard can verify the dashboard and DNS.')
+    ucg.validate_lans(selected)
+    return [available[0]]+[x for x in selected if x!=available[0]]
+
+def describe(facts,available):
+    for n,a in enumerate(available,1):
+        dev=facts.addresses[str(a)][0]
+        zone=facts.zones[dev].split('_')[1]
+        option(n,f'{a.network} · router {a.ip} · {dev} · {zone}',digits=len(str(len(available))))
+
+def panel_prompt(facts, primary, current='', peer=''):
+    available = panel_access.available(facts)
+    if primary not in available:
+        raise ValueError('Check the management LAN. It must be active and outside the guest zone.')
+    available = [primary] + sorted((a for a in available if a != primary), key=lambda a:int(a.ip))
+    heading('Web dashboard access', 'AdGuard Home')
+    note('Dashboard access is independent of DNS filtering.',tone='muted')
+    if current:
+        detail('Current',panel_access.describe(current),'green')
+    print()
+    clients = {}
+    for a in available:
+        dev = facts.addresses[str(a)][0]
+        for record in facts.neighbours:
+            name, _, raw = record.partition(' ')
+            if dev != name:
+                continue
+            try:
+                addr = ip.IPv4Address(raw)
+                ucg.source(raw, a)
+            except ValueError:
+                continue
+            clients[addr] = dev
+    codes = {f'E{i}':str(addr) for i,addr in enumerate(sorted(clients),1)}
+    for i,a in enumerate(available,1):
+        dev = facts.addresses[str(a)][0]
+        option(i, f'{a.network} · {dev} · router {a.ip}', digits=len(str(len(available))))
+    print()
+    note('Enter network numbers or IP addresses separated by commas.')
+    if codes:
+        note('?  Show detected devices and their codes E1, E2…', tone='accent')
+    note('Access follows the device IP. Reserve it in UniFi.',tone='muted')
+    default = 'keep' if current else peer
+    while True:
+        raw = ask('Dashboard access', default)
+        if current and raw == 'keep':
+            return None
+        if raw == '?' and codes:
+            for code,addr in codes.items():
+                print('  '+ink(f'{code:>4}','accent')+f'   {addr:<15}  '+ink(clients[ip.IPv4Address(addr)],'muted'))
+            continue
+        try:
+            values = ','.join(codes.get(item.strip().upper(),item.strip()) for item in raw.split(','))
+            selected = panel_access.selection(values, available)
+            if not current and not any(ip.IPv4Address(peer) in n for n in selected):
+                raise ValueError(f'Include your device ({peer}) or its network to verify the initial installation')
+            sources = ','.join(str(n) for n in selected)
+            policy = panel_access.encode(facts,primary,sources)
+        except ValueError as exc:
+            note(str(exc) + '. Try again or press Ctrl+C to cancel.',tone='gold')
+            continue
+        note('Selected access · ' + panel_access.describe(policy),tone='green')
+        if any(n.prefixlen < 32 for n in selected):
+            note('Current and future devices on these networks can reach the sign-in page.',tone='gold')
+        return sources
+
+
+def change_panel(ssh,facts):
+    raw = sp.check_output(ucg.transport(ssh,['cat','/data/ucg-fiber/panel.conf']),timeout=10)
+    address,old = raw.decode('ascii').split()
+    primary = ucg.lan(address)
+    sources = panel_prompt(facts,primary,current=old)
+    if sources is None:
+        return
+    policy = panel_access.encode(facts,primary,sources)
+    if set(policy.split(',')) == set(old.split(',')):
+        note('The dashboard already allows these sources.')
+        return
+    note('This replaces the current list. Omitted IPs will lose dashboard access.',tone='gold')
+    note('Only the HTTPS dashboard will restart. DNS, users and Tailscale stay unchanged.')
+    if ask('Type APPLY to save') != 'APPLY':
+        note('Canceled without changes.')
+        return
+    ucg.execute(ssh,'panel-set',(hashlib.sha256(raw).hexdigest(),policy))
+    note('Dashboard access updated.',tone='green')
+
+
+def adguard_settings(facts,host,*,profile=None,registry=REGISTRY):
+    available=networks(facts,host)
+    a=available[0]
+    peer=facts.peer
+    if not peer:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            sock.connect((host,53))
+            peer=sock.getsockname()[0]
+    try:
+        src=ucg.source(peer,a)
+    except ValueError as err:
+        raise ValueError('Run the wizard from a computer connected directly to the management network without a proxy or VPN.') from err
+    if profile is not None:
+        note('Press Enter to try it on this device. Dashboard access limited to '+peer+'.',tone='muted')
+        note('Switching to the whole network later requires reinstalling.',tone='gold')
+        while True:
+            answer=choice('Where should AdGuard filter DNS?',[
+                'This device only · '+peer,
+                'Entire network · '+str(a.network),
+                'Advanced options · networks and dashboard access'])
+            if answer!=2 or a.network.prefixlen>=16:break
+            note('Network too large. Choose one device or check advanced options.',tone='gold')
+        if answer!=3:
+            # Use exactly the same validation as the advanced panel selector.
+            panel_access.encode(facts,a,src)
+            return dns_settings(a,peer,src,answer,[a],peer)
+        app_heading(profile,'adguard',advanced=True,registry=registry)
+    heading('Available networks','AdGuard Home')
+    note('Choose which of these networks should use DNS filtering.')
+    print()
+    describe(facts,available)
+    while True:
+        answer=choice('Who should use AdGuard when querying the router IP?',
+                      ['Test on this computer only','All of network 1','Choose multiple networks','Local service and dashboard only, leave port 53 unchanged'])
+        if answer not in (2,3) or a.network.prefixlen>=16:break
+        note('Management network larger than /16. Choose this computer only or the local service.',tone='gold')
+    def selected(raw):
+        nets=selection(raw,available)
+        for net in nets:ucg.source(str(net.network),net)
+        return nets
+    chosen=ask_valid('Network numbers, including 1','1',selected) if answer==3 else [a]
+    panel=panel_prompt(facts,a,peer=peer)
+    return dns_settings(a,peer,src,answer,chosen,panel)
+
+
+def dns_settings(a,peer,src,answer,chosen,panel):
+    opts=['--lan',str(a),'--panel-from',peer if panel==src else panel]
+    if answer==4:
+        return opts+['--local-dns'],[]
+    if answer==1: opts+=['--dns-from',peer]
+    scopes=[]
+    for net in chosen:
+        if net!=a: opts+=['--extra-lan',str(net)]
+        origin=src if answer==1 else ucg.source(str(net.network),net)
+        scopes.append(f'{net}={origin}')
+    return opts,scopes
+
+def verify_https(ssh,host):
+    cert=sp.check_output([*ssh,'cat /data/ucg-fiber/tls/cert.pem'],timeout=12,text=True)
+    port=ucg.port(sp.check_output([*ssh,'cat /data/ucg-fiber/ports.conf'],timeout=12,text=True).split()[2])
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=cert)
+    c=http.client.HTTPSConnection(host,port,timeout=6,context=context)
+    try:
+        c.request('GET','/control/status')
+        if c.getresponse().status!=401:
+            raise ValueError('Dashboard access check returned an unexpected response')
+    finally:
+        c.close()
+    detail('Dashboard verified',f'https://{host}:{port}/ · user admin','green')
+    note('Local certificate. Check the SHA-256 fingerprint on the gateway before signing in.')
+
+def ensure_link(before,after):
+    if not before.link or not after.link:
+        raise RuntimeError('Could not compare gateway connectivity.')
+    if before.link[2:]!=after.link[2:] or any(a=='yes' and b!='yes' for a,b in zip(before.link[:2],after.link[:2])):
+        raise RuntimeError('Gateway connectivity, routes or DNS changed. Check Site Manager before continuing.')
+    if 'unknown' in after.link[:2]:
+        note('Cloud connection unconfirmed. Check Site Manager at https://unifi.ui.com/',tone='gold')
+    else:
+        note('TCP 8883 and HTTPS available. Check your session at https://unifi.ui.com/',tone='green')
+
+def check_domain(host,name,port=53):
+    """Confirm a positive answer in addition to the deterministic local marker."""
+    xid=os.urandom(2)
+    labels=b''.join(bytes([len(part)])+part.encode('ascii') for part in name.split('.'))
+    query=xid+b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00'+labels+b'\x00\x00\x01\x00\x01'
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(4)
+        sock.connect((host,port))
+        sock.sendall(query)
+        data=sock.recv(4096)
+    if (len(data)<len(query) or data[:2]!=xid or not data[2]&0x80 or data[3]&15 or
+        data[4:6]!=b'\0\1' or data[12:len(query)].lower()!=query[12:]):
+        raise ValueError(f'AdGuard could not resolve {name}')
+    offset=len(query)
+    for _ in range(int.from_bytes(data[6:8],'big')):
+        while offset<len(data) and 0<data[offset]<64:
+            offset+=data[offset]+1
+        if offset>=len(data):break
+        offset+=2 if data[offset]&0xc0==0xc0 else 1
+        if offset+10>len(data):break
+        length=int.from_bytes(data[offset+8:offset+10],'big')
+        if offset+10+length>len(data):break
+        if data[offset:offset+4]==b'\0\1\0\1' and length==4:
+            addr=ip.IPv4Address(data[offset+10:offset+14])
+            if not (addr.is_unspecified or addr.is_loopback or addr.is_multicast or addr.is_link_local):
+                return
+        offset+=10+length
+    raise ValueError(f'No usable address for {name}. Check the filters and upstream DNS.')
+
+def enable_dns(ssh,host,scopes,before,doctor):
+    ucg.execute(ssh,'lan-preview',scopes)
+    ucg.execute(ssh,'lan-on',scopes)
+    try:
+        for tcp in (False,True):probe(host,53,tcp)
+        for name in ('example.org','unifi.ui.com'):check_domain(host,name)
+        ensure_link(before,doctor())
+    except BaseException:
+        note('Cannot verify DNS from this computer. Removing the new rules.',tone='error')
+        ucg.execute(ssh,'dns-off')
+        raise
+    note(f'DNS verified over UDP and TCP on {host}.',tone='green')
+    if len(scopes)>1:
+        print('Test each additional network from a device connected to it.')
+    print('DHCP unchanged.')
+    for scope in scopes:
+        addr,src=scope.split('=')
+        print(f'  {src} → {addr.split("/")[0]}')
+    if len(scopes)==1 and scopes[0].endswith('/32'):
+        print('Test mode. Access is limited to the selected device. Expand coverage before changing DHCP.')
+    else:
+        print('After testing each network, set its DNS in UniFi to the corresponding router IP.')
+
+def yn(prompt,default=False):
+    return choice(prompt,['No','Yes'],default=2 if default else 1)==2
+
+def share_selection(text,nets):
+    if text.strip()=='0':return []
+    raw=text.split(',')
+    if len(raw)>16 or any(v.strip() not in {str(n+1) for n in range(len(nets))} for v in raw):
+        raise ValueError('Enter 0 for none or up to 16 LAN numbers separated by commas.')
+    result=[str(nets[int(v)-1].network) for v in raw]
+    ucg.advertised(result)
+    return result
+
+def ts_summary(info, *, proposal=False):
+    def yes(v):return 'yes' if v else 'no'
+    state={'Running':'connected','NeedsLogin':'not linked','Stopped':'paused',
+           'NeedsMachineAuth':'awaiting approval','Starting':'connecting','NoState':'starting'}
+    label='settings unconfirmed' if proposal else state.get(info['state'],'unknown')
+    heading('Tailscale · '+label+' · '+(info['hostname'] or 'automatic name'))
+    detail('Allow incoming connections',yes(info['incoming']))
+    detail('Share local networks',', '.join(info['subnets']) or 'none')
+    detail('Offer internet access',yes(info['exit_node']))
+    if info['protected']:
+        note('UniFi DNS, routes and rules stay unchanged. Tailscale SSH is off.',tone='muted')
+    else:
+        note('External settings detected. Check the node before making changes.',tone='gold')
+
+
+def status_line(line):
+    """Only colour recognised states. Never infer success from an unknown message."""
+    tone='plain'
+    if re.fullmatch(r'ucgf-\S+ failed / \S+',line):
+        tone='error'
+    elif ('unconfirmed' in line or line.startswith(('· Check ', '· HTTPS certificate expires ',
+            '· Tailscale · NeedsLogin', '· Tailscale · Stopped')) or
+            re.fullmatch(r'ucgf-\S+ inactive / \S+',line)):
+        tone='gold'
+    elif (line in ('· AdGuard Home · DNS blocking verified over UDP and TCP · private dashboard HTTP 401',
+                   '· DNS rules verified on all selected networks', '· Tailscale · Running',
+                   '· Updates every 24 hours · active') or
+          re.fullmatch(r'ucgf-\S+ active / enabled',line)):
+        tone='green'
+    elif re.fullmatch(r'(?:udp|tcp) [0-9.]+(?:%[a-zA-Z0-9_.-]+)?:[0-9]+',line):
+        tone='muted'
+    print(ink(line,tone))
+
+def display_status(output, *, preparing=False):
+    """Render a successful status check. Keep unknown lines and warnings visible."""
+    for line in output.splitlines():
+        if preparing and line in ('ucgf-dns.service inactive / disabled',
+                                  '· Manual app updates'):
+            # At this point neither the DNS rules nor the update policy has been applied.
+            continue
+        if re.fullmatch(r'UCG_LINK=(yes|unknown) (yes|unknown) (?:[0-9a-f]{64}|unknown) (?:[0-9a-f]{64}|unknown)',line):
+            tcp,web=line.partition('=')[2].split()[:2]
+            status_line('TCP 8883 · '+('detected' if tcp=='yes' else 'unconfirmed')+
+                  ' · HTTPS · '+('OK' if web=='yes' else 'unconfirmed'))
+            continue
+        if preparing and re.fullmatch(r'(?:udp|tcp) [0-9.]+(?:%[a-zA-Z0-9_.-]+)?:[0-9]+',line):
+            # Show individual socket bindings only in diagnostics.
+            continue
+        if line.startswith('{'):
+            try:info=ucg.ts_info(line)
+            except ValueError:pass
+            else:
+                if not (preparing and info['state']=='NeedsLogin' and info['protected']
+                        and not info['subnets'] and not info['exit_node'] and not info['incoming']):
+                    ts_summary(info)
+                continue
+        if line.startswith('[{'):
+            try:
+                networks=json.loads(line)
+                validate_dns(networks)
+                pairs=[]
+                for row in networks:
+                    addr=ucg.lan(row['addr'])
+                    target=row.get('target',str(addr.ip))
+                    route='' if target==str(addr.ip) else ' · AdGuard on '+target
+                    pairs.append(f"  {ucg.source(row['src'],addr)} → {addr.ip}"+route)
+            except ValueError:pass
+            else:
+                heading('DNS sources configured for port 53')
+                print(*pairs,sep='\n')
+                continue
+        status_line(line)
+
+
+def wizard_status(ssh, *, preparing=False):
+    print(ink('  Checking installed services…','accent'),flush=True)
+    ucg.execute(ssh,'status',status_view=lambda output:display_status(output,preparing=preparing))
+
+
+def ts_proposal(facts,host,info,new):
+    name=node_name('unifi-gateway' if new else info['hostname'])
+    note('Incoming connections let devices authorized by your Tailscale policy initiate connections.')
+    note('Subnet routing and exit nodes require incoming connections. No WAN ports are opened.')
+    incoming=yn('Allow incoming Tailscale connections?',info['incoming'])
+    selected=[]
+    exit_node=False
+    if incoming:
+        if yn('Share any local networks with Tailscale?',bool(info['subnets'])):
+            nets=networks(facts,host)
+            describe(facts,nets)
+            current=[str(i+1) for i,a in enumerate(nets) if str(a.network) in info['subnets']]
+            default=','.join(current) if len(current)==len(info['subnets']) else ''
+            selected=ask_valid('Network numbers separated by commas or 0 for none',default or '0',
+                               lambda raw:share_selection(raw,nets))
+        exit_node=yn('Offer the gateway as an exit node?',info['exit_node'])
+    wanted=dict(info,hostname=name,subnets=selected,exit_node=exit_node,incoming=incoming)
+    heading('Proposed settings')
+    if new:print('The node will connect once you approve the Tailscale link.')
+    ts_summary(wanted,proposal=True)
+    if not new and wanted==info:
+        print('These settings already match.')
+        return
+    if info['subnets'] or info['exit_node']:
+        note('This replaces all current advertisements and withdraws any routes you omit.',tone='gold')
+    if selected or exit_node:
+        note('Check permissions, overlapping networks and Site Magic. Auto-approval can activate routes immediately.',tone='gold')
+    if exit_node:
+        note('Other authorized devices can use the public IP of this gateway for internet access.',tone='gold')
+    word='ADVERTISE' if selected or exit_node else 'APPLY'
+    if ask('To confirm, type '+word)!=word:
+        print('Canceled. Previous settings kept.')
+        return
+    return wanted
+
+
+def apply_ts_proposal(run,facts,wanted,new):
+    name=wanted['hostname']
+    incoming=wanted['incoming']
+    exit_node=wanted['exit_node']
+    selected=wanted['subnets']
+    if new:ts_login(run,name)
+    options=['--hostname',name]
+    if incoming:options.append('--allow-incoming')
+    if exit_node:options.append('--exit-node')
+    for subnet in selected:options+=['--subnet',subnet]
+    run('ts-options',*options)
+    if selected or exit_node:
+        print('Check approvals at https://login.tailscale.com/admin/machines and test from outside your LAN.')
+    if selected and REGISTRY.has(facts.apps,'adguard','tailscale'):
+        print('If you use the gateway IP for remote DNS, check Tailscale DNS with AdGuard in the maintenance menu.')
+
+
+def ts_advanced(run,facts,host,info,new):
+    wanted=ts_proposal(facts,host,info,new)
+    if wanted is not None:
+        apply_ts_proposal(run,facts,wanted,new)
+
+
+def ts_login(run,name):
+    note('The netfilter=off message is expected. UniFi manages the firewall.')
+    note('Open the private link in this terminal and authorize the node. Keep the link private.',tone='gold')
+    run('login','--hostname',name)
+
+def initial_node():
+    return dict(state='NeedsLogin',hostname='unifi-gateway',incoming=False,subnets=[],exit_node=False,protected=True)
+
+
+def vendor_updates(apps,registry=None):
+    return bool({'adguard','tailscale'}.intersection((registry or REGISTRY).members(apps)))
+
+
+@dataclass
+class AdGuardStep:
+    options: list[str]
+    scopes: list[str]
+
+    @classmethod
+    def collect(cls,apps,facts,host,registry):
+        if not facts.gateway_python:
+            raise ValueError('The dashboard requires Python 3.9 or later on the gateway')
+        return cls(*adguard_settings(facts,host,profile=apps,registry=registry))
+
+    def show(self):
+        origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
+        panel=self.options[self.options.index('--panel-from')+1]
+        detail('Filter DNS',', '.join(origins) or 'Gateway only')
+        detail('Dashboard access',', '.join(n.removesuffix('/32') for n in panel.split(',')))
+        if self.scopes:
+            note('DNS requests from these devices to port 53 on the gateway will be filtered.',tone='muted')
+        note('Save the admin password when setup finishes. It appears only once.',tone='gold')
+
+
+@dataclass
+class TailscaleStep:
+    link_name: str = ''
+    advanced: dict | None = None
+
+    @classmethod
+    def collect(cls,apps,facts,host,registry):
+        initial=initial_node()
+        note('Press Enter and approve the link for '+initial['hostname']+' when setup finishes.',tone='muted')
+        labels=['Leave unlinked','Link after setup · no shared networks']
+        if facts.gateway_python:labels.append('Advanced options · name, networks and exit node')
+        mode=choice('Connect your account?',labels,default=2)
+        if mode==1:return cls()
+        if mode==2:return cls(initial['hostname'])
+        app_heading(apps,'tailscale',advanced=True,registry=registry)
+        proposal=ts_proposal(facts,host,initial,True)
+        if proposal is not None:return cls(proposal['hostname'],proposal)
+
+    def show(self):
+        if not self.link_name:
+            note('Installed without linking an account.')
+            return
+        detail('Link after setup',self.link_name)
+        if self.advanced:
+            detail('Incoming connections','yes' if self.advanced['incoming'] else 'no')
+            detail('Networks',', '.join(self.advanced['subnets']) or 'none')
+            detail('Internet access','yes' if self.advanced['exit_node'] else 'no')
+        else:
+            note('No incoming connections, shared networks or exit node.',tone='muted')
+
+    def link(self,run,facts):
+        if self.advanced:
+            apply_ts_proposal(run,facts,self.advanced,True)
+        else:
+            ts_login(run,self.link_name)
+
+
+@dataclass
+class LocalStep:
+    service: LocalService
+    answers: dict
+
+    @classmethod
+    def collect(cls,service,apps,facts,registry):
+        if not facts.gateway_python:
+            raise ValueError('This app requires Python 3.9 or later on the gateway.')
+        answers=service.settings({})
+        note(service.card.description,tone='muted')
+        for advanced in (False,True):
+            questions=[q for q in service.questions if q.advanced==advanced]
+            if not questions:continue
+            if advanced:
+                if choice('Settings',['Use recommended settings','Advanced options'])==1:break
+                app_heading(apps,service.card.key,advanced=True,registry=registry)
+            for q in questions:
+                ids,labels=zip(*q.choices)
+                answers[q.key]=ids[choice(q.title,labels,ids.index(q.default)+1)-1]
+        return cls(service,service.settings(answers))
+
+    def show(self):
+        for q in self.service.questions:
+            detail(q.title,dict(q.choices)[self.answers[q.key]])
+        note('Offline local service. Updated with the manager.',tone='muted')
+
+
+# Network integrations have their own dialogs. Local services share the form above.
+STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep}
+
+
+@dataclass
+class Setup:
+    """One result per selected application. Collecting answers never logs in or installs."""
+    apps: str
+    registry: Registry
+    steps: dict = field(default_factory=dict)
+
+    @property
+    def local_options(self):
+        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local}
+        return ['--app-settings',json.dumps(settings,separators=(',',':'))] if settings else []
+
+    @property
+    def options(self):
+        return (self.steps['adguard'].options if 'adguard' in self.steps else []) + self.local_options
+
+    @property
+    def scopes(self):
+        return self.steps['adguard'].scopes if 'adguard' in self.steps else []
+
+    @property
+    def link_name(self):
+        return self.steps['tailscale'].link_name if 'tailscale' in self.steps else ''
+
+    @property
+    def advanced(self):
+        return self.steps['tailscale'].advanced if 'tailscale' in self.steps else None
+
+    def summary(self, *, updates=True, preview=False):
+        heading('Review your selection', 'PREVIEW' if preview else 'BEFORE INSTALLATION')
+        for key,step in self.steps.items():
+            note(self.registry.labels[key],tone='title')
+            step.show()
+        print()
+        note('WAN, gateway DNS and DHCP stay unchanged.')
+        if updates and vendor_updates(self.apps,self.registry):
+            note('Automatic stable updates every 24 hours.',tone='muted')
+        if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
+        return ask('Type INSTALL to continue')=='INSTALL'
+
+    def link(self, run, facts):
+        if not self.link_name:return
+        app_heading(self.apps,'tailscale',registry=self.registry)
+        self.steps['tailscale'].link(run,facts)
+
+
+def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False):
+    """The router, the SSH client and the local preview share the same sequence."""
+    plan=Setup(apps,registry)
+    for position,key in enumerate(registry.members(apps)):
+        if position or not first_heading:app_heading(apps,key,registry=registry)
+        if key in registry.local:
+            step=LocalStep.collect(registry.local[key],apps,facts,registry)
+        else:
+            step=STEPS[key].collect(apps,facts,host,registry)
+        if step is None:
+            note('Installation canceled. No changes were made.')
+            return None
+        plan.steps[key]=step
+    return plan
+
+
+def preview_setup(three=False):
+    brand('PREVIEW',preview=True)
+    registry=Registry((SAMPLE_SERVICE,)) if three else REGISTRY
+    apps=catalog(registry)
+    if apps is None:
+        note('Preview complete. No changes were made.')
+        return
+    demo=ucg.Facts('arm64',{'10.73.0.1/24':['br0'],'10.73.10.1/24':['br10']},set(),False,
+                   apps=apps,peer='10.73.0.2',
+                   zones={'br0':'UBIOS_LAN_LOCAL_USER','br10':'UBIOS_CUSTOM1_LOCAL_USER'},
+                   neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
+    note('Sample networks and devices. Press Enter to accept the option in brackets.',tone='muted')
+    plan=configure(apps,demo,'10.73.0.1',registry=registry)
+    if plan and plan.summary(preview=True):
+        note('On the gateway, downloads and checks would start now.')
+        if plan.link_name:note('Tailscale would ask you to approve a private link.')
+    note('Preview complete. No changes were made.')
+
+
+def tailscale(run,facts,host,existing=False):
+    initial=initial_node()
+    if existing and not facts.ts_options:
+        print('Update the gateway installer and check Python 3 before configuring Tailscale.')
+        return
+    info=run('ts-info') if existing else initial
+    if existing:ts_summary(info)
+    if info['state']=='NeedsLogin':
+        choices=['Leave unlinked','Link now without advertising routes or allowing incoming connections']
+        if facts.gateway_python:choices.append('Link and choose advanced options')
+        else:print('Advanced options require Python 3.9 or later on the gateway.')
+        mode=choice('Tailscale',choices)
+        if mode==2:ts_login(run,node_name('unifi-gateway'))
+        elif mode==3:ts_advanced(run,facts,host,initial,True)
+        return
+    if info['state']=='Stopped':
+        if info['protected'] and yn('Resume Tailscale with these settings?'):
+            if info['exit_node'] or info['subnets']:
+                if ask('Type ADVERTISE to resume sharing routes')!='ADVERTISE':return
+            run('ts-resume')
+        return
+    if info['state']!='Running':
+        print('Wait for the node to connect and check https://login.tailscale.com/admin/machines.')
+        return
+    mode=choice('Node settings',['Keep current settings','Change name, incoming connections, subnets or exit node',
+                                        'Withdraw all routes and block incoming connections','Pause without unlinking this node'])
+    if mode==4:
+        if ask('Type PAUSE to disconnect this Tailscale node')=='PAUSE':run('ts-pause')
+    elif mode==3:
+        if ask('Type REMOVE to withdraw routes and block incoming connections')=='REMOVE':run('routes')
+    elif mode==2:
+        if not info['protected']:raise ValueError('External node preferences require manual review.')
+        ts_advanced(run,facts,host,info,False)
+
+
+def remote_dns(run):
+    note('Only for Tailscale clients querying port 53 on the gateway management IP.')
+    note('Check the subnet in Tailscale first. Tailnet and UniFi DNS settings stay unchanged.')
+    choice_id=choice('Tailscale DNS with AdGuard',[
+        'Check status','Enable filtering over Tailscale','Remove this filter','Back without saving'])
+    if choice_id==4:return
+    if choice_id==1:
+        run('tsdns-status')
+        return
+    note('Tailscale may restart briefly. Run this from the LAN.',tone='gold')
+    if choice_id==2:
+        print('The advertised subnet and process group will be checked. Only DNS from that process to the gateway is redirected.')
+    word='FILTER' if choice_id==2 else 'REMOVE'
+    if ask('To confirm, type '+word)==word:
+        run('tsdns-on' if choice_id==2 else 'tsdns-off')
+
+def available_apps(facts, registry=None):
+    """Offer one compatible addition, independent of the installed profile."""
+    registry = registry or REGISTRY
+    if facts.custom or not facts.gateway_python or not facts.can_add:
+        return []
+    installed = registry.members(facts.apps)
+    choices = []
+    for key in registry.keys:
+        if key in installed:
+            continue
+        try:
+            registry.encode((*installed,key))
+            registry.encode((key,))
+        except ValueError:
+            continue
+        choices.append(key)
+    return choices
+
+
+def choose_addition(facts):
+    apps = available_apps(facts)
+    if not apps:
+        raise ValueError('No additional apps are available.')
+    if len(apps) == 1:
+        return apps[0]
+    index = choice('Install one more app',[REGISTRY.labels[k] for k in apps]+['Back'])
+    return apps[index-1] if index <= len(apps) else None
+
+
+def maintenance_choice(facts,offline,can_activate):
+    """Return one menu selection. Rendering it never invokes a service."""
+    print()
+    note('Existing installation of '+REGISTRY.label(facts.apps)+'.',tone='green')
+    menu=[('Status and diagnostics','status',''),('Repair after a reboot or update','repair','REPAIR')]
+    if not facts.custom:
+        if not offline:menu.append(('Update and keep selected apps and data','update','UPDATE'))
+        menu.extend([('Roll back to the previous version','rollback','ROLLBACK'),
+                     ('Uninstall and keep data','uninstall','UNINSTALL')])
+        if REGISTRY.has(facts.apps,'adguard'):menu.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
+    if REGISTRY.has(facts.apps,'tailscale'):menu.append(('Tailscale settings','ts',''))
+    if not facts.custom and can_activate and REGISTRY.has(facts.apps,'adguard'):menu.append(('Enable DNS for configured networks','activate',''))
+    if not facts.custom and facts.updates and vendor_updates(facts.apps):menu.append(('Update apps and choose frequency','apps',''))
+    if not facts.custom and REGISTRY.has(facts.apps,'adguard','tailscale') and facts.tsdns:
+        menu.append(('Tailscale DNS with AdGuard','tsdns',''))
+    if offline:note('Use the installer for the new version to update the manager.',tone='muted')
+    if REGISTRY.has(facts.apps,'adguard') and facts.panel_access:
+        menu.append(('AdGuard dashboard access','panel-access',''))
+    available=available_apps(facts)
+    if available:
+        label = 'Install '+REGISTRY.labels[available[0]] if len(available)==1 else 'Install another app'
+        menu.insert(1,(label,'add',''))
+    menu.append(('Exit','exit',''))
+    sections = {1:'MANAGER'}
+    for idx,(_,action,_) in enumerate(menu,1):
+        if action in ('dns-off','ts','activate','apps','tsdns','panel-access'):
+            sections[idx]='APPS AND NETWORK'
+            break
+    return menu[choice('What would you like to do?',[m[0] for m in menu],sections=sections)-1]
+
+
+def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
+    label,act,word=maintenance_choice(facts,offline,bool(dns_setup))
+    if act=='exit':return
+    if act=='add':return 'add'
+    if act=='panel-access':return change_panel(ssh,facts)
+    if act=='activate':return dns_setup()
+    if act=='tsdns':
+        remote_dns(run)
+        ensure_link(facts,run('doctor'))
+        return
+    if act=='apps':
+        selected=choice('Installed app updates',
+            ['Check for updates without installing','Install stable updates now','Automatic every 24 hours','Manual only','Back without saving'])
+        if selected==5:return
+        if selected==2 and ask('Service may pause briefly. Type UPDATE to continue')!='UPDATE':return
+        run(('updates-check','updates-apply','updates-on','updates-off')[selected-1])
+        if selected==2:
+            run('status')
+            ensure_link(facts,run('doctor'))
+        return
+    if act=='ts':
+        tailscale(run,facts,host,True)
+        ensure_link(facts,run('doctor'))
+        return
+    if act in ('update','repair','rollback'):
+        note('Services may restart. Use a local console and wait for the operation to finish.',tone='gold')
+    if act in ('uninstall','dns-off','rollback'):
+        note('Check client backup DNS first. Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
+    if word and ask(f'{label}. To confirm, type {word}')!=word:return
+    run(act)
+    if act not in ('status','uninstall'):
+        run('status')
+        ensure_link(facts,run('doctor'))
+
+@ucg.interactive(brief=True)
+def wizard(host,port,apps,ssh):
+    def run(*args):
+        if args==('status',):return wizard_status(ssh)
+        return ucg.main(['--host',host,'--ssh-port',port,'--apps',apps or 'adguard',*args],connection=ssh)
+    facts=run('doctor')
+    adding=facts.existing
+    if adding:
+        apps=facts.apps
+        if maintenance(ssh,run,facts,host)!='add':return
+        apps=choose_addition(facts)
+        if not apps:return
+        note('Keeping '+REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
+    elif apps is None:
+        apps=catalog()
+        if apps is None:return
+        facts=run('doctor')
+        if facts.existing:raise ValueError('Installation changed. Reopen the menu.')
+    plan=configure(apps,facts,host)
+    if plan is None:return
+    opts,scopes=plan.options,plan.scopes
+    run('plan',*opts)
+    if not plan.summary(updates=facts.gateway_python and not adding):
+        print('Canceled before installation.')
+        return
+    stage(1,'Download, verify and test in isolation')
+    run('trial',*plan.local_options,*(['--repeat'] if adding else []))
+    stage(2,'Install and verify services')
+    password=secrets.token_urlsafe(21) if REGISTRY.has(apps,'adguard') else None
+    try:
+        ucg.generated_password=password
+        run('add' if adding else 'install',*opts)
+    finally:
+        ucg.generated_password=None
+    if password:
+        heading('New AdGuard Home account · admin')
+        detail('Password',password)
+        note('Save this password now. It appears only once.',tone='gold')
+    wizard_status(ssh,preparing=True)
+    ensure_link(facts,run('doctor'))
+    stage(3,'Updates and network settings')
+    if not adding and facts.gateway_python and vendor_updates(apps):run('updates-on')
+    if REGISTRY.has(apps,'adguard'):
+        heading('AdGuard Home','DASHBOARD CHECK')
+        verify_https(ssh,host)
+        if scopes:enable_dns(ssh,host,scopes,facts,lambda:run('doctor'))
+    if REGISTRY.has(apps,'tailscale'):
+        plan.link(run,facts)
+        ensure_link(facts,run('doctor'))
+    note('Installation verified. Run this wizard again for maintenance.',tone='green')
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        if args in (['--demo-wizard'],['--demo-wizard','3']):
+            return preview_setup(len(args)>1)
+        if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale']):
+            brand('PREVIEW',preview=True)
+            profile=args[1] if len(args)>1 else 'both'
+            demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,panel_access=True,can_add=True)
+            label,_,_=maintenance_choice(demo,offline=True,can_activate=False)
+            detail('Option',label)
+            note('Preview complete. No changes were made.')
+            return
+        if args == ['--demo-panel']:
+            brand('PREVIEW',preview=True)
+            note('Sample networks and devices. Try ? followed by 1,E3.')
+            demo = ucg.Facts('arm64', {'10.73.0.1/24':['br0'], '10.73.10.1/24':['br10']}, set(), True,
+                zones={'br0':'UBIOS_LAN_LOCAL_USER', 'br10':'UBIOS_CUSTOM1_LOCAL_USER'},
+                neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
+            panel_prompt(demo,ucg.lan('10.73.0.1/24'),current='10.73.0.2/32')
+            note('Preview complete. No changes were made.')
+            return
+        if args in (['--demo'],['--demo','20']):
+            return preview_catalog(len(args)>1)
+        if args in (['--help'],['-h']):
+            print('Usage · setup.sh [--demo [20] | --demo-wizard [3] | --demo-panel | --demo-menu [adguard|tailscale]]')
+            print('Use --demo-wizard to try the full setup without installing anything.')
+            print('Use --demo-menu to choose a maintenance action without running it.')
+            print('Use --demo-panel to try dashboard access settings with sample devices and networks.')
+            print('Run without options to start setup. --demo previews the selector without contacting the router.')
+            print('Use --demo 20 to try a catalog of 20 apps.')
+            return
+        raise ValueError('Unknown option. Use --demo or --demo 20 to try the selector without installing.')
+    os.umask(0o077)
+    brand('FROM YOUR COMPUTER')
+    print('Back up UniFi and keep local access and an alternative DNS resolver. Console SSH is required.')
+    for tool in ('ssh','curl'):
+        if not shutil.which(tool): raise ValueError('Missing '+tool)
+    host,port=endpoint(ask('Gateway IP (optional SSH port, e.g. 192.168.1.1:2222)',suggest()))
+    note('An existing installation opens the maintenance menu.')
+    with session(host,port) as ssh:
+        wizard(host,port,None,ssh)
+
+if __name__=='__main__':
+    try: main()
+    except (KeyboardInterrupt,EOFError):
+        sys.exit('\nOperation interrupted. If you already confirmed, run the wizard again to check status.')
+    except sp.CalledProcessError as e:
+        if e.returncode==255:sys.exit('SSH connection failed. Check the IP, port, host fingerprint and console access.')
+        sys.exit('Setup stopped. Check the last message. If installation started, reopen the wizard and choose Status or Repair.')
+    except (OSError,ValueError,RuntimeError,sp.SubprocessError,ucg.tarfile.TarError,http.client.HTTPException) as e:
+        sys.exit(ink(f'Setup stopped · {e}','error',stream=sys.stderr))

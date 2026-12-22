@@ -1,4 +1,4 @@
-"""Pruebas de Tailscale y de la escucha compartida sin usar ninguna cuenta."""
+"""Test Tailscale and the shared listener without using an account."""
 import contextlib
 import io
 import ipaddress as ip
@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock,call,patch
-import instalar as w
+import wizard as w
 import ucg
 from gateway import lan,ts_options as ts
 
@@ -81,12 +81,12 @@ class Settings(unittest.TestCase):
         run.assert_called_once_with('login','--hostname','edge')
     def test_multi_selection(self):
         run=Mock()
-        with patch('builtins.input',side_effect=['3','edge','2','2','2,1','2','ANUNCIAR']):
+        with patch('builtins.input',side_effect=['3','edge','2','2','2,1','2','ADVERTISE']):
             w.tailscale(run,facts(),HOST)
         self.assertEqual(run.call_args_list,[call('login','--hostname','edge'),
             call('ts-options','--hostname','edge','--allow-incoming','--exit-node','--subnet','172.30.0.16/28','--subnet','10.24.0.0/23')])
     def test_exit_only_and_no_route(self):
-        for flag,confirm,extra in [('1','APLICAR',[]),('2','ANUNCIAR',['--exit-node'])]:
+        for flag,confirm,extra in [('1','APPLY',[]),('2','ADVERTISE',['--exit-node'])]:
             run=Mock()
             with patch('builtins.input',side_effect=['3','edge','2','1',flag,confirm]):
                 w.tailscale(run,facts(),HOST)
@@ -97,21 +97,21 @@ class Settings(unittest.TestCase):
         with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=['3','edge','2','2','1','2','NO']):
             w.tailscale(run,facts(),HOST)
         text=output.getvalue()
-        self.assertIn('opciones por confirmar · edge',text)
-        self.assertIn('apruebes el enlace',text)
-        self.assertNotIn('Tailscale · conectado',text)
+        self.assertIn('settings unconfirmed · edge',text)
+        self.assertIn('approve the Tailscale link',text)
+        self.assertNotIn('Tailscale · connected',text)
         run.assert_not_called()
 
     def test_existing_state_is_distinct_from_edited_options(self):
         run=Mock(return_value=current())
         output=io.StringIO()
-        with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=['2','nuevo','1','NO']):
+        with contextlib.redirect_stdout(output), patch('builtins.input',side_effect=['2','new','1','NO']):
             w.tailscale(run,facts(),HOST,True)
         text=output.getvalue()
-        self.assertIn('Tailscale · conectado · gateway',text)
-        self.assertIn('opciones por confirmar · nuevo',text)
-        self.assertNotIn('conectado · nuevo',text)
-        self.assertNotIn('apruebes el enlace',text)
+        self.assertIn('Tailscale · connected · gateway',text)
+        self.assertIn('settings unconfirmed · new',text)
+        self.assertNotIn('connected · new',text)
+        self.assertNotIn('approve the Tailscale link',text)
         run.assert_called_once_with('ts-info')
 
     def test_cancel_before_login(self):
@@ -121,7 +121,7 @@ class Settings(unittest.TestCase):
         run.assert_not_called()
     def test_confirm_new_name_only(self):
         run=Mock(return_value=current())
-        with patch('builtins.input',side_effect=['2','edge','1','APLICAR']):
+        with patch('builtins.input',side_effect=['2','edge','1','APPLY']):
             w.tailscale(run,facts(),HOST,True)
         self.assertEqual(run.call_args_list,[call('ts-info'),call('ts-options','--hostname','edge')])
     def test_old_routes_need_confirmation(self):
@@ -158,7 +158,7 @@ class Settings(unittest.TestCase):
     def test_failed_resume_undoes_partial_connection(self):
         with patch.object(ts,'info',return_value=current(state='Stopped')),patch.object(ts,'wait') as wait,\
                 patch.object(ts,'ts',side_effect=['',ValueError('set'), '']) as go:
-            with self.assertRaisesRegex(ValueError,'sigue en pausa'):ts.change('ts-resume')
+            with self.assertRaisesRegex(ValueError,'remains paused'):ts.change('ts-resume')
             go.assert_called_with('down')
             wait.assert_called_once_with({'state':'Stopped'})
     def test_no_relogin_on_change(self):
@@ -168,12 +168,12 @@ class Settings(unittest.TestCase):
             wait.assert_called_once_with(current(incoming=True))
     def test_recover_if_not_confirmed(self):
         with patch.object(ts,'info',return_value=current()),patch.object(ts,'wait',side_effect=[ValueError(),None]),patch.object(ts,'ts') as go:
-            with self.assertRaisesRegex(ValueError,'restaurado'):ts.change('ts-options','','false','true','')
+            with self.assertRaisesRegex(ValueError,'restored'):ts.change('ts-options','','false','true','')
             self.assertEqual(go.call_count,2)
             self.assertIn('--shields-up=true',go.call_args.args)
     def test_pause_when_restore_fails(self):
         with patch.object(ts,'info',return_value=current()),patch.object(ts,'wait',side_effect=ValueError()),patch.object(ts,'ts') as go:
-            with self.assertRaisesRegex(ValueError,'pausado'):ts.change('ts-options','','false','true','')
+            with self.assertRaisesRegex(ValueError,'paused'):ts.change('ts-options','','false','true','')
             go.assert_called_with('down')
     def test_never_set_if_disconnected(self):
         for old in [current(protected=False),current(state='NeedsLogin'),current(state='Stopped')]:
@@ -195,17 +195,17 @@ class DNSRateReport(unittest.TestCase):
     def test_shared_rate_safe_output(self):
         y = 'users:\n  - password: do-not-show\ndns:\n  port: 11053\n  ratelimit: 50\n  ratelimit_subnet_len_ipv4: 24\n'
         r = lan.rate_summary(y)
-        self.assertIn('comparte 50',r)
+        self.assertIn('shares 50',r)
         self.assertIn('/24',r)
         self.assertNotIn('do-not-show',r)
 
     def test_pretty_and_json(self):
         obj = {"dns":{"ratelimit":50,"ratelimit_subnet_len_ipv4":32}}
         r = lan.rate_summary(json.dumps(obj))
-        self.assertIn('para cada IPv4',r)
+        self.assertIn('per IPv4 address',r)
         self.assertEqual(r,lan.rate_summary("dns:\n    ratelimit_subnet_len_ipv4: 32\n    ratelimit: 50\n"))
         obj['dns']['ratelimit']=0
-        self.assertIn('desactivado',lan.rate_summary(json.dumps(obj)))
+        self.assertIn('disabled',lan.rate_summary(json.dumps(obj)))
 
     def test_refuse_unclear_or_invalid_layout(self):
         for y in ('dns:\n  ratelimit: 2\n','{}','{not json',

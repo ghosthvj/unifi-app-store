@@ -1,4 +1,4 @@
-"""Ejecuta la selección de versión en directorios temporales sin usar un gateway."""
+"""Exercise version selection in temporary directories without a gateway."""
 import os
 from pathlib import Path
 import subprocess as sp
@@ -125,7 +125,7 @@ mv() { [[ $1 == -Tf ]] || exit 13; "$PY" -IBc 'import sys,os;os.replace(*sys.arg
         self.assertEqual(os.readlink(self.current),self.old)
 
     def test_incomplete_move_is_detected(self):
-        self.assertIn('versión activa',self.switch(self.new,fail=True,wrong_move=True).stderr)
+        self.assertIn('Active release',self.switch(self.new,fail=True,wrong_move=True).stderr)
         self.assertEqual(os.readlink(self.current),self.old)
         self.switch(self.old)
         self.assertFalse(self.slot.is_symlink())

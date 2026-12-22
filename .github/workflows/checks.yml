@@ -1,0 +1,106 @@
+name: Installer checks
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  release:
+    types: [published, edited, released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+
+jobs:
+  compatibility:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Python 3.9 · minimum version
+            os: ubuntu-22.04
+            python: '3.9'
+          - name: Linux · ARM64
+            os: ubuntu-24.04-arm
+            python: '3.12'
+          - name: Linux · x86-64
+            os: ubuntu-24.04
+            python: '3.14'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Wizard, catalog, settings, updates and recovery
+        run: python3 -EB -m unittest discover -s tests -v
+      - name: HTTPS dashboard · six clients on three isolated networks
+        if: "!cancelled() && matrix.python != '3.9'"
+        run: sudo -n unshare --net --pid --fork --mount-proc /usr/bin/python3 -IB tests/linux_panel.py
+      - name: AdGuard and Tailscale · individually and together, offline without accounts
+        if: "!cancelled() && matrix.python != '3.9'"
+        run: python3 -IB ci/services.py
+      - name: Third app · permissions, restart and recovery
+        if: "!cancelled() && matrix.python != '3.9'"
+        run: python3 -IB ci/local.py
+
+  mac:
+    name: macOS · wizard and menu
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -EB -m unittest discover -s tests -v
+
+  distribution:
+    name: ZIP, changelog and release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    needs: [compatibility, mac]
+    if: "!cancelled()"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Changelog, version, links and screenshots
+        run: |
+          tag=""
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          python3 -IB ci/verify.py source --tag "$tag"
+      - name: Reject incorrect versions, notes and assets
+        run: |
+          python3 -IB -m unittest discover -s ci -v
+          node --test channel/test.mjs
+      - name: Build the ZIP and repeat tests on the extracted copy
+        run: |
+          python3 -IB tools/build_package.py
+          python3 -IB ci/verify.py package
+      - name: Check both GitHub assets and the published release notes
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB ci/verify.py release --tag "$GITHUB_REF_NAME"
+      - name: Keep the ZIP, checksum and release notes for seven days
+        if: needs.compatibility.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && github.event_name != 'pull_request' && github.event_name != 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            dist/UniFi-App-Store-*.zip
+            dist/UniFi-App-Store-*.zip.sha256
+            dist/notes.md
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

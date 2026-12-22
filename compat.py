@@ -1,4 +1,4 @@
-"""Reglas de compatibilidad y artefactos fijados. No realiza operaciones remotas."""
+"""Compatibility rules and pinned artifacts. No remote operations."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -25,8 +25,8 @@ class App:
 # The wizard starts with no selection. Profile names are stable CLI aliases.
 # Adding a checkbox must never silently expand an installed profile.
 BUILTINS = (
-    App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Filtra anuncios y gestiona los nombres de tu red.'),
-    App('tailscale', 'Tailscale', 'VPN', TS, 'Entra en tu red desde fuera con tu cuenta de Tailscale.'),
+    App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Block ads and manage local DNS records.'),
+    App('tailscale', 'Tailscale', 'VPN', TS, 'Connect to your home network remotely using Tailscale.'),
 )
 BUNDLES = {'both': ('adguard', 'tailscale')}
 DEFAULT_PROFILE = 'both'
@@ -36,39 +36,39 @@ def profiles(catalog=BUILTINS, bundles=BUNDLES):
     """Build the public profile labels, keeping old CLI aliases stable."""
     entries = {item.key: item for item in catalog}
     if not entries or len(entries) != len(catalog) or set(bundles) & set(entries):
-        raise ValueError('Catálogo vacío o con claves repetidas.')
+        raise ValueError('The catalog is empty or contains duplicate keys.')
     keys = [*bundles, *entries]
     if not all(re.fullmatch(r'[a-z][a-z0-9_-]{0,40}', name) for name in keys):
-        raise ValueError('Nombre interno de aplicación no válido.')
+        raise ValueError('Invalid internal app name.')
     if len({item.name.casefold() for item in catalog}) != len(catalog):
-        raise ValueError('Hay dos aplicaciones con el mismo nombre.')
+        raise ValueError('Two apps have the same name.')
     output, grouped = {}, set()
     for key, members in bundles.items():
         group = frozenset(members)
         if (len(group) < 2 or len(group) != len(members) or
                 group in grouped or not group.issubset(entries)):
-            raise ValueError('Selección de aplicaciones incompatible.')
+            raise ValueError('Incompatible app selection.')
         grouped.add(group)
         titles = [entries[member].name for member in members]
-        output[key] = ', '.join(titles[:-1]) + ' y ' + titles[-1]
+        output[key] = ', '.join(titles[:-1]) + ' and ' + titles[-1]
     output.update((app.key, app.name) for app in catalog)
     # Resolve each CLI key, name and number to exactly one profile. Pager keys
     # are reserved even when the catalog fits in a single screen.
     aliases = {key: key for key in keys}
     if any(app.name.isdecimal() for app in catalog):
-        raise ValueError('Nombre de aplicación reservado.')
+        raise ValueError('Reserved app name.')
     for app in catalog:
         for field in (app.name, app.version, app.category, app.description):
             if (not isinstance(field, str) or not field or field.strip()!=field
                     or not field.isprintable()):
-                raise ValueError('Texto de aplicación no válido.')
+                raise ValueError('Invalid app text.')
         if ',' in app.name or app.name.startswith('/'):
-            raise ValueError('Nombre de aplicación reservado.')
+            raise ValueError('Reserved app name.')
     for key, label in output.items():
         name = label.casefold()
         if (aliases.setdefault(name, key) != key or
-                {key, name} & {'n', 'p', 'q', 'salir', '*'}):
-            raise ValueError('Alias del catálogo repetido o reservado.')
+                {key, name} & {'n', 'p', 'q', 'quit', '*'}):
+            raise ValueError('Duplicate or reserved catalog alias.')
     return output
 
 
@@ -89,7 +89,7 @@ class Question:
                 or not all(re.fullmatch('[a-z0-9_-]{1,40}', k) for k, _ in self.choices)
                 or not all(t.isprintable() and t.strip() == t and t
                            for t in (self.title, *(v for _, v in self.choices)))):
-            raise ValueError('Pregunta de aplicación no válida.')
+            raise ValueError('Invalid app question.')
 
 
 @dataclass(frozen=True)
@@ -105,15 +105,15 @@ class LocalService:
                 or not re.fullmatch(r'(?:0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]{0,3})){2}', self.card.version)
                 or len(self.questions) > 20
                 or len({q.key for q in self.questions}) != len(self.questions)):
-            raise ValueError('Versión o preguntas no válidas para '+self.card.key+'.')
+            raise ValueError('Invalid version or questions for '+self.card.key+'.')
 
     def source(self, root):
         path = root / 'apps' / (self.card.key+'.py')
         if (not path.is_file() or path.resolve() != path or path.stat().st_size > 256*1024):
-            raise ValueError('Archivo de aplicación ausente o no válido · '+self.card.key)
+            raise ValueError('Missing or invalid app file · '+self.card.key)
         body = path.read_bytes()
         if not body.strip():
-            raise ValueError('Aplicación vacía · '+self.card.key)
+            raise ValueError('Empty app · '+self.card.key)
         compile(body, str(path), 'exec', dont_inherit=True)
         return body
 
@@ -122,7 +122,7 @@ class LocalService:
         if (not isinstance(answers, dict) or answers.keys() - fields.keys()
                 or any(not isinstance(v, str) or v not in dict(fields[k].choices)
                        for k, v in answers.items())):
-            raise ValueError('Ajustes no válidos para '+self.card.name+'.')
+            raise ValueError('Invalid settings for '+self.card.name+'.')
         return {k: answers.get(k, q.default) for k, q in fields.items()}
 
 
@@ -138,22 +138,22 @@ class Registry:
             refs = (*service.requires, *service.conflicts)
             if (key in refs or len(set(refs)) != len(refs)
                     or not set(refs).issubset(self.keys)):
-                raise ValueError('Requisitos o incompatibilidades no válidos para '+key+'.')
+                raise ValueError('Invalid requirements or conflicts for '+key+'.')
 
     def encode(self, ids):
         ids = tuple(ids)
         chosen = set(ids)
         if not chosen or len(chosen) != len(ids) or not chosen.issubset(self.keys):
-            raise ValueError('Selección de aplicaciones no válida.')
+            raise ValueError('Invalid app selection.')
         for key, service in self.local.items():
             if key not in chosen:
                 continue
             for other in service.requires:
                 if other not in chosen:
-                    raise ValueError(f'{service.card.name} requiere {self.labels[other]}.')
+                    raise ValueError(f'{service.card.name} requires {self.labels[other]}.')
             for other in service.conflicts:
                 if other in chosen:
-                    raise ValueError(f'{service.card.name} es incompatible con {self.labels[other]}.')
+                    raise ValueError(f'{service.card.name} conflicts with {self.labels[other]}.')
         for alias, members in BUNDLES.items():
             if chosen == set(members):
                 return alias
@@ -162,7 +162,7 @@ class Registry:
     def members(self, profile):
         ids = BUNDLES.get(profile, profile.split('+'))
         if self.encode(ids) != profile:
-            raise ValueError('Selección de aplicaciones no canónica.')
+            raise ValueError('Noncanonical app selection.')
         chosen = set(ids)
         return tuple(k for k in self.keys if k in chosen)
 
@@ -175,14 +175,14 @@ class Registry:
     def settings(self, profile, answers):
         selected = [k for k in self.members(profile) if k in self.local]
         if not isinstance(answers, dict) or answers.keys() - set(selected):
-            raise ValueError('Hay opciones de una aplicación no seleccionada.')
+            raise ValueError('Settings supplied for an unselected app.')
         return {k: self.local[k].settings(answers.get(k, {})) for k in selected}
 
 
-# Inert example used only by --demo-asistente 3 and tests.
+# Inert example used only by --demo-wizard 3 and tests.
 SAMPLE_SERVICE = LocalService(
-    App('resumen', 'Resumen local', 'Ejemplo', '1.0.0', 'Registra la carga del equipo a intervalos.'),
-    (Question('interval', 'Frecuencia del resumen', (('60', 'Cada minuto'), ('300', 'Cada 5 minutos')), '300'),),
+    App('summary', 'Local summary', 'Example', '1.0.0', 'Log system load at regular intervals.'),
+    (Question('interval', 'Summary interval', (('60', 'Every minute'), ('300', 'Every 5 minutes')), '300'),),
 )
 
 # Register reviewed services here. Never infer them from the contents of a directory.
@@ -196,9 +196,9 @@ def checked_profiles(catalog=APPLICATIONS, bundles=BUNDLES):
     labels = profiles(catalog,bundles)
     for key in labels:
         if INSTALL_PROFILES.get(key) != bundles.get(key, (key,)):
-            raise ValueError('Falta el instalador de la selección '+key+'.')
+            raise ValueError('Missing installer for selection '+key+'.')
     if DEFAULT_PROFILE not in labels:
-        raise ValueError('Falta la opción predeterminada del catálogo.')
+        raise ValueError('Missing default catalog option.')
     return labels
 
 
@@ -244,44 +244,44 @@ def check_binary(body, arch, name):
     target = PLATFORMS[arch]
     header = b"\x7fELF" + bytes([2 if target.bits == 64 else 1, 1])
     if len(body) < 52 or not body.startswith(header) or int.from_bytes(body[18:20], "little") != target.machine:
-        raise ValueError(f"{name} no es un ejecutable Linux {arch} compatible")
+        raise ValueError(f"{name} is not a compatible Linux {arch} executable")
 
 
 def lan(value):
     a = ipaddress.IPv4Interface(value)
     if not any(a.network.subnet_of(n) for n in PRIVATE) or a.network.prefixlen > 30:
-        raise ValueError("Se necesita una LAN IPv4 privada con IP y prefijo válidos")
+        raise ValueError("Enter a private IPv4 LAN with a valid address and prefix")
     if a.ip in (a.network.network_address, a.network.broadcast_address):
-        raise ValueError("La IP debe pertenecer al gateway, sin usar la red ni el broadcast")
+        raise ValueError("Enter the gateway IP. Network and broadcast addresses are invalid")
     return a
 
 
 def source(value, address):
     n = ipaddress.IPv4Network(value, strict=True)
     if not n.subnet_of(address.network):
-        raise ValueError("El origen debe pertenecer a la LAN indicada")
+        raise ValueError("The source must belong to the specified LAN")
     if n.prefixlen < 16:
-        raise ValueError("Acota los clientes a una IP o una red /16 o más específica")
+        raise ValueError("Limit access to one IP or a subnet of /16 or smaller")
     if n.prefixlen == 32 and n.network_address in (
         address.ip, address.network.network_address, address.network.broadcast_address
     ):
-        raise ValueError("Elige la IP de un cliente, no la del router, red o broadcast")
+        raise ValueError("Choose a client IP. The router, network and broadcast addresses are invalid")
     return str(n)
 
 
 def advertised(values):
     nets = [ipaddress.IPv4Network(v, strict=True) for v in values]
     if any(n.prefixlen < 16 or not any(n.subnet_of(p) for p in PRIVATE) for n in nets):
-        raise ValueError("Solo se pueden anunciar rutas privadas IPv4 /16 o más específicas")
+        raise ValueError("Only private IPv4 routes with a prefix of /16 or longer can be advertised")
     for i, n in enumerate(nets):
         if any(n.overlaps(other) for other in nets[:i]):
-            raise ValueError("Anuncios duplicados o solapados")
+            raise ValueError("Duplicate or overlapping routes")
     return ",".join(map(str, nets))
 
 
 def port(value):
     if not re.fullmatch(r"[1-9][0-9]{0,4}", str(value)) or not 1024 <= int(value) <= 65535:
-        raise ValueError("El puerto debe estar entre 1024 y 65535")
+        raise ValueError("Port must be between 1024 and 65535")
     return int(value)
 
 
@@ -291,12 +291,12 @@ def choose_ports(requested, busy, panel):
     selected = [port(p) if p is not None else None for p in requested]
     explicit = [p for p in selected if p is not None]
     if len(set(explicit)) != len(explicit):
-        raise ValueError("Los puertos de los servicios deben ser distintos")
+        raise ValueError("Services must use different ports")
     occupied = set(busy)
     if occupied.intersection(explicit):
-        raise ValueError(f"Puerto solicitado ocupado: {sorted(occupied.intersection(explicit))}")
+        raise ValueError(f"Requested ports in use · {sorted(occupied.intersection(explicit))}")
     if not panel and selected[2] is not None:
-        raise ValueError("--panel-port requiere --panel-from")
+        raise ValueError("--panel-port requires --panel-from")
     occupied.update(explicit)
     for i, start in enumerate((1053, 13000, 13443)):
         if selected[i] is None:
@@ -306,7 +306,7 @@ def choose_ports(requested, busy, panel):
                     occupied.add(n)
                     break
             else:
-                raise ValueError("No hay puertos libres en el intervalo automático")
+                raise ValueError("No free ports in the automatic range")
     return tuple(selected)
 
 
@@ -327,6 +327,7 @@ class Facts:
     tsdns: bool = False
     panel_access: bool = False
     neighbours: tuple = ()
+    can_add: bool = False
 
     @classmethod
     def parse(cls, output):
@@ -335,16 +336,16 @@ class Facts:
             return [x.split("=", 1)[1] for x in lines if x.startswith("UCG_" + name + "=")]
         arch = values("ARCH")
         if len(arch) != 1 or arch[0] not in PLATFORMS:
-            raise ValueError("No se pudo determinar la arquitectura del gateway")
+            raise ValueError("Cannot determine the gateway architecture")
         if values("OS") != [OS_VERSION] or values("NETWORK") != [NETWORK_VERSION]:
-            raise ValueError("No se han verificado las dos versiones de UniFi")
+            raise ValueError("Could not verify both UniFi versions")
         if values("EXISTS") not in (["0"], ["1"]) or len(values("BUSY")) != 1:
-            raise ValueError("Diagnóstico incompleto")
+            raise ValueError("Incomplete diagnostics")
         interfaces = {}
         for record in values("LAN"):
             dev, raw = record.split(" ", 1)
             if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", dev):
-                raise ValueError("Interfaz no válida")
+                raise ValueError("Invalid interface")
             try:
                 addr = lan(raw)
             except ValueError:
@@ -352,10 +353,10 @@ class Facts:
             interfaces.setdefault(str(addr), []).append(dev)
         busy = values("BUSY")[0].split()
         if any(not p.isascii() or not p.isdecimal() or not 1 <= int(p) <= 65535 for p in busy):
-            raise ValueError("Inventario de puertos incorrecto")
+            raise ValueError("Invalid port inventory")
         apps=values("APPS") or ["both"]
         if len(apps)!=1:
-            raise ValueError("No se reconoce la selección del gateway")
+            raise ValueError("Unrecognized gateway app selection")
         selected = REGISTRY.members(apps[0])
         peer=(values("PEER") or [""])[0]
         if peer:
@@ -363,30 +364,31 @@ class Facts:
             except ValueError: peer=""
         link=tuple((values("LINK") or [""])[0].split())
         if link and (len(link)!=4 or not all(v in ("yes","unknown") for v in link[:2])):
-            raise ValueError("Comprobación de conectividad incompleta")
+            raise ValueError("Incomplete connectivity check")
         zones={}
         for record in values("ZONE"):
             dev,_,zone=record.partition(" ")
             if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}",dev) or not re.fullmatch(r"UBIOS_(?:LAN|GUEST|CUSTOM[0-9]+)_LOCAL_USER",zone):
-                raise ValueError("No se reconoce la zona local")
+                raise ValueError("Unknown local zone")
             zones[dev]=zone if dev not in zones else None
         return cls(arch[0], interfaces, set(map(int,busy)), values("EXISTS") == ["1"],
                    apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
                    values("PYTHON") in ([],["1"]),values("UPDATES")==["1"],
-                   values("TSDNS")==["1"] and set(BUNDLES["both"]).issubset(selected),values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")))
+                   values("TSDNS")==["1"] and set(BUNDLES["both"]).issubset(selected),values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")),
+                   values("CAN_ADD")==["1"])
 
     def resolve(self, value, host):
         if value == "auto":
             found = [lan(k) for k in self.addresses if lan(k).ip == host]
             if len(found) != 1:
-                raise ValueError("No hay un prefijo LAN único en la IP de gestión. Indica --lan IP/prefijo")
+                raise ValueError("No unique LAN prefix for the management IP. Specify --lan IP/prefix")
             value = found[0]
         if len(self.addresses.get(str(value), [])) != 1:
-            raise ValueError(f"La LAN {value} no está configurada de forma inequívoca en este gateway")
+            raise ValueError(f"LAN {value} is missing or ambiguous on this gateway")
         return value
 
 
 def validate_lans(addresses):
     for i, addr in enumerate(addresses):
         if any(addr.network.overlaps(other.network) for other in addresses[:i]):
-            raise ValueError("Redes LAN duplicadas o solapadas")
+            raise ValueError("Duplicate or overlapping LANs")

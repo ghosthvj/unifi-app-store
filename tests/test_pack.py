@@ -1,10 +1,10 @@
-"""El paquete solo debe contener los archivos explícitos, aunque haya datos locales."""
+"""The package should only include explicitly listed files, even when local data exists."""
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools import crear_paquete as pack
+from tools import build_package as pack
 
 
 class Archive(unittest.TestCase):
@@ -21,7 +21,7 @@ class Archive(unittest.TestCase):
 
     def test_version_drift(self):
         _,files=pack.collect(pack.ROOT)
-        for file in ('ucg.py','install.sh','comando.py','README.md','DISTRIBUCION.md'):
+        for file in ('ucg.py','install.sh','command.py','README.md','DISTRIBUTION.md'):
             with self.subTest(file=file),self.assertRaises(ValueError):
                 pack.version(dict(files,**{file:b'other'}))
 
@@ -38,7 +38,7 @@ class Archive(unittest.TestCase):
         reader=pack.read_source
         def damaged(root,name):
             return b'changed' if name=='helper/ucg-arm' else reader(root,name)
-        with patch.object(pack,'read_source',side_effect=damaged),self.assertRaisesRegex(ValueError,'Huella'):
+        with patch.object(pack,'read_source',side_effect=damaged),self.assertRaisesRegex(ValueError,'Unknown helper checksum'):
             pack.collect(pack.ROOT)
 
     def test_duplicate_release_keeps_original(self):

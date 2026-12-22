@@ -1,41 +1,28 @@
-# UniFi App Store · Guía visual
+# Visual guide
 
-[**Cómo empezar en cuatro pasos**](../README.md#cómo-empezar) · [Instalación con capturas](instalacion.md)
+[Install your first app](installation.md) · [Add another app](maintenance.md#add-another-app) · [Tailscale](tailscale.md) · [Updates](maintenance.md) · [Recovery](recovery.md) · [Security](security.md)
 
-| Quiero… | Guía |
-| --- | --- |
-| Instalar desde la consola del router | [Copiar el comando de GitHub](instalacion.md#1-abre-la-consola-y-pega-la-línea) |
-| Elegir quién usa AdGuard | [Equipos y redes para el DNS](instalacion.md#4-decide-quién-usará-el-dns) · [Acceso al panel](instalacion.md#elige-quién-puede-abrir-el-panel) |
-| Ver si el filtro funciona | [Abrir AdGuard](instalacion.md#8-guarda-la-contraseña-y-abre-el-panel) · [Probar el DNS](instalacion.md#9-prueba-antes-de-cambiar-dhcp) |
-| Acceder desde fuera de casa | [Vincular Tailscale, compartir redes y ofrecer salida](tailscale.md) |
-| Actualizar o cambiar opciones | [Menú de mantenimiento](mantenimiento.md) |
-| Revisar permisos y accesos | [Qué cambia en el router](seguridad.md) |
-| Recuperar el DNS o desinstalar | [Soluciones paso a paso](recuperacion.md) |
+![Choose one app in the English wizard](screenshots/choose.png)
 
-## Probar el asistente sin instalar
+The screenshots show the wizard’s local preview with example addresses. On a gateway, the wizard uses the interfaces and devices it detects. Keep credentials, private links and network details out of screenshots.
 
-En macOS o Linux, con Python 3.9 o posterior, descarga el [ZIP del instalador y su archivo `.sha256`](https://github.com/jcastro/unifi-app-store/releases), [comprueba la suma](../DISTRIBUCION.md#comprobar-el-archivo) y descomprímelo. Desde esa carpeta ejecuta `sh instalar.sh --demo-asistente`. Marca las aplicaciones con **Espacio** y avanza con **Intro**. La opción **3** abre los ajustes avanzados de la aplicación que figura arriba.
+## Try it without a gateway
 
-![Asistente con AdGuard Home como primera aplicación y Tailscale como segunda](capturas/01h-asistente.png)
-
-Para ver el asistente con tres aplicaciones, ejecuta `sh instalar.sh --demo-asistente 3`. [Resumen local](../AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo) sirve de ejemplo y solo aparece en esa demostración.
-
-## Si ya está instalado
-
-Abre Debug o SSH en el router y ejecuta esta línea.
+Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.12), open a terminal in its folder and run
 
 ```sh
-/data/ucg-fiber/current/abrir
+sh setup.sh --demo-wizard
 ```
 
-Pulsa **Intro** para ver **Estado y diagnóstico**.
+Try **1** for AdGuard Home. Run the preview again and choose **2** for Tailscale. The preview stops before downloading or installing anything.
 
-![Casillas de AdGuard Home y Tailscale con las dos aplicaciones seleccionadas](capturas/01d-selector-ambas.png)
+| Preview | Command |
+| --- | --- |
+| Add Tailscale after AdGuard | `sh setup.sh --demo-menu adguard` |
+| Add AdGuard after Tailscale | `sh setup.sh --demo-menu tailscale` |
+| Manage both installed apps | `sh setup.sh --demo-menu` |
+| Select dashboard clients | `sh setup.sh --demo-panel` |
+| Try a third sample app | `sh setup.sh --demo-wizard 3` |
+| Search a larger catalog | `sh setup.sh --demo 20` |
 
-## Cómo leer las capturas
-
-Las [98 capturas](capturas/) usan datos de laboratorio. Algunos ejemplos de diagnóstico y mantenimiento muestran versiones anteriores. Sustituye las IP por las de tu red. En tu equipo, comprueba el acceso a [Site Manager](https://unifi.ui.com/) aunque el ejemplo muestre la nube sin confirmar.
-
-Para grabar un vídeo, puedes mostrar el comando público. Oculta la contraseña, las IP privadas y los enlaces de autorización de Tailscale.
-
-[Compatibilidad](../COMPATIBILIDAD.md) · [Pruebas](../PRUEBAS.md) · [Uso avanzado](../AVANZADO.md)
+Menu previews display your choice and stop. Sample apps are demonstrations and are excluded from the public catalog.

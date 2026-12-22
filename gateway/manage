@@ -18,8 +18,8 @@ UPD=ucgf-updates.service
 TSD=ucgf-tsdns.service
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "· $*"; }
-need() { local i; for i; do command -v "$i" >/dev/null || die "Falta $i"; done; }
-lock() { exec 9>/run/ucg-fiber.lock; flock -n 9 || die 'Otra operación en marcha'; }
+need() { local i; for i; do command -v "$i" >/dev/null || die "Missing $i"; done; }
+lock() { exec 9>/run/ucg-fiber.lock; flock -n 9 || die 'Another operation is in progress'; }
 owned() { [[ -f $1 && ! -L $1 ]] && grep -Fxq "$SIG" "$1"; }
 marked() { [[ -f $D/owner && ! -L $D/owner && ! -L $D && $(cat "$D/owner") == "$SIG" ]]; }
 APPS=both
@@ -34,15 +34,15 @@ parse_apps() {
     EXTRAS=()
     EXTRA_UNITS=()
     [[ $APPS != both ]] || return 0
-    [[ $APPS =~ ^[a-z][a-z0-9_-]*(\+[a-z][a-z0-9_-]*)*$ && $APPS != adguard+tailscale ]] || die 'Selección no válida'
+    [[ $APPS =~ ^[a-z][a-z0-9_-]*(\+[a-z][a-z0-9_-]*)*$ && $APPS != adguard+tailscale ]] || die 'Invalid selection'
     IFS=+ read -r -a ids <<< "$APPS"
     for key in "${ids[@]}"; do
-        [[ $previous < $key ]] || die 'Selección duplicada o desordenada'
+        [[ $previous < $key ]] || die 'Duplicate or out-of-order selection'
         previous=$key
         case "$key" in
             adguard|tailscale) ;;
             *)
-                [[ " ${LOCAL_KEYS[*]} " == *" $key "* ]] || die 'Aplicación no incluida en el gestor'
+                [[ " ${LOCAL_KEYS[*]} " == *" $key "* ]] || die 'App missing from the manager'
                 EXTRAS+=("$key")
                 EXTRA_UNITS+=("ucgf-app-$key.service") ;;
         esac
@@ -52,7 +52,7 @@ load_apps() {
     local file=$1/components
     APPS=both
     if [[ -e $file || -L $file ]]; then
-        [[ -s $file && -f $file && ! -L $file ]] || die 'Selección no válida'
+        [[ -s $file && -f $file && ! -L $file ]] || die 'Invalid selection'
         APPS=$(cat "$file")
     fi
     parse_apps
@@ -69,12 +69,12 @@ PANEL_PORT=13443
 read_ports() {
     local f=$1 n rest
     [[ -e $f || -L $f ]] || return 0
-    [[ -f $f && ! -L $f ]] || die 'Fichero de puertos no válido'
-    [[ $(awk 'END {print NR}' "$f") == 1 ]] || die 'Fichero de puertos no válido'
+    [[ -f $f && ! -L $f ]] || die 'Invalid ports file'
+    [[ $(awk 'END {print NR}' "$f") == 1 ]] || die 'Invalid ports file'
     read -r DNS_PORT HTTP_PORT PANEL_PORT rest < "$f"
-    [[ -z $rest && $DNS_PORT != "$HTTP_PORT" && $DNS_PORT != "$PANEL_PORT" && $HTTP_PORT != "$PANEL_PORT" ]] || die 'Puertos repetidos'
+    [[ -z $rest && $DNS_PORT != "$HTTP_PORT" && $DNS_PORT != "$PANEL_PORT" && $HTTP_PORT != "$PANEL_PORT" ]] || die 'Duplicate ports'
     for n in "$DNS_PORT" "$HTTP_PORT" "$PANEL_PORT"; do
-        if [[ ! $n =~ ^[1-9][0-9]{3,4}$ ]] || (( n < 1024 || n > 65535 )); then die 'Puerto no válido'; fi
+        if [[ ! $n =~ ^[1-9][0-9]{3,4}$ ]] || (( n < 1024 || n > 65535 )); then die 'Invalid port'; fi
     done
 }
 ports() {
@@ -86,9 +86,9 @@ busy() {
 }
 check_ports() {
     local used n
-    used=$(busy) || die 'No se pudieron leer los puertos'
+    used=$(busy) || die 'Could not read ports'
     for n in "$DNS_PORT" "$HTTP_PORT" ${1:+"$PANEL_PORT"}; do
-        [[ " $used" != *" $n "* ]] || die "El puerto $n se ha ocupado. Repite el diagnóstico."
+        [[ " $used" != *" $n "* ]] || die "Port $n is now in use. Run diagnostics again."
     done
 }
 lan_records() {
@@ -104,14 +104,14 @@ lan_records() {
 lan_dev() {
     local dev
     dev=$(lan_records | awk -v a="$1" '$2==a {print $1}')
-    [[ $dev =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || die "La IP $1 no corresponde a una única LAN disponible"
+    [[ $dev =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || die "IP $1 does not match exactly one available LAN"
     printf '%s\n' "$dev"
 }
 check_addresses() {
     local base=$1 addr
     if [[ -s $base/address ]]; then lan_dev "$(cat "$base/address")" >/dev/null; fi
     if [[ -s $base/extra-lans ]]; then
-        [[ -s $base/address ]] || die 'Falta la LAN principal'
+        [[ -s $base/address ]] || die 'Primary LAN missing'
         while read -r addr; do lan_dev "$addr" >/dev/null; done < "$base/extra-lans"
     fi
     if [[ -s $base/panel.conf ]]; then
@@ -120,16 +120,16 @@ check_addresses() {
     fi
 }
 platform() {
-    [[ $EUID = 0 && $(uname -s) = Linux ]] || die 'Se necesita root en un gateway Linux'
+    [[ $EUID = 0 && $(uname -s) = Linux ]] || die 'Root access on a Linux gateway required'
     need bash ss curl systemctl systemd-run timeout od sha256sum tar awk ip flock grep sed df dd tr install cmp findmnt dpkg-query ubnt-device-info
-    [[ -d /data && -d /run/systemd/system ]] || die 'Falta /data o systemd'
+    [[ -d /data && -d /run/systemd/system ]] || die 'Missing /data or systemd'
     local model version net='' pkg info prefix arch options
     arch=$(uname -m)
     case "$arch" in
         aarch64|arm64) ARCH=arm64 ;;
         x86_64|amd64) ARCH=amd64 ;;
         armv7l|armv8l) ARCH=arm ;;
-        *) die "Arquitectura no admitida: $arch" ;;
+        *) die "Unsupported architecture · $arch" ;;
     esac
     model=$(ubnt-device-info model 2>/dev/null || true)
     version=$(ubnt-device-info firmware_detail 2>/dev/null || true)
@@ -137,38 +137,38 @@ platform() {
     prefix=${prefix#UNIFI}
     case "$prefix" in
         CLOUDGATEWAY*|DREAMMACHINE*|DREAMROUTER*|DREAMWALL*|ENTERPRISEFORTRESSGATEWAY*|FORTRESSGATEWAY*|GATEWAY*|EXPRESS|EXPRESS7|UCG*|UDM*|UDR*|UDW*|UXG*|UX|UX7|EFG) ;;
-        *) die "Modelo sin identificación de gateway UniFi ($model)" ;;
+        *) die "Unrecognized UniFi gateway model ($model)" ;;
     esac
-    [[ $version =~ ^6\.0\.19([.-][0-9]+)?$ ]] || die "UniFi OS $version. Esta versión del instalador requiere 6.0.19"
+    [[ $version =~ ^6\.0\.19([.-][0-9]+)?$ ]] || die "UniFi OS $version. This installer requires 6.0.19"
     for pkg in unifi-native unifi unifi-network; do
         info=$(dpkg-query -W -f='${Status} ${Version}\n' "$pkg" 2>/dev/null || true)
         [[ $info == "install ok installed "* || $info == "hold ok installed "* ]] || continue
         info=${info#* installed }
         if [[ ! $info =~ ^([0-9]+:)?11\.1\.61([.-][0-9]+)*$ ]]; then
-            die "Network $info en $pkg. Se requiere 11.1.61"
+            die "Network $info in $pkg. Version 11.1.61 required"
         fi
         net=11.1.61
     done
-    [[ -n $net ]] || die 'No se pudo verificar UniFi Network instalado localmente'
+    [[ -n $net ]] || die 'Could not verify local UniFi Network installation'
     options=$(findmnt -no OPTIONS -T /data)
-    [[ ${1:-} == boot || ( -w /data && ,$options, != *,noexec,* && ,$options, != *,ro,* ) ]] || die '/data no admite escritura y ejecución'
+    [[ ${1:-} == boot || ( -w /data && ,$options, != *,noexec,* && ,$options, != *,ro,* ) ]] || die '/data must allow writes and execution'
     log "$model · Linux $ARCH · UniFi OS $version · Network $net"
 }
 check_units() {
     local name fragment overrides path
-    if [[ -e $D || -L $D ]]; then marked || die "$D preexistente y ajeno"; fi
+    if [[ -e $D || -L $D ]]; then marked || die "Existing $D belongs to another installation"; fi
     for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD" "$TSD" "${EXTRA_UNITS[@]}"; do
         path=$UNITS/$name
         if [[ -e $path || -L $path ]]; then
-            if ! marked || ! owned "$path"; then die "Fichero ajeno: $path"; fi
+            if ! marked || ! owned "$path"; then die "Unmanaged file · $path"; fi
         fi
         fragment=$(systemctl show -p FragmentPath --value "$name" 2>/dev/null || true)
         overrides=$(systemctl show -p DropInPaths --value "$name" 2>/dev/null || true)
-        [[ -z $fragment || $fragment == "$path" ]] || die "Existe otra unidad $name en $fragment"
-        [[ -z $overrides ]] || die "Hay ajustes externos para $name"
+        [[ -z $fragment || $fragment == "$path" ]] || die "Another unit named $name exists at $fragment"
+        [[ -z $overrides ]] || die "External overrides detected for $name"
     done
     if [[ -e $HOOK || -L $HOOK ]]; then
-        if ! marked || ! owned "$HOOK"; then die "Fichero ajeno: $HOOK"; fi
+        if ! marked || ! owned "$HOOK"; then die "Unmanaged file · $HOOK"; fi
     fi
 }
 preflight() {
@@ -176,33 +176,33 @@ preflight() {
     local free ram own pid systemd_version
     if (( ${#EXTRAS[@]} )); then
         systemd_version=$(systemctl --version | awk 'NR==1 {print $2}')
-        [[ $systemd_version =~ ^[0-9]+$ && $systemd_version -ge 247 ]] || die 'Las aplicaciones locales requieren systemd 247 o posterior'
+        [[ $systemd_version =~ ^[0-9]+$ && $systemd_version -ge 247 ]] || die 'Local apps require systemd 247 or later'
         need python3 systemd-run
-        python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Se necesita Python 3.9 o posterior'
+        python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Python 3.9 or later required'
     fi
     free=$(df -Pk /data | awk 'END{print $4}')
     ram=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
-    log "Disponibles $((free / 1024)) MiB en /data y $((ram / 1024)) MiB RAM"
+    log "Available space · $((free / 1024)) MiB in /data and $((ram / 1024)) MiB RAM"
     if (( free < 240*1024 || ram < (360+64*${#EXTRAS[@]})*1024 )); then
-        if [[ ${1:-} == installed ]]; then log 'Pocos recursos. Usa Estado y revisa el consumo antes de actualizar.'
-        else die 'Recursos insuficientes para la operación'; fi
+        if [[ ${1:-} == installed ]]; then log 'Low resources. Check Status and resource use before updating.'
+        else die 'Insufficient resources'; fi
     fi
     check_units
     if has_ts; then
     if systemctl is-active --quiet tailscaled.service || [[ -S /run/tailscale/tailscaled.sock ]]; then
-        die 'Se ha detectado otro Tailscale en el propio gateway'
+        die 'Another Tailscale installation detected on this gateway'
     fi
     own=$(systemctl show -p MainPID --value "$TS" 2>/dev/null || true)
     if command -v pgrep >/dev/null; then
         while read -r pid; do
-            [[ -z $pid || $pid == "$own" ]] || die 'Hay otro proceso tailscaled en ejecución'
+            [[ -z $pid || $pid == "$own" ]] || die 'Another tailscaled process is running'
         done < <(pgrep -x tailscaled || true)
     fi
     fi
     if [[ -d /data/on_boot.d ]] && systemctl is-enabled --quiet udm-boot.service 2>/dev/null; then
-        log 'Recuperación adicional disponible con UniFi Common'
+        log 'Additional recovery available with UniFi Common'
     else
-        log 'Tras actualizar el firmware comprueba status antes de recuperar los servicios'
+        log 'After a firmware update, check status before restoring services'
     fi
 }
 doctor() {
@@ -219,15 +219,18 @@ doctor() {
     else
         printf 'UCG_PYTHON=0\n'
     fi
+    if [[ -f $D/enabled && -f $C/ui/install.sh && ! -e $D/pending && ! -L $D/pending ]]; then
+        printf 'UCG_CAN_ADD=1\n'
+    fi
     if [[ -d $D/site-dns ]]; then printf 'UCG_CUSTOM=1\n'; fi
     printf 'UCG_PEER=%s\n' "${SSH_CONNECTION%% *}"
     if [[ -s $D/panel.conf && -f $C/ui/panel_access.py ]]; then printf 'UCG_PANEL_ACCESS=1\n'; fi
     connectivity
-    if marked; then log 'Instalación existente. Usa status, update o repair.'; fi
+    if marked; then log 'Existing installation. Use status, update or repair.'; fi
     used=$(busy)
     printf 'UCG_ARCH=%s\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\nUCG_EXISTS=%s\nUCG_BUSY=%s\n' "$ARCH" "$exists" "$used"
     panel_networks
-    if has_ag; then
+    if has_ag || [[ $exists == 1 ]]; then
         ip -4 neigh show 2>/dev/null | awk '$2=="dev" && $4=="lladdr" && $NF~/^(REACHABLE|STALE|DELAY|PROBE|PERMANENT)$/ {print "UCG_PANEL_CLIENT="$3" "$1}' || true
     fi
 }
@@ -276,13 +279,13 @@ ts_policy() {
         ts set "${prefs[@]}"
         return
     done
-    die 'No se pudo aplicar la configuración inicial de Tailscale'
+    die 'Could not apply initial Tailscale settings'
 }
 check() {
     if [[ $TEST = 1 ]]; then
         local pid
         pid=$(systemctl show -p MainPID --value "$AG")
-        [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'AdGuard no está activo'
+        [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'AdGuard is not running'
         nsenter -t "$pid" -n -- "$C/manage" isolated-check "$SOCK"
         return
     fi
@@ -294,7 +297,7 @@ check() {
             local unit
             for unit in "${ACTIVE[@]}"; do
                 if [[ $(systemctl show -p Result --value "$unit") == exec-condition ]]; then
-                    echo "La comprobación de inicio impide arrancar $unit. Revisa la versión y el registro de la unidad." >&2
+                    echo "Startup check prevented $unit from starting. Check the version and unit log." >&2
                     return 1
                 fi
             done
@@ -313,17 +316,17 @@ check() {
         fi
         if [[ $ok == yes ]]; then
             if has_ag && [[ $C == "$D/current" && -f $D/panel.conf ]]; then
-                systemctl is-active --quiet "$WEB.socket" || { echo 'Panel HTTPS inactivo' >&2; return 1; }
-                if systemctl is-failed --quiet "$WEB.service"; then echo 'Error del panel HTTPS' >&2; return 1; fi
+                systemctl is-active --quiet "$WEB.socket" || { echo 'HTTPS dashboard inactive' >&2; return 1; }
+                if systemctl is-failed --quiet "$WEB.service"; then echo 'HTTPS dashboard error' >&2; return 1; fi
             fi
-            if has_ag; then log "AdGuard Home · bloqueo UDP y TCP verificado · panel privado HTTP 401"; fi
+            if has_ag; then log "AdGuard Home · DNS blocking verified over UDP and TCP · private dashboard HTTP 401"; fi
             if has_ts; then log "Tailscale · $backend"; fi
             if has_ag && [[ $C == "$D/current" && ( -f $D/scope || -f $D/lan.json ) ]]; then wait_rules || return 1; fi
             return 0
         fi
         sleep 1
     done
-    echo "Fallo de prueba ($APPS) · panel $http · Tailscale $backend. Revisa journalctl." >&2
+    echo "Check failed ($APPS) · dashboard $http · Tailscale $backend. Check journalctl." >&2
     return 1
 }
 connectivity() {
@@ -336,13 +339,13 @@ connectivity() {
 }
 
 show() {
-    marked || die 'No instalado'
+    marked || die 'Not installed'
     cat "$C/versions"
     if has_ag; then
     if [[ -f $D/panel.conf ]]; then panel_status; fi
-    log "DNS $DNS_PORT · HTTP interno $HTTP_PORT"
+    log "DNS $DNS_PORT · internal HTTP $HTTP_PORT"
     if [[ -f $C/lan.py ]] && command -v python3 >/dev/null; then
-        python3 -IB "$C/lan.py" quota 2>/dev/null || log 'Consulta el límite de AdGuard desde el panel DNS.'
+        python3 -IB "$C/lan.py" quota 2>/dev/null || log 'Check the AdGuard rate limit under DNS settings.'
     fi
     if [[ -s $D/address ]]; then cat "$D/address"; fi
     if [[ -s $D/extra-lans ]]; then cat "$D/extra-lans"; fi
@@ -355,19 +358,19 @@ show() {
     done
     if [[ -f $D/lan.json ]]; then cat "$D/lan.json"; echo; fi
     if [[ -f $D/scope ]]; then
-        log "DNS selectivo configurado para $(cat "$D/scope")"
+        log "Selective DNS configured for $(cat "$D/scope")"
     fi
     check
     if has_ts && [[ -f $C/ts_options.py ]] && command -v python3 >/dev/null; then
-        python3 -IB "$C/ts_options.py" report || log 'No se pudieron leer las preferencias públicas del nodo.'
+        python3 -IB "$C/ts_options.py" report || log 'Cannot read public node preferences.'
     fi
     if [[ -f $D/tsdns.json ]]; then
-        tsdns_status || log 'Revisa el DNS por Tailscale. La verificación del túnel está pendiente.'
+        tsdns_status || log 'Check DNS over Tailscale. Tunnel verification is pending.'
     fi
     if [[ -f $D/autoupdate ]]; then
-        log "Actualizaciones cada 24 horas · $(systemctl is-active "$UPD" || true)"
+        log "Updates every 24 hours · $(systemctl is-active "$UPD" || true)"
         python3 -IB "$C/updates.py" status || true
-    else log 'Actualizaciones de aplicaciones en modo manual'; fi
+    else log 'Manual app updates'; fi
     connectivity
 }
 # The LAN option never captures requests addressed to other DNS servers.
@@ -375,7 +378,7 @@ scope() {
     need iptables
     read -r iface gw src target_lan < "$D/scope"
     if [[ -z $target_lan ]]; then target_lan=$(cat "$D/address"); fi
-    [[ $iface =~ ^[a-zA-Z0-9_.-]+$ && $gw =~ ^[0-9.]+$ && $src =~ ^[0-9.]+/[0-9]+$ ]] || die 'Parámetros LAN incorrectos'
+    [[ $iface =~ ^[a-zA-Z0-9_.-]+$ && $gw =~ ^[0-9.]+$ && $src =~ ^[0-9.]+/[0-9]+$ ]] || die 'Invalid LAN settings'
 }
 rule() {
     local action=$1 proto=$2
@@ -389,31 +392,31 @@ lan_on() {
     multi_dns prepare "$@"
     trap 'dns_off' ERR
     systemctl --quiet enable --now "$LAN"
-    if ! wait_rules; then dns_off; die 'No se han podido verificar las reglas. DNS nativo restaurado'; fi
+    if ! wait_rules; then dns_off; die 'Could not verify rules. Native DNS restored'; fi
     trap - ERR
-    log 'DNS 53 activo. DHCP y las reglas de salida de UniFi se mantienen.'
+    log 'DNS on port 53 active. DHCP and UniFi outbound rules are unchanged.'
 }
 wait_rules() {
     if [[ -f $D/lan.json ]]; then
         for _ in {1..16}; do
             if systemctl is-active --quiet "$LAN" && multi_dns verify 2>/dev/null; then
-                log 'Reglas DNS verificadas en todas las redes elegidas'
+                log 'DNS rules verified on all selected networks'
                 return 0
             fi
             sleep 1
         done
-        echo 'No se han podido verificar las redes DNS' >&2
+        echo 'Could not verify DNS networks' >&2
         return 1
     fi
     scope
     for _ in {1..16}; do
         if systemctl is-active --quiet "$LAN" && rule -C udp 2>/dev/null && rule -C tcp 2>/dev/null; then
-            log 'Redirección DNS verificada para TCP y UDP'
+            log 'DNS redirection verified for TCP and UDP'
             return 0
         fi
         sleep 1
     done
-    echo 'Redirección DNS incompleta' >&2
+    echo 'Incomplete DNS redirection' >&2
     return 1
 }
 clear_rules() {
@@ -451,7 +454,7 @@ dns_off() {
         if owned "$UNITS/$LAN"; then
             systemctl --quiet disable --now "$LAN"
         elif systemctl is-active --quiet "$LAN"; then
-            die 'Comprueba la unidad de DNS activa antes de retirar las reglas'
+            die 'Check the active DNS unit before removing rules'
         fi
         clear_rules
         rm -f "$D/scope" "$D/lan.json"
@@ -462,9 +465,9 @@ trial() {
     C=$PWD
     SOCK=$PWD/ts.sock
     # UniFi creates unaddressed VTI tunnel placeholders, even in a fresh netns.
-    [[ $(ip -o link show up | awk -F': ' '{print $2}') == lo ]] || die 'Se esperaba solo lo activa'
-    [[ -z $(ip -o addr show scope global) && -z $(ip -4 route) && -z $(ip -6 route show default) ]] || die 'Falta aislamiento de red'
-    log 'Red temporal verificada: solo loopback activa, sin rutas externas'
+    [[ $(ip -o link show up | awk -F': ' '{print $2}') == lo ]] || die 'Only the loopback interface should be up'
+    [[ -z $(ip -o addr show scope global) && -z $(ip -4 route) && -z $(ip -6 route show default) ]] || die 'Missing network isolation'
+    log 'Temporary network verified · loopback only, no external routes'
     apid='' tpid=''
     trap 'if [[ -n $apid ]]; then kill "$apid" 2>/dev/null || true; fi; if [[ -n $tpid ]]; then kill "$tpid" 2>/dev/null || true; fi; wait || true' EXIT
     if has_ag; then
@@ -481,26 +484,26 @@ trial() {
     fi
     check
     if has_ag; then
-        if ! dns_check udp allow c000027b || ! dns_check tcp allow c000027b; then die 'Fallo en la respuesta positiva de prueba'; fi
-        log 'Respuesta DNS local 192.0.2.123 correcta (UDP/TCP)'
+        if ! dns_check udp allow c000027b || ! dns_check tcp allow c000027b; then die 'Positive DNS test failed'; fi
+        log 'Local DNS response 192.0.2.123 verified (UDP/TCP)'
     fi
     if has_ts; then
         ts set --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false --hostname=ucg-fiber --auto-update=false
-        [[ $(state) = NeedsLogin ]] || die 'Se esperaba un nodo nuevo sin autenticar'
+        [[ $(state) = NeedsLogin ]] || die 'Expected a new, unauthenticated node'
     fi
-    [[ -z $(ip route show) ]] || die 'Se detectaron rutas en la red temporal'
-    log 'Fin de la prueba sin registro ni reglas LAN'
+    [[ -z $(ip route show) ]] || die 'Routes detected in temporary network'
+    log 'Test complete without registration or LAN rules'
 }
 
 panel_status() {
     local addr allowed
     read -r addr allowed <"$D/panel.conf"
-    systemctl is-active --quiet "$WEB.socket" || die 'Socket HTTPS inactivo'
+    systemctl is-active --quiet "$WEB.socket" || die 'HTTPS socket inactive'
     allowed=$(printf '%s' "$allowed" | sed -E 's/[^,@]+@[^,@]+@//g')
-    log "Panel https://${addr%/*}:$PANEL_PORT (origen $allowed)"
+    log "Dashboard https://${addr%/*}:$PANEL_PORT (source $allowed)"
     openssl x509 -in "$D/tls/cert.pem" -noout -fingerprint -sha256
-    openssl x509 -in "$D/tls/cert.pem" -noout -checkend 0 >/dev/null || die 'Certificado HTTPS caducado'
-    openssl x509 -in "$D/tls/cert.pem" -noout -checkend 2592000 >/dev/null || log 'El certificado HTTPS caduca en menos de 30 días'
+    openssl x509 -in "$D/tls/cert.pem" -noout -checkend 0 >/dev/null || die 'HTTPS certificate expired'
+    openssl x509 -in "$D/tls/cert.pem" -noout -checkend 2592000 >/dev/null || log 'HTTPS certificate expires in less than 30 days'
 }
 panel_setup() {
     local addr allowed dev gateway ext device
@@ -509,9 +512,9 @@ panel_setup() {
     gateway=${addr%/*}
     dev=$(lan_dev "$addr")
     device=$(systemd-escape --path --suffix=device "/sys/subsystem/net/devices/$dev")
-    [[ $dev =~ ^[a-zA-Z0-9_.-]+$ && $dev != lo && $allowed =~ ^[a-zA-Z0-9_.,@/-]+$ && $gateway =~ ^[0-9.]+$ ]] || die 'IP de panel no disponible en la LAN'
+    [[ $dev =~ ^[a-zA-Z0-9_.-]+$ && $dev != lo && $allowed =~ ^[a-zA-Z0-9_.,@/-]+$ && $gateway =~ ^[0-9.]+$ ]] || die 'Dashboard IP unavailable on LAN'
     if [[ $TEST = 1 || ! -f $C/ui/panel_access.py ]]; then
-        [[ $allowed =~ ^[0-9.]+/[0-9]+$ ]] || die 'Esta versión acepta un único origen'
+        [[ $allowed =~ ^[0-9.]+/[0-9]+$ ]] || die 'This version supports only one source'
     fi
     if [[ ! -s $D/tls/cert.pem ]]; then
         mkdir -p "$D/tls"
@@ -530,7 +533,7 @@ panel_setup() {
 }
 place() {
     local file=$1 dst=$2 perm=$3
-    if [[ -e $dst || -L $dst ]]; then owned "$dst" || die "No se sobrescribe $dst"; fi
+    if [[ -e $dst || -L $dst ]]; then owned "$dst" || die "Refusing to overwrite $dst"; fi
     if [[ $TEST = 1 ]]; then
         temp_unit "$file" "$dst"
     else
@@ -542,7 +545,7 @@ ts_dns() {
 }
 place_ts() {
     if [[ $TEST = 0 && -f $D/tsdns.json ]]; then
-        has_ag && has_ts && [[ -f $C/tsdns.py && -f $C/tsdns.service ]] || die 'Falta el componente de DNS remoto'
+        has_ag && has_ts && [[ -f $C/tsdns.py && -f $C/tsdns.service ]] || die 'Missing remote DNS component'
         local tmp
         tmp=$(mktemp "$D/.tailscale.XXXXXXXX")
         ts_dns unit > "$tmp"
@@ -554,8 +557,8 @@ place_ts() {
     fi
 }
 tsdns_status() {
-    if [[ ! -e $D/tsdns.json ]]; then log 'DNS por Tailscale sin configurar'; return 0; fi
-    systemctl is-active --quiet "$TSD" || { echo 'Supervisor de DNS remoto inactivo' >&2; return 1; }
+    if [[ ! -e $D/tsdns.json ]]; then log 'DNS over Tailscale is not configured'; return 0; fi
+    systemctl is-active --quiet "$TSD" || { echo 'Remote DNS supervisor inactive' >&2; return 1; }
     ts_dns verify
 }
 tsdns_wait() {
@@ -572,17 +575,17 @@ wait_connected() {
         if [[ $(state || true) == Running ]]; then return 0; fi
         sleep 1
     done
-    die 'Tailscale no recuperó la conexión. Comprueba el estado del nodo.'
+    die 'Tailscale did not reconnect. Check node status.'
 }
 tsdns_off() {
     local mode=${1:-normal} started=no was_connected=no
-    if [[ ! -e $D/tsdns.json ]]; then log 'DNS por Tailscale ya desactivado'; return; fi
+    if [[ ! -e $D/tsdns.json ]]; then log 'DNS over Tailscale already disabled'; return; fi
     if systemctl is-active --quiet "$TS"; then started=yes; fi
     if [[ $(state || true) == Running ]]; then was_connected=yes; fi
     if owned "$UNITS/$TSD"; then
         systemctl --quiet disable --now "$TSD"
     elif systemctl is-active --quiet "$TSD"; then
-        die 'Hay otro servicio de DNS remoto. Se conserva sin cambios'
+        die 'Another remote DNS service exists. Leaving it unchanged'
     fi
     ts_dns clear
     if owned "$UNITS/$TSD"; then rm -f "$UNITS/$TSD"; fi
@@ -594,17 +597,17 @@ tsdns_off() {
         systemctl restart "$TS"
         if [[ $mode == force || $was_connected == yes ]]; then wait_connected; fi
     fi
-    log 'Se ha retirado la integración de DNS por Tailscale'
+    log 'DNS integration over Tailscale removed'
 }
 tsdns_on() {
-    marked && [[ -f $D/enabled && ! -e $D/pending && -x /usr/bin/python3 ]] || die 'Comprueba la instalación antes de activar el DNS remoto'
+    marked && [[ -f $D/enabled && ! -e $D/pending && -x /usr/bin/python3 ]] || die 'Check the installation before enabling remote DNS'
     verify_release "$C"
     if [[ -f $D/tsdns.json ]]; then tsdns_status; return; fi
-    [[ ! -e $UNITS/$TSD && ! -L $UNITS/$TSD ]] || die 'Queda una unidad de DNS remoto. Revisa la instalación'
-    cmp -s "$UNITS/$TS" "$C/tailscale.service" || die 'La unidad de Tailscale contiene cambios externos'
+    [[ ! -e $UNITS/$TSD && ! -L $UNITS/$TSD ]] || die 'A remote DNS unit remains. Check the installation'
+    cmp -s "$UNITS/$TS" "$C/tailscale.service" || die 'External changes detected in the Tailscale unit'
     check
     ts_dns prepare
-    trap 'if [[ $? != 0 ]]; then log "Restaurando Tailscale sin el nuevo filtro"; tsdns_off force; fi' EXIT
+    trap 'if [[ $? != 0 ]]; then log "Restoring Tailscale without the new filter"; tsdns_off force; fi' EXIT
     place_ts
     systemctl daemon-reload
     systemctl --quiet enable "$TSD"
@@ -623,7 +626,7 @@ render_adguard() {
         -e "s|# @PANEL_WANTS@|$panel_wants|" "$C/adguard.service"
 }
 restore_units() {
-    marked || die 'No instalado'
+    marked || die 'Not installed'
     selected_units
     local key
     for key in "${EXTRAS[@]}"; do
@@ -650,7 +653,7 @@ restore_units() {
         return
     fi
     systemctl --quiet enable --now "${ACTIVE[@]}"
-    if [[ -f $D/panel.conf ]]; then
+    if has_ag && [[ -f $D/panel.conf ]]; then
         # Older releases enabled this socket via multi-user.target. A bridge
         # can appear late in boot, so wait for the interface itself instead.
         if [[ $(readlink -f "$UNITS/multi-user.target.wants/$WEB.socket" 2>/dev/null || true) == "$UNITS/$WEB.socket" ]]; then
@@ -660,8 +663,8 @@ restore_units() {
         systemctl start "$WEB.service"
         panel_status
     fi
-    if [[ -f $D/scope || -f $D/lan.json ]]; then systemctl --quiet enable --now "$LAN"; fi
-    if [[ -f $D/tsdns.json ]]; then
+    if has_ag && [[ -f $D/scope || -f $D/lan.json ]]; then systemctl --quiet enable --now "$LAN"; fi
+    if has_ts && has_ag && [[ -f $D/tsdns.json ]]; then
         if ! ts_dns identity 2>/dev/null; then
             systemctl restart "$TS"
         fi
@@ -696,22 +699,22 @@ remove_units() {
 check_switch_slot() {
     local candidate
     [[ -e $D/.next || -L $D/.next ]] || return 0
-    [[ -L $D/.next ]] || die 'Hay un archivo ajeno en .next. Se conserva sin cambios.'
+    [[ -L $D/.next ]] || die 'Unmanaged file at .next. Leaving it unchanged.'
     candidate=$(readlink "$D/.next")
     [[ $candidate =~ ^rel\.[a-zA-Z0-9]+$ &&
        -d $D/$candidate && ! -L $D/$candidate &&
        -f $D/$candidate/SHA256SUMS && ! -L $D/$candidate/SHA256SUMS ]] &&
-        owned "$D/$candidate/manage" || die 'Enlace de actualización desconocido. Revisa .next.'
+        owned "$D/$candidate/manage" || die 'Unknown update link. Check .next.'
 }
 link_release() {
-    [[ $1 =~ ^rel\.[a-zA-Z0-9]+$ && -d $D/$1 && ! -L $D/$1 ]] || die 'Versión no válida'
+    [[ $1 =~ ^rel\.[a-zA-Z0-9]+$ && -d $D/$1 && ! -L $D/$1 ]] || die 'Invalid release'
     # A power loss can leave .next pointing to a directory. Never let ln
     # follow that link and create an entry inside the candidate release.
     check_switch_slot
     if [[ -L $D/.next ]]; then rm -- "$D/.next"; fi
     ln -sT "$1" "$D/.next"
     mv -Tf "$D/.next" "$C"
-    [[ -L $C && $(readlink "$C") == "$1" ]] || die 'La versión activa no coincide con la solicitada'
+    [[ -L $C && $(readlink "$C") == "$1" ]] || die 'Active release differs from requested release'
 }
 verify_release() {
     (cd "$1"; sha256sum --quiet -c SHA256SUMS)
@@ -722,17 +725,17 @@ wait_lists() {
     for _ in {1..60}; do
         ok=1
         while read -r id; do
-            [[ $id =~ ^[0-9]{1,19}$ ]] || die 'Identificador de lista no válido'
+            [[ $id =~ ^[0-9]{1,19}$ ]] || die 'Invalid filter ID'
             [[ -s $D/agh/data/filters/$id.txt ]] || ok=0
         done < expected-lists
         if [[ $ok == 1 ]]; then
-            log "Listas recibidas · $(wc -l < expected-lists)"
+            log "Filters downloaded · $(wc -l < expected-lists)"
             check
             return
         fi
         sleep 1
     done
-    die 'Descarga de listas incompleta. Revisa las URL y la salida a Internet del router'
+    die 'Incomplete filter downloads. Check URLs and gateway internet access'
 }
 restore_previous() {
     local prev backup=${1:-$D} failed staged='' fallback='' finished
@@ -742,16 +745,16 @@ restore_previous() {
         if [[ -f $D/previous ]]; then fallback=$(cat "$D/previous"); fi
     fi
     prev=$(cat "$backup/previous")
-    [[ $prev =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'No hay versión anterior'
-    [[ ! -L $D/$prev ]] || die 'Copia de respaldo incompleta'
-    if has_ag; then [[ -f $backup/before.yaml ]] || die 'Falta la copia de AdGuard'; fi
-    [[ $(load_apps "$D/$prev"; echo "$APPS") == "$APPS" ]] || die 'La copia tiene otras aplicaciones'
+    [[ $prev =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'No previous release'
+    [[ ! -L $D/$prev ]] || die 'Incomplete backup'
+    [[ $(load_apps "$D/$prev"; echo "$APPS") == "$APPS" ]] || die 'No rollback for this app selection'
+    if has_ag; then [[ -f $backup/before.yaml ]] || die 'AdGuard backup missing'; fi
     failed=$(readlink "$C")
     verify_release "$D/$prev"
     if [[ -f $D/panel.conf && ! -f $D/$prev/ui/panel_access.py ]] && grep -q '@' "$D/panel.conf"; then
-        die 'La versión anterior admite un solo origen. Selecciona una IP o red de gestión en Acceso al panel antes de volver atrás.'
+        die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
-    if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Desactiva primero el DNS multirred con dns-off'; fi
+    if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Disable multi-network DNS first using dns-off'; fi
     if [[ -f $D/tsdns.json && ! -f $D/$prev/tsdns.py ]]; then tsdns_off skip; fi
     halt_pair
     if [[ -f $D/autoupdate && ! -f $D/$prev/updates.service ]]; then
@@ -790,87 +793,205 @@ check_local() {
     for key in "${EXTRAS[@]}"; do
         settings=$PWD/init-$key.json
         if [[ $1 == update ]]; then settings=$D/apps/$key.json; fi
-        [[ -s $settings && -f $settings && ! -L $settings && -f local/$key.py && -f local/$key.service ]] || die 'Falta un componente local'
+        [[ -s $settings && -f $settings && ! -L $settings && -f local/$key.py && -f local/$key.service ]] || die 'Missing local component'
         systemd-run --wait --collect --quiet -p DynamicUser=yes -p PrivateNetwork=yes -p PrivateTmp=yes \
             -p ProtectSystem=strict -p ProtectHome=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
             -p CapabilityBoundingSet= -p SystemCallFilter=~@network-io -p SystemCallErrorNumber=EPERM -p RestrictNamespaces=yes \
             -p RuntimeMaxSec=15s -p MemoryMax=64M -p TasksMax=8 -p CPUQuota=10% \
             -p "LoadCredential=app.py:$PWD/local/$key.py" -p "LoadCredential=config.json:$settings" \
             /bin/sh -ec 'exec /usr/bin/python3 -IB "$CREDENTIALS_DIRECTORY/app.py" --check "$CREDENTIALS_DIRECTORY/config.json"' \
-            || die "No se pudo validar la configuración de $key"
-        log "Ajustes de $key verificados sin acceso a la red"
+            || die "Unable to validate settings for $key"
+        log "Verified $key settings offline"
     done
 }
+# Only the new app may write these paths. Refuse pre-existing state before
+# recording the transaction, so recovery cannot move another app's files.
+addition_paths() {
+    case "$1" in
+        adguard)
+            NEW_FILES=(agh ports.conf extra-lans allowed-dns address panel.conf tls adguard.service)
+            NEW_UNITS=("$WEB.socket" "$WEB.service" "$LAN" "$AG") ;;
+        tailscale)
+            NEW_FILES=(ts)
+            NEW_UNITS=("$TS") ;;
+        *)
+            [[ $1 =~ ^[a-z][a-z0-9_]*$ && " ${LOCAL_KEYS[*]} " == *" $1 "* ]] || die 'Unknown app'
+            NEW_FILES=("apps/$1.json")
+            NEW_UNITS=("ucgf-app-$1.service") ;;
+    esac
+}
+
+undo_addition() {
+    local old candidate app key unit path finished
+    old=$(cat "$D/pending/previous")
+    candidate=$(cat "$D/pending/candidate")
+    app=$(cat "$D/pending/addition")
+    [[ $old =~ ^rel\.[A-Za-z0-9]+$ && $candidate =~ ^rel\.[A-Za-z0-9]+$ && $old != "$candidate" &&
+       ! -L $D/$old && ! -L $D/$candidate && -f $D/$old/components &&
+       ( $(readlink "$C") == "$old" || $(readlink "$C") == "$candidate" ) ]] || die 'Invalid app recovery record'
+    verify_release "$D/$old"
+    load_apps "$D/$old"
+    [[ $APPS != both || ( $app != adguard && $app != tailscale ) ]] || die 'App already in backup'
+    [[ "+$APPS+" != *"+$app+"* ]] || die 'App already in backup'
+    addition_paths "$app"
+    log "Restoring the installation before adding $app"
+    for unit in "${NEW_UNITS[@]}"; do
+        if owned "$UNITS/$unit"; then
+            if [[ $unit == "$WEB.service" ]]; then systemctl stop "$unit"
+            else systemctl --quiet disable --now "$unit"; fi
+            rm -f -- "$UNITS/$unit"
+        fi
+    done
+    link_release "$old"
+    mkdir -p "$D/pending/partial"
+    for path in "${NEW_FILES[@]}"; do
+        if [[ -e $D/$path || -L $D/$path ]]; then mv -T "$D/$path" "$D/pending/partial/${path##*/}"; fi
+    done
+    systemctl daemon-reload
+    if has_ag; then read_ports "$D/ports.conf"; fi
+    check
+    finished=$(mktemp -d "$D/failed-add.XXXXXXXX")
+    mv -T "$D/pending" "$finished"
+    if owned "$D/$candidate/manage"; then rm -r -- "${D:?}/${candidate:?}"; fi
+    log 'Existing installation restored. Any partial data is private under failed-add.*'
+}
+
+add_application() {
+    local app=$APPS old rel snapshot path unit baseline updated
+    local bcloud bweb broutes bdns newcloud newweb newroutes newdns
+    [[ $TEST = 0 && $app != both && $app != *+* && -s existing-apps && ! -e exercise ]] || die 'Choose one new app'
+    marked && [[ -f $D/enabled && ! -e $D/pending && ! -L $D/pending && ! -e $D/site-dns ]] || die 'Repair the installed apps first'
+    old=$(readlink "$C")
+    [[ $old =~ ^rel\.[A-Za-z0-9]+$ && ! -L $D/$old && -s $C/components &&
+       $(cat "$C/components") == "$(cat existing-apps)" ]] || die 'Installation changed. Reopen the menu.'
+    preflight
+    check_switch_slot
+    [[ $(cat architecture) == "$ARCH" ]] || die 'Incorrect package architecture'
+    addition_paths "$app"
+    for path in "${NEW_FILES[@]}"; do
+        [[ ! -e $D/$path && ! -L $D/$path ]] || die "Existing data at $path. Leaving it unchanged."
+    done
+    for unit in "${NEW_UNITS[@]}"; do
+        [[ ! -e $UNITS/$unit && ! -L $UNITS/$unit ]] || die "Unexpected unit $unit"
+    done
+    [[ ! -L $D/apps ]] || die 'Invalid app directory'
+    if has_ag; then
+        [[ -s init.yaml && -s ports.conf ]] || die 'Missing new AdGuard settings'
+        read_ports ports.conf
+        check_addresses .
+        if [[ -s panel.conf ]]; then check_ports web; else check_ports; fi
+    else
+        [[ ! -e init.yaml && ! -e address && ! -e panel.conf ]] || die 'Unexpected AdGuard settings'
+    fi
+    check_local install
+    (load_apps "$C"; if has_ag; then read_ports "$D/ports.conf"; fi; check)
+    baseline=$(connectivity)
+    rel=$(mktemp -d "$D/rel.XXXXXXXX")
+    python3 -IB ./updates.py extend "$rel"
+    verify_release "$rel"
+    snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
+    echo "$old" > "$snapshot/previous"
+    echo "${rel##*/}" > "$snapshot/candidate"
+    echo "$app" > "$snapshot/addition"
+    mv -T "$snapshot" "$D/pending"
+    trap 'if [[ $? != 0 && -f $D/pending/addition ]]; then undo_addition; fi' EXIT
+    if has_ag; then initialize_adguard
+    elif has_ts; then mkdir "$D/ts"
+    else
+        mkdir -p "$D/apps"
+        mv "init-$app.json" "$D/apps/$app.json"
+    fi
+    link_release "${rel##*/}"
+    if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
+    # APPS still describes only the addition. Leave the first app running.
+    restore_units
+    if has_ag; then wait_lists; fi
+    load_apps "$C"
+    if has_ag; then read_ports "$D/ports.conf"; fi
+    check
+    updated=$(connectivity)
+    read -r bcloud bweb broutes bdns <<< "$baseline"
+    read -r newcloud newweb newroutes newdns <<< "$updated"
+    [[ $broutes == "$newroutes" && $bdns == "$newdns" && ( $bcloud != UCG_LINK=yes || $newcloud == UCG_LINK=yes ) && ( $bweb != yes || $newweb == yes ) ]] || die 'UniFi connectivity changed'
+    # Keep the pre-addition release available for inspection, never offer a
+    # normal update rollback across two different app selections.
+    mv -T "$D/pending" "$snapshot"
+    trap - EXIT
+    log "Added $app. Existing apps and settings kept."
+}
+
+initialize_adguard() {
+    mkdir "$D/agh"
+    mv init.yaml "$D/agh/AdGuardHome.yaml"
+    if [[ -s ports.conf ]]; then mv ports.conf "$D/ports.conf"; fi
+    if [[ -s extra-lans ]]; then mv extra-lans "$D/extra-lans"; fi
+    if [[ -s allowed-dns ]]; then mv allowed-dns "$D/allowed-dns"; fi
+    if [[ -s address ]]; then mv address "$D/address"; fi
+    if [[ -s panel.conf ]]; then mv panel.conf "$D/panel.conf"; fi
+    # Optional cache from a trusted source, included in the verified archive.
+    if [[ $TEST = 0 && -d initial-filters && ! -L initial-filters ]]; then
+        mkdir -p "$D/agh/data/filters"
+        for seed in initial-filters/*.txt; do
+            [[ $seed =~ ^initial-filters/[0-9]{1,19}\.txt$ && -f $seed && ! -L $seed && -s $seed ]] ||
+                die 'Invalid filter backup'
+            install -m 600 "$seed" "$D/agh/data/filters/"
+        done
+    fi
+    if [[ $TEST = 1 ]]; then
+        mkdir -p "$D/agh/data/filters"
+        for id in 1 24 5 33; do
+            mv "list-$id.txt" "$D/agh/data/filters/$id.txt"
+            touch "$D/agh/data/filters/$id.txt"
+        done
+    fi
+}
+
 deploy() {
     local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated menu_only=no remote_before=no
     preflight
-    [[ -s components && ! -L components ]] || die "Paquete sin selección"
-    [[ -s architecture && $(cat architecture) == "$ARCH" ]] || die 'Arquitectura de paquete incorrecta'
+    [[ -s components && ! -L components ]] || die "Missing app selection in package"
+    [[ -s architecture && $(cat architecture) == "$ARCH" ]] || die 'Incorrect package architecture'
     if [[ $mode == install ]]; then
-        [[ $TEST = 1 || ! -e exercise ]] || die 'Este paquete es solo de prueba'
-        [[ ! -e $D ]] || die 'Directorio existente. Usa repair, update o purge'
+        [[ $TEST = 1 || ! -e exercise ]] || die 'This package is for testing only'
+        [[ ! -e $D ]] || die 'Directory exists. Use repair, update or purge'
         if has_ag; then
-        [[ -s init.yaml ]] || die 'Falta la configuración inicial'
+        [[ -s init.yaml ]] || die 'Initial settings missing'
         read_ports ports.conf
         check_addresses .
         if [[ $TEST = 0 ]]; then
             if [[ -s panel.conf ]]; then check_ports web; else check_ports; fi
         fi
         else
-            [[ ! -e init.yaml && ! -e panel.conf && ! -e address && ! -e ports.conf ]] || die 'Ajustes de AdGuard sin seleccionar AdGuard'
+            [[ ! -e init.yaml && ! -e panel.conf && ! -e address && ! -e ports.conf ]] || die 'AdGuard settings supplied without selecting AdGuard'
         fi
         check_local install
         mkdir -m 700 "$D"
         echo "$SIG" > "$D/owner"
-        trap 'if [[ $? != 0 ]] && marked; then uninstall purge; echo "Instalación nueva revertida" >&2; fi' EXIT
+        trap 'if [[ $? != 0 ]] && marked; then uninstall purge; echo "Rolled back new installation" >&2; fi' EXIT
         if (( ${#EXTRAS[@]} )); then
             mkdir -m 700 "$D/apps"
             for key in "${EXTRAS[@]}"; do mv "init-$key.json" "$D/apps/$key.json"; done
         fi
         if has_ts; then mkdir "$D/ts"; fi
-        if has_ag; then
-        mkdir "$D/agh"
-        mv init.yaml "$D/agh/AdGuardHome.yaml"
-        if [[ -s ports.conf ]]; then mv ports.conf "$D/ports.conf"; fi
-        if [[ -s extra-lans ]]; then mv extra-lans "$D/extra-lans"; fi
-        if [[ -s allowed-dns ]]; then mv allowed-dns "$D/allowed-dns"; fi
-        if [[ -s address ]]; then mv address "$D/address"; fi
-        if [[ -s panel.conf ]]; then mv panel.conf "$D/panel.conf"; fi
-        # Optional cache from a trusted source, included in the verified archive.
-        if [[ $TEST = 0 && -d initial-filters && ! -L initial-filters ]]; then
-            mkdir -p "$D/agh/data/filters"
-            for seed in initial-filters/*.txt; do
-                [[ $seed =~ ^initial-filters/[0-9]{1,19}\.txt$ && -f $seed && ! -L $seed && -s $seed ]] ||
-                    die 'Copia de lista no válida'
-                install -m 600 "$seed" "$D/agh/data/filters/"
-            done
-        fi
-        if [[ $TEST = 1 ]]; then
-            mkdir -p "$D/agh/data/filters"
-            for id in 1 24 5 33; do
-                mv "list-$id.txt" "$D/agh/data/filters/$id.txt"
-                touch "$D/agh/data/filters/$id.txt"
-            done
-        fi
-        fi
+        if has_ag; then initialize_adguard; fi
     else
-        if ! marked || [[ ! -f $D/enabled ]]; then die 'No hay una instalación activa'; fi
-        [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Actualiza conservando la misma selección'
+        if ! marked || [[ ! -f $D/enabled ]]; then die 'No active installation'; fi
+        [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Keep the same app selection when updating'
         check_local update
         # An update bundle doesn't contain the site-specific ports.
         if has_ag; then read_ports "$D/ports.conf"; fi
         check_addresses "$D"
         old=$(readlink "$C")
-        [[ $old =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'Instalación no reconocida'
-        [[ -z ${2:-} || $2 == "$old" ]] || die 'Otra actualización está en curso'
-        [[ ! -e $D/pending ]] || die 'Una actualización anterior se interrumpió. Usa repair'
+        [[ $old =~ ^rel\.[a-zA-Z0-9]+$ ]] || die 'Unrecognized installation'
+        [[ -z ${2:-} || $2 == "$old" ]] || die 'Another update is in progress'
+        [[ ! -e $D/pending ]] || die 'Previous update interrupted. Use repair'
         check_switch_slot
         verify_release "$C"
         if command -v python3 >/dev/null; then
             python3 -IB ./updates.py retain
-        elif [[ -e $D/autoupdate ]]; then die 'Se necesita Python 3 para actualizar'; fi
+        elif [[ -e $D/autoupdate ]]; then die 'Python 3 required for updates'; fi
         if cmp -s SHA256SUMS "$C/SHA256SUMS"; then
-            log 'Paquete idéntico. Comprobando el servicio'
+            log 'Identical package. Checking service'
             verify_release "$C"
             check
             return
@@ -879,7 +1000,7 @@ deploy() {
             menu_only=$(python3 -IB ./updates.py menu-only)
             if [[ $menu_only == yes ]]; then
                 check
-                log 'Solo cambia el gestor. Se mantienen los servicios en ejecución.'
+                log 'Only the manager changed. Services will keep running.'
             fi
         fi
         baseline=$(connectivity)
@@ -891,7 +1012,7 @@ deploy() {
         if has_ag; then cp -p "$D/agh/AdGuardHome.yaml" "$snapshot/before.yaml"; fi
         echo "$old" > "$snapshot/previous"
         mv -T "$snapshot" "$D/pending"
-        trap 'if [[ $? != 0 ]]; then log "Restaurando versión anterior"; restore_previous "$D/pending"; fi' EXIT
+        trap 'if [[ $? != 0 ]]; then log "Restoring previous release"; restore_previous "$D/pending"; fi' EXIT
         if [[ $menu_only != yes ]]; then
             halt_pair
             if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
@@ -899,7 +1020,7 @@ deploy() {
     fi
     rel=$(mktemp -d "$D/rel.XXXXXXXX")
     cp -p architecture components on-boot versions manage SHA256SUMS updates.py updates.service "$rel/"
-    cp -p abrir "$rel/"
+    cp -p open abrir "$rel/"
     cp -a ui "$rel/"
     if (( ${#EXTRAS[@]} )); then
         mkdir "$rel/local"
@@ -926,7 +1047,7 @@ deploy() {
         local bcloud bweb broutes bdns newcloud newweb newroutes newdns
         read -r bcloud bweb broutes bdns <<< "$baseline"
         read -r newcloud newweb newroutes newdns <<< "$updated"
-        [[ $broutes == "$newroutes" && $bdns == "$newdns" && ( $bcloud != UCG_LINK=yes || $newcloud == UCG_LINK=yes ) && ( $bweb != yes || $newweb == yes ) ]] || die 'La conexión de UniFi ha cambiado. Se revierte la instalación'
+        [[ $broutes == "$newroutes" && $bdns == "$newdns" && ( $bcloud != UCG_LINK=yes || $newcloud == UCG_LINK=yes ) && ( $bweb != yes || $newweb == yes ) ]] || die 'UniFi connectivity changed. Rolling back installation'
         # Keep the complete pending snapshot until the fallback is committed.
         if has_ag; then
             cp -p "$D/pending/before.yaml" "$D/.before.tmp"
@@ -940,7 +1061,7 @@ deploy() {
         rmdir "$snapshot"
     fi
     trap - EXIT
-    log 'Instalación verificada'
+    log 'Installation verified'
     # Keep one working fallback. Only delete releases created by this tool.
     for rel in "$D"/rel.*; do
         [[ -d $rel && ! -L $rel && -f $rel/SHA256SUMS ]] || continue
@@ -948,31 +1069,37 @@ deploy() {
     done
 }
 uninstall() {
-    marked || die 'No existe una instalación propia'
+    marked || die 'No managed installation found'
     rm -f "$D/enabled"
     dns_off
     remove_units
     if [[ $1 == purge ]]; then
         rm -r -- "$D"
     else
-        log "Estado y claves conservados en $D (solo root). Usa repair para volver o purge para borrarlos."
+        log "State and keys kept in $D (root only). Use repair to restore or purge to erase them."
     fi
 }
 
 case "${1:-}" in
-    trial|exercise|install|update|trial-worker) load_apps "$PWD" ;;
+    trial|exercise|install|add|update|trial-worker) load_apps "$PWD" ;;
     doctor) APPS=${2:-both}; parse_apps ;;
     ts-policy|isolated-net|isolated-check) load_apps "${0%/*}" ;;
     *) if marked; then load_apps "$C"; if has_ag; then read_ports "$D/ports.conf"; fi; fi ;;
 esac
+if [[ -f $D/pending/addition ]]; then
+    case "${1:-}" in
+        repair|status|doctor|connectivity|lan-records|panel-inventory|startup|check-lan|watch|clear|ts-policy|updates-watch) ;;
+        *) die 'App installation interrupted. Choose Repair first.' ;;
+    esac
+fi
 case "${1:-}" in
-    login|routes|ts-options|ts-info|ts-pause|ts-resume|ts-policy) has_ts || die 'Tailscale no está instalado' ;;
-    dns-on|dns-off|lan-on|lan-preview|watch|clear) has_ag || die 'AdGuard no está instalado' ;;
-    tsdns-on|tsdns-off|tsdns-status) has_ag && has_ts && [[ -f $C/tsdns.py ]] || die 'Se necesitan AdGuard y Tailscale' ;;
+    login|routes|ts-options|ts-info|ts-pause|ts-resume|ts-policy) has_ts || die 'Tailscale is not installed' ;;
+    dns-on|dns-off|lan-on|lan-preview|watch|clear) has_ag || die 'AdGuard is not installed' ;;
+    tsdns-on|tsdns-off|tsdns-status) has_ag && has_ts && [[ -f $C/tsdns.py ]] || die 'AdGuard and Tailscale are both required' ;;
 esac
 case "${1:-}" in
-    update|rollback|uninstall|purge|dns-on|dns-off|lan-on|tsdns-on|tsdns-off)
-        [[ ! -e $D/site-dns ]] || die 'Este gateway tiene una integración DNS personalizada. Se conserva sin cambios.' ;;
+    add|update|rollback|uninstall|purge|dns-on|dns-off|lan-on|tsdns-on|tsdns-off)
+        [[ ! -e $D/site-dns ]] || die 'This gateway uses a custom DNS integration. Leaving it unchanged.' ;;
 esac
 case "${1:-}" in
     doctor) doctor ;;
@@ -984,25 +1111,25 @@ case "${1:-}" in
         panel_networks ;;
     panel-set)
         lock; platform; check_units
-        marked && has_ag && [[ -f $D/enabled && ! -e $D/pending && -s $D/panel.conf && -f $C/ui/panel_access.py ]] || die 'Actualiza o repara el gestor antes de cambiar el panel'
+        marked && has_ag && [[ -f $D/enabled && ! -e $D/pending && -s $D/panel.conf && -f $C/ui/panel_access.py ]] || die 'Update or repair the manager before changing dashboard access'
         verify_release "$C"
-        grep -Fq 'ui/panel_access.py serve ' "$UNITS/$WEB.service" || die 'Repara la unidad HTTPS antes de continuar'
-        systemctl is-active --quiet "$AG" && systemctl is-active --quiet "$WEB.socket" || die "El panel necesita AdGuard activo"
+        grep -Fq 'ui/panel_access.py serve ' "$UNITS/$WEB.service" || die 'Repair the HTTPS unit before continuing'
+        systemctl is-active --quiet "$AG" && systemctl is-active --quiet "$WEB.socket" || die "The dashboard requires AdGuard to be running"
         python3 -EsB "$C/ui/panel_access.py" set "${2:-}" "${3:-}"
         panel_status ;;
     startup)
         platform boot
         if [[ ${2:-} == tailscale && -f $D/tsdns.json ]]; then ts_dns check-group; fi
-        marked && [[ -f $D/enabled ]] || die 'Se necesita una instalación activa' ;;
+        marked && [[ -f $D/enabled ]] || die 'Active installation required' ;;
     check-lan) check_addresses "$D" ;;
     lan-preview) platform; multi_dns preview "${@:2}" ;;
     lan-on) lock; platform; lan_on "${@:2}" ;;
     trial)
         # The unique transient unit is the trial lock. Leave no lock file.
         preflight
-        [[ ! -e address && ! -e panel.conf && ! -e extra-lans ]] || die 'La prueba solo admite loopback'
+        [[ ! -e address && ! -e panel.conf && ! -e extra-lans ]] || die 'Only loopback is allowed during the test'
         if marked; then
-            [[ $(awk '/^MemAvailable:/{print $2}' /proc/meminfo) -ge 450560 ]] || die 'La repetición de la prueba necesita 440 MiB libres'
+            [[ $(awk '/^MemAvailable:/{print $2}' /proc/meminfo) -ge 450560 ]] || die 'Repeating the test requires 440 MiB of free RAM'
         fi
         check_local trial
         systemd-run --wait --pipe --collect --quiet --unit=ucgf-trial \
@@ -1011,41 +1138,42 @@ case "${1:-}" in
             -p CapabilityBoundingSet= -p MemoryMax=400M -p UMask=0077 "$PWD/manage" trial-worker ;;
     trial-worker) trial ;;
     exercise)
-        [[ $PWD =~ ^/data/\.ucgf-test\.[A-Za-z0-9]{8}$ ]] || die 'Se requiere un directorio de prueba temporal'
+        [[ $PWD =~ ^/data/\.ucgf-test\.[A-Za-z0-9]{8}$ ]] || die 'Temporary test directory required'
         # shellcheck source=/dev/null
         source "$PWD/exercise"
         exercise ;;
     isolated-net)
-        [[ $(ip -o link show up | awk -F': ' '{print $2}') == lo && -z $(ip -4 route) && -z $(ip -6 route show default) ]] || die 'Fallo de aislamiento' ;;
+        [[ $(ip -o link show up | awk -F': ' '{print $2}') == lo && -z $(ip -4 route) && -z $(ip -6 route show default) ]] || die 'Isolation failed' ;;
     isolated-check)
         C=${0%/*}; SOCK=$2
         "$C/manage" isolated-net
         check
         dns_check udp allow c000027b
         dns_check tcp allow c000027b
-        [[ $(state) = NeedsLogin ]] || die 'Estado de prueba no válido' ;;
+        [[ $(state) = NeedsLogin ]] || die 'Invalid test state' ;;
     ts-policy)
         C=${0%/*}; SOCK=${RUNTIME_DIRECTORY:-/run/ucg-fiber}/ts.sock
         ts_policy ;;
+    add) lock; add_application ;;
     install|update) lock; deploy "$1" "${2:-}" ;;
     updates-check|updates-apply|updates-daily)
         platform
-        marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'Falta una instalación activa compatible'
+        marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'No compatible active installation'
         exec 8>/run/ucg-fiber.updates.lock
-        flock -n 8 || die 'Hay otra comprobación de versiones en curso'
+        flock -n 8 || die 'Another version check is running'
         python3 -IB "$C/updates.py" "${1#updates-}" ;;
     updates-watch)
         sleep 90
         while [[ -f $D/autoupdate && -f $D/enabled && -x $C/manage ]]; do
-            "$C/manage" updates-daily || log 'Actualización pendiente de revisión'
+            "$C/manage" updates-daily || log 'Update pending review'
             delay=$(python3 -IB "$C/updates.py" delay) || delay=900
             [[ $delay =~ ^[1-9][0-9]{0,2}$ ]] || delay=900
             sleep "$delay"
         done ;;
     updates-on)
         lock; platform; check_units
-        marked && [[ -f $D/enabled && -f $C/updates.service && ! -e $D/site-dns ]] || die 'Esta instalación necesita revisión'
-        python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Se necesita Python 3.9 o posterior'
+        marked && [[ -f $D/enabled && -f $C/updates.service && ! -e $D/site-dns ]] || die 'This installation needs review'
+        python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Python 3.9 or later required'
         verify_release "$C"
         place "$C/updates.service" "$UNITS/$UPD" 644
         systemctl daemon-reload
@@ -1053,22 +1181,23 @@ case "${1:-}" in
         if ! systemctl --quiet enable --now "$UPD" || ! systemctl is-active --quiet "$UPD"; then
             rm -f "$D/autoupdate"
             systemctl --quiet disable --now "$UPD" || true
-            die 'No se ha podido activar el servicio de actualizaciones'
+            die 'Could not enable the update service'
         fi
-        log 'Comprobación de versiones estables cada 24 horas activada' ;;
+        log 'Stable update checks enabled every 24 hours' ;;
     updates-off)
         lock; check_units
-        marked || die 'Falta una instalación'
+        marked || die 'No installation found'
         rm -f "$D/autoupdate"
         if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
-        log 'Actualizaciones manuales' ;;
+        log 'Manual updates' ;;
     status) show ;;
     repair)
-        lock; preflight; marked || die 'No existe estado previo'
+        lock; preflight; marked || die 'No previous state'
         check_switch_slot
+        if [[ -s $D/pending/addition ]]; then undo_addition; exit 0; fi
         check_addresses "$D"
         if [[ -s $D/pending/previous ]]; then
-            log 'Recuperando la actualización interrumpida'
+            log 'Recovering interrupted update'
             restore_previous "$D/pending"
             exit 0
         fi
@@ -1080,13 +1209,13 @@ case "${1:-}" in
         restore_units
         check ;;
     rollback) lock; preflight
-        if ! marked || [[ ! -s $D/previous || ! -f $D/enabled || -e $D/pending ]]; then die 'No hay versión anterior disponible. Revisa status o repair'; fi
+        if ! marked || [[ ! -s $D/previous || ! -f $D/enabled || -e $D/pending ]]; then die 'No previous version available. Check status or use repair'; fi
         check_addresses "$D"; restore_previous ;;
     uninstall|purge) lock; check_units; uninstall "$1" ;;
     login)
         lock; platform
-        [[ $(state) == NeedsLogin ]] || die 'El nodo ya está asociado o no está listo. Comprueba status.'
-        [[ ${2:-ucg-fiber} =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die 'Nombre de nodo no válido'
+        [[ $(state) == NeedsLogin ]] || die 'Node already linked or not ready. Check status.'
+        [[ ${2:-ucg-fiber} =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die 'Invalid node name'
         ts up --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false \
             --hostname="${2:-ucg-fiber}" --advertise-exit-node=false --advertise-routes= --timeout=15m
         ts set --auto-update=false ;;
@@ -1104,5 +1233,5 @@ case "${1:-}" in
     dns-off) lock; dns_off ;;
     watch) watch ;;
     clear) clear_rules ;;
-    *) die 'Operación no reconocida' ;;
+    *) die 'Unknown operation' ;;
 esac

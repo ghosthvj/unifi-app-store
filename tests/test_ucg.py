@@ -1,4 +1,4 @@
-"""Pruebas sin SSH ni acceso a Internet. Ejecutar python3 -m unittest discover -s tests."""
+"""No SSH or internet access. Run python3 -m unittest discover -s tests."""
 from pathlib import Path
 import configparser
 import hashlib
@@ -112,8 +112,8 @@ class NetworkTests(unittest.TestCase):
 
     def test_tailscale_arguments(self):
         with patch.object(ucg, "execute") as execute:
-            ucg.main(["login", "--hostname", "router-prueba"])
-            self.assertEqual(execute.call_args.args[2], ["router-prueba"])
+            ucg.main(["login", "--hostname", "test-router"])
+            self.assertEqual(execute.call_args.args[2], ["test-router"])
             ucg.main(["routes", "--subnet", "10.4.0.0/24", "--exit-node", "--allow-incoming"])
             self.assertEqual(execute.call_args.args[2], ["10.4.0.0/24", "true"])
             ucg.main(["routes"])

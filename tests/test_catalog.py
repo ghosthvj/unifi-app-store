@@ -1,4 +1,4 @@
-"""Pruebas de catálogo, teclado y terminales con y sin color."""
+"""Catalog, keyboard, color and plain terminal tests."""
 from contextlib import redirect_stdout
 from dataclasses import replace
 import io
@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from compat import APPLICATIONS, BUILTINS, BUNDLES, App, profiles, checked_profiles
-import instalar as w
+import wizard as w
 import selector
 import router
 import ucg
@@ -22,7 +22,7 @@ class Terminal(io.StringIO):
         return True
 
 
-EXTRA = tuple(App('app'+str(i),'Aplicación '+str(i),'Red','1.2.3','Descripción breve.')
+EXTRA = tuple(App('app'+str(i),'App '+str(i),'Network','1.2.3','Short description.')
               for i in range(1,19))
 MANY = BUILTINS + EXTRA
 
@@ -37,15 +37,15 @@ class Catalog(unittest.TestCase):
 
     def test_explicit_choices_only(self):
         val,screen,prompts = self.use(['','1,2',''],MANY)
-        self.assertIn('Marca al menos una aplicación', screen)
+        self.assertIn('Select at least one app', screen)
         self.assertEqual(len(prompts),3)
         self.assertEqual(val,'both')
         self.assertEqual(BUNDLES['both'],('adguard','tailscale'))
         self.assertEqual(list(checked_profiles()),['both',*(card.key for card in APPLICATIONS)])
-        first = screen.split('¿Qué quieres instalar?')[1]
-        self.assertIn('0 de 20', first)
+        first = screen.split('What would you like to install?')[1]
+        self.assertIn('0 of 20', first)
         self.assertNotIn('[x]', first)
-        self.assertNotIn('AdGuard Home y Tailscale', first)
+        self.assertNotIn('AdGuard Home and Tailscale', first)
 
     def test_aliases_and_multiple_selection(self):
         for key,choice in [(' 1 ','adguard'),('2','tailscale'),('ADGUARD','adguard'),
@@ -60,9 +60,9 @@ class Catalog(unittest.TestCase):
             with self.subTest(keys=keys):
                 val,screen,prompts=self.use(['2',keys,''])
                 self.assertEqual((val,len(prompts)),('tailscale',3))
-                self.assertIn('sin repetirlos',screen)
+                self.assertIn('without duplicates',screen)
         val,screen,_=self.use(['1,3','','3',''],MANY)
-        self.assertIn('aún no se pueden instalar juntas',screen)
+        self.assertIn('cannot be installed together yet',screen)
         self.assertEqual(val,'adguard')
 
     def test_cancel_before_any_network_call(self):
@@ -71,46 +71,46 @@ class Catalog(unittest.TestCase):
              patch('builtins.input',side_effect=['1,2','q']):
             router.wizard()
             run.assert_not_called()
-        self.assertIsNone(self.use(['salir'])[0])
+        self.assertIsNone(self.use(['quit'])[0])
 
     def test_preview_uses_the_same_picker_without_ssh_or_installation(self):
         for args,keys,expected in (
-                (['--demo'],['2',''],f'Has marcado 1 de {len(APPLICATIONS)}'),
-                (['--demo','20'],['1','p','20','*',''],f'Has marcado 2 de {max(20,len(APPLICATIONS))}'),
-                (['--demo','20'],['/vpn','2','/','1','q'],'Cancelado'),
-                (['--help'],[],'Uso · instalar.sh')):
+                (['--demo'],['2',''],f'Selected 1 of {len(APPLICATIONS)}'),
+                (['--demo','20'],['p','20'],f'Selected 1 of {max(20,len(APPLICATIONS))}'),
+                (['--demo','20'],['/vpn','1','/','q'],'Canceled'),
+                (['--help'],[],'Usage · setup.sh')):
             with self.subTest(args=args),redirect_stdout(io.StringIO()) as out, \
                     patch('builtins.input',side_effect=keys),patch.object(w,'session') as ssh, \
                     patch.object(w,'suggest') as gateway,patch.object(w,'wizard') as deploy, \
                     patch.object(w,'catalog') as install_picker,patch.object(ucg,'fetch') as fetch:
                 w.main(args)
                 self.assertIn(expected,out.getvalue())
-                if keys:self.assertIn('No se han hecho cambios',out.getvalue())
+                if keys:self.assertIn('No changes were made',out.getvalue())
                 for effect in (ssh,gateway,deploy,install_picker,fetch):effect.assert_not_called()
         for args in (['--demo','200'],['--dem'],['--demo','--host','10.20.1.1']):
-            with self.subTest(args=args),self.assertRaisesRegex(ValueError,'desconocida'):
+            with self.subTest(args=args),self.assertRaisesRegex(ValueError,'Unknown option'):
                 w.main(args)
 
     def test_pager_retains_absolute_numbers(self):
         val,screen,prompts=self.use(['p','20',''],MANY)
         self.assertEqual(val,'app18')
-        self.assertIn('Página 5/5',screen)
-        self.assertIn('20  [x]  Aplicación 18',screen)
-        self.assertEqual(prompts,['Selección >']*3)
+        self.assertIn('Page 5/5',screen)
+        self.assertIn('20  [x]  App 18',screen)
+        self.assertEqual(prompts,['Selected >']*3)
         self.assertEqual(self.use(['1','p','n','2',''],MANY)[0],'both')
 
     def test_category_filter_and_reset(self):
         val,screen,_=self.use(['/vpn','1','2',''],MANY)
         self.assertEqual(val,'tailscale')
-        self.assertIn('oculta',screen)
-        self.assertNotIn('AdGuard',screen.rsplit('¿Qué quieres instalar?',1)[-1])
-        val,_,_=self.use(['/ApliCACIón 18','20','/',''],MANY)
+        self.assertIn('hidden',screen)
+        self.assertNotIn('AdGuard',screen.rsplit('What would you like to install?',1)[-1])
+        val,_,_=self.use(['/aPp 18','20','/',''],MANY)
         self.assertEqual(val,'app18')
 
     def test_selection_visible_when_searching(self):
         val,screen,_=self.use(['1','/vpn','2',''])
         self.assertEqual(val,'both')
-        self.assertIn('Selección · AdGuard Home, Tailscale',screen.rsplit('¿Qué quieres instalar?',1)[-1])
+        self.assertIn('Selected · AdGuard Home, Tailscale',screen.rsplit('What would you like to install?',1)[-1])
 
     def test_selected_filter_keeps_absolute_ids_and_updates_focus(self):
         state=selector.Selection(MANY,BUNDLES)
@@ -121,7 +121,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(state.page(2),(['adguard','tailscale'],1,1))
         self.assertEqual(state.confirm(),'both')
         self.assertEqual(state.focus,1)
-        with self.assertRaisesRegex(ValueError,'oculta'):
+        with self.assertRaisesRegex(ValueError,'hidden'):
             state.update('20',2)
         state.update('1,2',2)
         self.assertEqual(state.focus,0)
@@ -134,19 +134,19 @@ class Catalog(unittest.TestCase):
 
     def test_short_console_never_hides_the_controls_on_a_full_page(self):
         from unicodedata import east_asian_width
-        apps=MANY+(replace(EXTRA[0],key='long',name='Servidor de red con nombre largo '+'東京'*24),)
+        apps=MANY+(replace(EXTRA[0],key='long',name='Network server with a long name '+'東京'*24),)
         state=selector.Selection(apps,BUNDLES)
         state.toggle(','.join(state.numbers.values()))
         for width,height in ((30,12),(32,14),(38,18),(42,17),(60,20),(64,22),(92,24)):
-            for query in ('/','/a','/red','*','/nada'):
+            for query in ('/','/a','/network','*','/nada'):
                 state.update(query,2)
                 seen=[]
                 while True:
-                    rows,n=selector.draw(state,lambda s,_:s,True,width,height,'Opción no válida. Vuelve a elegir.')
+                    rows,n=selector.draw(state,lambda s,_:s,True,width,height,'Invalid option. Choose again.')
                     self.assertLess(len(rows)+1,height,(width,height,query))
                     self.assertTrue(all(sum(1+(east_asian_width(k) in 'WF') for k in row)<=width-2 for row in rows))
-                    self.assertIn('Intro',' '.join(rows))
-                    self.assertIn('Espacio',' '.join(rows))
+                    self.assertIn('Enter',' '.join(rows))
+                    self.assertIn('Space',' '.join(rows))
                     page,at,total=state.page(n)
                     seen.extend(page)
                     self.assertEqual(n,selector.draw(state,lambda s,_:s,True,width,height,'')[1])
@@ -159,7 +159,7 @@ class Catalog(unittest.TestCase):
         val,screen,prompts=self.use(['/nada','','/','2',''])
         self.assertEqual(val,'tailscale')
         self.assertEqual(len(prompts),5)
-        self.assertIn('Sin coincidencias',screen)
+        self.assertIn('No matches',screen)
 
     def test_small_screen(self):
         _,screen,_=self.use(['2',''],size=(40,17))
@@ -168,7 +168,7 @@ class Catalog(unittest.TestCase):
 
     def test_single_and_multiple_groups(self):
         val,screen,_=self.use(['1',''],APPLICATIONS[:1],{})
-        self.assertIn('1 de 1',screen)
+        self.assertIn('1 of 1',screen)
         self.assertEqual(val,'adguard')
         groups={'trio':('adguard','tailscale','app1')}
         self.assertEqual(self.use(['3,1,2',''],MANY,groups)[0],'trio')
@@ -220,9 +220,10 @@ class Catalog(unittest.TestCase):
                  patch.dict(os.environ,{'TERM':'screen-256color'},clear=True), redirect_stdout(Terminal()) as out, \
                  patch.object(selector.shutil,'get_terminal_size',return_value=os.terminal_size((92,24))):
                 original=termios.tcgetattr(slave)
-                os.write(master,b' \x1b[B \x1b[A \nnext-input\n')
+                os.write(master,b'\x1b[B\nnext-input\n')
                 self.assertEqual(w.catalog(),'tailscale')
-                self.assertIn('Selección · AdGuard Home, Tailscale',out.getvalue())
+                self.assertIn('Choose one app',out.getvalue())
+                self.assertNotIn('Space toggle',out.getvalue())
                 self.assertEqual(reader.readline(),'next-input\n')
                 self.assertEqual(original,termios.tcgetattr(slave))
         finally:
@@ -237,10 +238,10 @@ class Catalog(unittest.TestCase):
     def test_repeated_info_keeps_changes_warnings_and_failures(self):
         messages=io.StringIO()
         with redirect_stdout(messages),ucg.interactive():
-            for _ in range(3):ucg.report('panel','Panel HTTPS · 13443')
-            ucg.report('panel','Panel HTTPS · 13444')
-            ucg.report('panel','Panel HTTPS · 13444',force=True)
-        self.assertEqual(messages.getvalue().splitlines(),['Panel HTTPS · 13443','Panel HTTPS · 13444','Panel HTTPS · 13444'])
+            for _ in range(3):ucg.report('panel','HTTPS dashboard · 13443')
+            ucg.report('panel','HTTPS dashboard · 13444')
+            ucg.report('panel','HTTPS dashboard · 13444',force=True)
+        self.assertEqual(messages.getvalue().splitlines(),['HTTPS dashboard · 13443','HTTPS dashboard · 13444','HTTPS dashboard · 13444'])
         self.assertIsNone(ucg._shown.get())
 
     def test_disabled_visual_navigation_for_unrecognized_terminal(self):
@@ -263,8 +264,8 @@ class Catalog(unittest.TestCase):
     def test_ambiguous_or_malformed_entries(self):
         for overrides in (dict(name='Q'),dict(name='*'),dict(key='p'),dict(name='2'),dict(name='/t'),
                           dict(key='both'),dict(name='ADGUARD'),dict(name='Tailscale'),
-                          dict(name='a,b'),dict(name='AdGuard Home y Tailscale'),
-                          dict(description='\x1b[2J'),dict(category='Red\ninterna'),dict(version='')):
+                          dict(name='a,b'),dict(name='AdGuard Home and Tailscale'),
+                          dict(description='\x1b[2J'),dict(category='Network\ninternal'),dict(version='')):
             with self.subTest(overrides=overrides),self.assertRaises(ValueError):
                 profiles(APPLICATIONS+(replace(EXTRA[0],**overrides),))
         for groups in ({'both':('tailscale','missing')},{'adguard':('adguard','tailscale')},
@@ -273,9 +274,9 @@ class Catalog(unittest.TestCase):
                 profiles(APPLICATIONS,groups)
 
     def test_catalog_metadata_cannot_enable_an_installer(self):
-        with self.assertRaisesRegex(ValueError,'Falta el instalador'):
+        with self.assertRaisesRegex(ValueError,'Missing installer'):
             checked_profiles(MANY)
-        with self.assertRaisesRegex(ValueError,'Falta el instalador'):
+        with self.assertRaisesRegex(ValueError,'Missing installer'):
             checked_profiles(APPLICATIONS,{'both':('tailscale','adguard')})
         with self.assertRaises(ValueError):
             ucg.selected_sources('arm64','app1')
@@ -291,9 +292,9 @@ class Catalog(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True),redirect_stdout(out),patch.object(selector.sys,'stdin',io.StringIO()), \
                  patch('builtins.input',side_effect=['2','']), \
                  patch.object(w.shutil,'get_terminal_size',return_value=os.terminal_size((92,24))):
-                w.brand('EN EL GATEWAY')
+                w.brand('ON THE GATEWAY')
                 self.assertEqual(w.catalog(),'tailscale')
-                w.stage(1,'Comprobación de servicios')
+                w.stage(1,'Service check')
             return out.getvalue()
         plain=draw(False,'xterm-256color')
         self.assertNotIn('\x1b',plain)
@@ -303,25 +304,25 @@ class Catalog(unittest.TestCase):
             result=draw(True,term)
             self.assertIn('\x1b[',result)
             self.assertEqual(re.sub(r'\x1b\[[0-9;]*m','',result),plain)
-            self.assertIn('1 de 3 · Comprobación',plain)
+            self.assertIn('1 of 3 · Service',plain)
 
     def test_theme_follows_terminal_and_redirects_stay_plain(self):
         def render(env,redirect=False):
             output=io.StringIO() if redirect else Terminal()
             with patch.dict(os.environ,env,clear=True),redirect_stdout(output):
-                return w.ink('Listo','accent')
+                return w.ink('Ready','accent')
         dark={'TERM':'xterm-256color','COLORFGBG':'15;0'}
         light=dict(dark,COLORFGBG='0;15')
         basic={'TERM':'xterm'}
         for env in (dark,light,basic):
-            self.assertTrue(render(env).endswith('Listo\x1b[0m'))
-            self.assertEqual(render(env,True),'Listo')
+            self.assertTrue(render(env).endswith('Ready\x1b[0m'))
+            self.assertEqual(render(env,True),'Ready')
         self.assertNotEqual(render(dark),render(light))
         self.assertNotIn('38;5;',render(basic))
         force={'TERM':'dumb','FORCE_COLOR':'1'}
         self.assertEqual(render(force),render(basic))
-        self.assertEqual(render(dict(force,NO_COLOR='')),'Listo')
-        self.assertEqual(render(force,True),'Listo')
+        self.assertEqual(render(dict(force,NO_COLOR='')),'Ready')
+        self.assertEqual(render(force,True),'Ready')
 
     def test_cursor_and_selection_are_independent(self):
         state=selector.Selection(APPLICATIONS,BUNDLES)
@@ -343,14 +344,14 @@ class Catalog(unittest.TestCase):
             for index in range(1,11):
                 with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=[str(index)]):
                     w.main(['--demo-menu'])
-                    self.assertIn('No se han hecho cambios',view.getvalue())
-                    self.assertIn('Acceso al panel de AdGuard',view.getvalue())
-                    if index==4:self.assertIn('Opción · Desinstalar y conservar datos',view.getvalue())
+                    self.assertIn('No changes were made',view.getvalue())
+                    self.assertIn('AdGuard dashboard access',view.getvalue())
+                    if index==4:self.assertIn('Option · Uninstall and keep data',view.getvalue())
             for action in (dispatch,execute,ssh,cli):action.assert_not_called()
 
     def test_warnings_do_not_look_like_success(self):
         rows=['ucgf-dns.service active / enabled','ucgf-dns.service inactive / disabled',
-              'ucgf-dns.service failed / enabled','· Tailscale · NeedsLogin','Sin datos']
+              'ucgf-dns.service failed / enabled','· Tailscale · NeedsLogin','No data']
         with patch.dict(os.environ,{'TERM':'screen-256color'},clear=True),redirect_stdout(Terminal()) as out:
             w.display_status('\n'.join(rows))
             self.assertEqual(out.getvalue().splitlines(),[w.ink(r,s) for r,s in
@@ -360,10 +361,10 @@ class Catalog(unittest.TestCase):
         with redirect_stdout(Terminal()) as view,patch.dict(os.environ,{'TERM':'xterm'},clear=True), \
                 patch.object(w.shutil,'get_terminal_size',return_value=os.terminal_size((46,20))), \
                 patch('builtins.input',return_value='no') as reply:
-            self.assertEqual(w.ask('Actualizar conservando selección y datos. Para confirmar escribe ACTUALIZAR'),'no')
-            self.assertIn('Para confirmar escribe ACTUALIZAR > ',reply.call_args.args[0])
-            w.detail('Panel','https://192.168.142.248:13443/','accent')
-            w.stage(2,'Instalación y comprobación de los servicios')
+            self.assertEqual(w.ask('Update and keep selected apps and data. To confirm, type UPDATE'),'no')
+            self.assertIn('To confirm, type UPDATE > ',reply.call_args.args[0])
+            w.detail('Dashboard','https://192.168.142.248:13443/','accent')
+            w.stage(2,'Install and verify services')
             text=re.sub(r'\x1b\[[0-9;]*m','',view.getvalue())
             self.assertIn('https://192.168.142.248:13443/',text)
             self.assertLessEqual(max(map(len,text.splitlines())),44)
@@ -373,7 +374,7 @@ class Catalog(unittest.TestCase):
               dict(dev='br15',addr='172.20.15.1/24',src='172.20.15.0/24',zone='UBIOS_GUEST_LOCAL_USER',target='10.24.0.1')]
         s=io.StringIO()
         with redirect_stdout(s):w.display_status(json.dumps(rows))
-        self.assertIn('172.20.15.0/24 → 172.20.15.1 · AdGuard en 10.24.0.1',s.getvalue())
+        self.assertIn('172.20.15.0/24 → 172.20.15.1 · AdGuard on 10.24.0.1',s.getvalue())
         self.assertNotIn('[{',s.getvalue())
         rows[0]['target']='10.24.0.8'
         s=io.StringIO()

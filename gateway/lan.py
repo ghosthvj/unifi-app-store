@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DNS IPv4 solicitado al gateway. Mantiene primero las reglas de UniFi."""
+"""IPv4 DNS requests to the gateway. UniFi rules take priority."""
 from __future__ import annotations
 import hashlib
 import ipaddress as ip
@@ -30,7 +30,7 @@ def command(*args, absent=False):
     if absent and p.returncode==1:
         return None
     if p.returncode:
-        raise RuntimeError(f'{args[0]} · no se pudo comprobar o aplicar la regla ({p.returncode})')
+        raise RuntimeError(f'{args[0]} · could not check or apply rule ({p.returncode})')
     return p.stdout
 
 def ipt(table,*args,absent=False):
@@ -52,7 +52,7 @@ def rules(table,chain):
 
 def zone(dev):
     choices=[r[3] for r in rules('filter',HOOK) if len(r)==4 and r[:3]==['-i',dev,'-j']]
-    require(len(choices)==1 and re.fullmatch(ZONES,choices[0]),f'Zona UniFi no reconocida o interfaz externa · {dev}')
+    require(len(choices)==1 and re.fullmatch(ZONES,choices[0]),f'Unknown UniFi zone or external interface · {dev}')
     return choices[0]
 
 def privilege(chain,proto):
@@ -60,7 +60,7 @@ def privilege(chain,proto):
     for i,r in enumerate(rules('filter',chain),1):
         if (len(r)>2 and r[-2]=='-j' and r[-1].startswith('UCGF_ACL_')
                 and '-p' in r and r[r.index('-p')+1]==proto):
-            raise ValueError(f'La regla gestionada precede al permiso DNS de UniFi · {chain}')
+            raise ValueError(f'Managed rule precedes the UniFi DNS allowance · {chain}')
         if r==['-j','ACCEPT']:
             return 0
         if r==['-p',proto,'-m',proto,'--dport','53','-j','ACCEPT']:
@@ -69,46 +69,46 @@ def privilege(chain,proto):
             blocked=(len(r)==7 and r[:3]==['-m','set','--match-set'] and
                      r[3].startswith('UBIOS_blocked_clients_') and r[4:]==['src','-j','DROP'])
             if not blocked:
-                raise ValueError(f'Política de bloqueo personalizada o sin permiso DNS · {chain}')
-    raise ValueError(f'Falta permiso DNS directo · {chain}')
+                raise ValueError(f'Custom deny policy or missing DNS permission · {chain}')
+    raise ValueError(f'Missing direct DNS allowance · {chain}')
 
 def parse_row(row):
     fields={'dev','addr','src','zone'}
     require(isinstance(row,dict) and set(row) in (fields,fields|{'target'}) and
-            all(isinstance(v,str) for v in row.values()),'Registro de LAN no válido')
-    require(re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',row['dev']) and re.fullmatch(ZONES,row['zone']),'Interfaz o zona no válida')
+            all(isinstance(v,str) for v in row.values()),'Invalid LAN record')
+    require(re.fullmatch(r'[A-Za-z0-9_.-]{1,15}',row['dev']) and re.fullmatch(ZONES,row['zone']),'Invalid interface or zone')
     a=ip.IPv4Interface(row['addr'])
     n=ip.IPv4Network(row['src'])
     if 'target' in row:
-        require(any(ip.IPv4Address(row['target']) in p for p in PRIVATE),'Destino DNS no local')
+        require(any(ip.IPv4Address(row['target']) in p for p in PRIVATE),'DNS destination is not local')
     require(any(a.network.subnet_of(x) for x in PRIVATE) and a.network.prefixlen<=30 and
-            a.ip not in (a.network.broadcast_address,a.network.network_address),'Gateway no válido')
+            a.ip not in (a.network.broadcast_address,a.network.network_address),'Invalid gateway')
     require(n.subnet_of(a.network) and n.prefixlen>=16 and
             not (n.prefixlen==32 and n.network_address in (a.ip,a.network.broadcast_address,a.network.network_address)),
-            'El origen no pertenece a la LAN o es demasiado amplio')
+            'Source outside the LAN or too broad')
     return a,n
 
 def available():
     return [l.split() for l in command(str(D/'current/manage'),'lan-records').splitlines() if l.strip()]
 
 def validate(rows):
-    require(isinstance(rows,list) and 1<=len(rows)<=16,'Selecciona entre una y dieciséis redes')
+    require(isinstance(rows,list) and 1<=len(rows)<=16,'Select one to sixteen networks')
     devs=set()
     networks=[]
     for r in rows:
         a,_=parse_row(r)
         require(r['dev'] not in devs and not any(a.network.overlaps(n) for n in networks),
-                'Se han seleccionado redes solapadas o varios alias de la misma interfaz')
+                'Overlapping networks or multiple aliases on the same interface')
         networks.append(a.network)
         devs.add(r['dev'])
     if any('target' in r for r in rows):
         primary=str(ip.IPv4Interface(rows[0]['addr']).ip)
         require(all(r.get('target')==primary for r in rows),
-                'El destino compartido debe coincidir con la primera LAN seleccionada')
+                'Shared destination must match the first selected LAN')
 
 def plan(args):
     addresses=(D/'address').read_text().split()
-    require(len(addresses)==1,'Falta una IP de gestión inequívoca')
+    require(len(addresses)==1,'No unique management address')
     shared=bool(args and args[0]=='--shared-listener')
     if shared:args=args[1:]
     if (D/'extra-lans').exists():
@@ -120,14 +120,14 @@ def plan(args):
     rows=[]
     for arg in args:
         addr,sep,src=arg.partition('=')
-        require(sep and addr in addresses,'IP LAN no incluida al instalar')
+        require(sep and addr in addresses,'LAN IP was not included during installation')
         candidates=[d for d,v in present if v==addr]
-        require(len(candidates)==1,'Interfaz ausente o ambigua')
+        require(len(candidates)==1,'Missing or ambiguous interface')
         dev=candidates[0]
         r=dict(dev=dev,addr=addr,src=src,zone=zone(dev))
         if shared:r['target']=str(ip.IPv4Interface(addresses[0]).ip)
         _,n=parse_row(r)
-        require(not allowed or any(n.subnet_of(x) for x in allowed),'Origen no autorizado por AdGuard')
+        require(not allowed or any(n.subnet_of(x) for x in allowed),'Source not allowed by AdGuard')
         r['src']=str(n)
         rows.append(r)
     validate(rows)
@@ -135,7 +135,7 @@ def plan(args):
 
 def actions(row,proto,port):
     a,n=parse_row(row)
-    require(1024<=port<=65535,'Puerto no válido')
+    require(1024<=port<=65535,'Invalid port')
     gw=str(a.ip)
     target=row.get('target',gw)
     def base(destination):
@@ -200,7 +200,7 @@ def inspect_rule(rule, state=None):
     require(defined == 1 and children <= 1 and links <= 1 and
             (not children or exact((table, name, opts))) and
             (not links or exact(link(rule))),
-            'Hay una cadena DNS modificada o una referencia ajena · ' + name)
+            'Modified DNS chain or external reference · ' + name)
     return True, bool(children), bool(links)
 
 
@@ -211,9 +211,9 @@ def exists(rule, state=None):
 def reserve(rule, state):
     table, _, _ = rule
     require(chain_id(rule) not in state,
-            'Ya existe una cadena para ese origen · ' + chain_id(rule))
+            'A chain already exists for this source · ' + chain_id(rule))
     # Also validate DNAT and owner/conntrack match support before writing state.
-    require(not exact(rule), 'Ya existe una regla directa para ese origen')
+    require(not exact(rule), 'A direct rule already exists for this source')
 
 
 def detach(rule, state=None):
@@ -235,7 +235,7 @@ def retire(rule, state=None):
     defined, ready, connected = inspect_rule(rule, state)
     if not defined:
         return
-    require(not connected, 'No se pudo retirar el enlace de DNS · ' + name)
+    require(not connected, 'Could not remove the DNS jump · ' + name)
     if ready:
         ipt(table, '-D', name, *opts)
     ipt(table, '-X', name)
@@ -282,30 +282,30 @@ def clean(rows,port):
             for pair in pairs:
                 try:phase(pair[index],state)
                 except errors as e:failures.append(str(e))
-    require(not failures,'No se pudo retirar todo el DNS gestionado')
+    require(not failures,'Could not remove all managed DNS rules')
 
 def check_policy(rows,port,apply=False,verify=False):
     validate(rows)
     if 'target' in rows[0]:
-        require((D/'address').read_text().strip()==rows[0]['addr'],'Ha cambiado la LAN que sirve el DNS')
+        require((D/'address').read_text().strip()==rows[0]['addr'],'The LAN serving DNS has changed')
     devs=available()
     nat=ipt('nat','-S','PREROUTING').splitlines()
-    require(not any(OLD_TAG in l for l in nat),'Quedan reglas del gestor anterior. Revisa el DNS antes de continuar.')
+    require(not any(OLD_TAG in l for l in nat),'Rules from a previous manager remain. Check DNS before continuing.')
     order=[shlex.split(line) for line in nat]
     own=[i for i,r in enumerate(order) if len(r)>=4 and r[-2]=='-j' and r[-1].startswith('UCGF_LAN_')]
     allowed={chain_id(actions(row,proto,port)[1]) for row in rows for proto in PROTOS}
-    require(all(order[i][-1] in allowed for i in own),'Hay reglas DNS de otra selección. Revisa los orígenes antes de continuar.')
+    require(all(order[i][-1] in allowed for i in own),'DNS rules from another selection remain. Check the sources before continuing.')
     data={table:inventory(table) for table in ('nat','filter')}
     # Ignore comment text that merely mentions a native jump.
     native=[i for i,r in enumerate(order) if r[:2]==['-A','PREROUTING'] and
             r[-2:]==['-j','UBIOS_PREROUTING_JUMP'] and
             (len(r)==4 or (len(r)==8 and r[2:5]==['-m','comment','--comment']))]
-    require(len(native)==1,'No se pudo verificar el orden de las reglas nativas de UniFi')
-    require(not own or min(own)>native[0],'Las reglas nativas de UniFi deben tener prioridad')
+    require(len(native)==1,'Cannot verify the order of native UniFi rules')
+    require(not own or min(own)>native[0],'Native UniFi rules must take priority')
     for row in rows:
         dev=row['dev']
         require([d for d,v in devs if v==row['addr']]==[dev] and zone(dev)==row['zone'],
-                f'Ha cambiado la LAN o su zona · {dev}')
+                f'The LAN or its zone has changed · {dev}')
         for proto in PROTOS:
             pos=privilege(row['zone'],proto)
             allow,nat_rule=actions(row,proto,port)
@@ -315,7 +315,7 @@ def check_policy(rows,port,apply=False,verify=False):
                 ensure(nat_rule,state=data['nat'])
             elif verify:
                 present = exists(allow,data['filter']) if pos else chain_id(allow) not in data['filter']
-                require(exists(nat_rule,data['nat']) and present,'Reglas incompletas')
+                require(exists(nat_rule,data['nat']) and present,'Incomplete rules')
             else:
                 reserve(nat_rule,data['nat'])
                 reserve(allow,data['filter'])
@@ -330,14 +330,14 @@ def probe(host,port,tcp):
         if tcp:
             s.sendall(len(query).to_bytes(2,'big')+query)
             size=int.from_bytes(s.recv(2,socket.MSG_WAITALL),'big')
-            require(48<=size<=1024,'Longitud de respuesta DNS no válida')
+            require(48<=size<=1024,'Invalid DNS response length')
             out=s.recv(size,socket.MSG_WAITALL)
         else:
             s.sendall(query)
             out=s.recv(1024)
         require(len(out)>=48 and out[:2]==xid and out[2]&0x80 and not out[3]&15 and out[4:8]==b'\0\1\0\1'
                 and out[12:32]==query[12:] and out[32:38]==b'\xc0\x0c\0\1\0\1'
-                and out[42:48]==b'\0\4\0\0\0\0','No se ha podido confirmar el bloqueo DNS')
+                and out[42:48]==b'\0\4\0\0\0\0','Could not confirm DNS blocking')
 
 def healthy(rows,port):
     command('systemctl','is-active','--quiet','ucgf-adguard.service')
@@ -348,7 +348,7 @@ def healthy(rows,port):
             listeners.add((cols[0],cols[4]))
     for r in rows:
         host=r.get('target',str(parse_row(r)[0].ip))
-        require(all((p,f'{host}:{port}') in listeners for p in PROTOS),'AdGuard no escucha en la LAN elegida')
+        require(all((p,f'{host}:{port}') in listeners for p in PROTOS),'AdGuard is not listening on the selected LAN')
     # In single-client mode the gateway's LAN address is not an allowed client.
     # Check filtering via loopback, then confirm port 53 from the actual client.
     for tcp in (False,True):probe('127.0.0.1',port,tcp)
@@ -393,11 +393,11 @@ def rate_summary(text):
     if type(quota) is not int or type(prefix) is not int or not (0 <= quota < 2**32 and 0 <= prefix <= 32):
         return ''
     if quota == 0:
-        return 'Aviso · AdGuard tiene desactivado el límite de consultas UDP.'
+        return 'Warning · The AdGuard UDP query limit is disabled.'
     if prefix == 32:
-        return f'AdGuard · {quota} consultas UDP por segundo para cada IPv4.'
-    return (f'Aviso · AdGuard comparte {quota} consultas UDP por segundo en cada subred IPv4 /{prefix}.\n'
-            '  Un equipo puede agotar la cuota de los demás. Revisa el prefijo en Ajustes → DNS.')
+        return f'AdGuard · {quota} UDP queries per second per IPv4 address.'
+    return (f'Warning · AdGuard shares {quota} UDP queries per second across each /{prefix} IPv4 subnet.\n'
+            '  One client can use the entire quota. Check the prefix under Settings → DNS.')
 
 
 def show_rate():
@@ -415,7 +415,7 @@ def main(action,*args):
         return
     port=int((D/'ports.conf').read_text().split()[0])
     if action in ('preview','prepare'):
-        require(not FILE.exists() and not FILE.is_symlink() and not (D/'scope').exists(),'Retira primero el alcance actual')
+        require(not FILE.exists() and not FILE.is_symlink() and not (D/'scope').exists(),'Remove the current scope first')
         rows=plan(args)
         healthy(rows,port)
         check_policy(rows,port)
@@ -433,7 +433,7 @@ def main(action,*args):
             finally:
                 temp.unlink(missing_ok=True)
         return
-    require(not FILE.is_symlink(),'Configuración DNS no válida')
+    require(not FILE.is_symlink(),'Invalid DNS configuration')
     rows=json.loads(FILE.read_text())
     validate(rows)
     if action=='verify':
@@ -446,15 +446,15 @@ def main(action,*args):
             try:
                 healthy(rows,port)
                 check_policy(rows,port,apply=True)
-                if last:print('DNS local recuperado',flush=True)
+                if last:print('Local DNS restored',flush=True)
                 last=''
             except (OSError,ValueError,RuntimeError,sp.TimeoutExpired) as e:
                 clean(rows,port)
-                if str(e)!=last:print('DNS nativo activo ·',e,flush=True)
+                if str(e)!=last:print('Native DNS active ·',e,flush=True)
                 last=str(e)
             time.sleep(3 if last else 15)
     else:
-        raise ValueError('Acción DNS desconocida')
+        raise ValueError('Unknown DNS action')
 
 if __name__=='__main__':
     try: main(*sys.argv[1:])

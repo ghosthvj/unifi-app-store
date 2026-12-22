@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Administrador local de gateways UniFi. Python >= 3.9, OpenSSH y htpasswd."""
+"""Local UniFi gateway manager. Requires Python >= 3.9, OpenSSH and htpasswd."""
 from __future__ import annotations
 
 import argparse
@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.11"
+VERSION = "1.4.12"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -51,7 +51,7 @@ def verified(file, pin):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     if h.hexdigest() != pin:
-        raise ValueError(f"No coincide el SHA-256 de {file.name}. No se ejecutará.")
+        raise ValueError(f"SHA-256 mismatch for {file.name}. Execution blocked.")
 
 
 _shown = ContextVar('shown', default=None)
@@ -87,7 +87,7 @@ def selected_sources(arch, apps):
     for key, artifact in sources_for(arch).items():
         app = {owners.get(binary) for binary in artifact[2]}
         if None in app or len(app) != 1:
-            raise ValueError('Paquete de aplicación sin identificar')
+            raise ValueError('Unidentified app package')
         if app.pop() in selected_apps:
             selected[key] = artifact
     return selected
@@ -120,13 +120,13 @@ def linux_bcrypt(password):
         lib.crypt.argtypes=[ct.c_char_p,ct.c_char_p]
         lib.crypt.restype=ct.c_char_p
         if not lib.crypt_gensalt_rn(b'$2b$',11,os.urandom(16),16,salt,len(salt)):
-            raise ValueError('El router no admite bcrypt con libxcrypt')
+            raise ValueError('The router does not support bcrypt via libxcrypt')
         digest=lib.crypt(password.encode(),salt.value)
         if not digest or not re.fullmatch(rb'\$2[aby]\$11\$[./a-zA-Z0-9]{53}',digest):
-            raise ValueError('Fallo al preparar la contraseña de AdGuard')
+            raise ValueError('Could not prepare the AdGuard password')
         return digest.decode('ascii')
     except (OSError,AttributeError) as err:
-        raise ValueError('Se necesita libxcrypt con bcrypt o htpasswd. Puedes instalar desde el ordenador.') from err
+        raise ValueError('Requires libxcrypt with bcrypt or htpasswd. You can install from your computer.') from err
 
 def credentials(trial, temporary=None):
     tool = shutil.which("htpasswd") or "/usr/sbin/htpasswd"
@@ -136,19 +136,19 @@ def credentials(trial, temporary=None):
         pw=generated_password
     else:
         if not sys.stdin.isatty():
-            raise ValueError("Para elegir la contraseña de AdGuard abre una terminal interactiva")
-        pw = getpass.getpass("Nueva contraseña de AdGuard Home para admin (12–72 bytes): ")
+            raise ValueError("Open an interactive terminal to choose the AdGuard password")
+        pw = getpass.getpass("New AdGuard Home password for admin (12–72 bytes) · ")
         if not 12 <= len(pw.encode()) <= 72 or any(c in pw for c in '\r\n\0'):
-            raise ValueError("Contraseña no válida")
-        if pw != getpass.getpass("Repítela: "):
-            raise ValueError("Las contraseñas no coinciden")
+            raise ValueError("Invalid password")
+        if pw != getpass.getpass("Repeat password · "):
+            raise ValueError("Passwords do not match")
     if not os.path.isfile(tool):
         if sys.platform.startswith("linux"):return linux_bcrypt(pw)
-        raise ValueError("Falta htpasswd en este ordenador (apache2-utils en Debian)")
+        raise ValueError("Missing htpasswd on this computer (apache2-utils on Debian)")
     raw = sp.run([tool, "-niB", "-C", "11", "admin"], input=(pw + "\n").encode(),
                  stdout=sp.PIPE, check=True).stdout.decode().strip()
     if not re.fullmatch(r"admin:\$2[aby]\$11\$[./a-zA-Z0-9]{53}", raw):
-        raise ValueError("htpasswd no ha producido un hash bcrypt válido")
+        raise ValueError("htpasswd did not return a valid bcrypt hash")
     return raw.split(":", 1)[1]
 
 
@@ -164,11 +164,11 @@ def config(password_hash, address=None, trial=False, zones=(), full=False, exerc
             n = ipaddress.IPv4Network(origin, strict=True)
             selected = [a for a in addresses if n.subnet_of(a.network)]
             if len(selected) != 1 or n.prefixlen < 16:
-                raise ValueError("El cliente DNS debe pertenecer a una LAN de escucha y usar /16 o más específico")
+                raise ValueError("DNS client must be on a listening LAN with a prefix of /16 or longer")
             clients.append(source(origin, selected[0]))
     else:
         if any(a.network.prefixlen < 16 for a in addresses):
-            raise ValueError("Indica --dns-from para acotar el acceso DNS en LAN más amplias que /16")
+            raise ValueError("Specify --dns-from to restrict DNS on LANs larger than /16")
         clients.extend(str(a.network) for a in addresses)
     ups = list(upstreams) or ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"]
     own = set(hosts).union(map(str, gateway_ips))
@@ -177,7 +177,7 @@ def config(password_hash, address=None, trial=False, zones=(), full=False, exerc
         target = ipaddress.IPv4Address(match[1] if match else entry)
         if str(target) in own or target.is_loopback or target.is_link_local or target.is_multicast or not (
                 target.is_global or any(target in n for n in PRIVATE)):
-            raise ValueError("Elige otro DNS de salida, independiente del gateway")
+            raise ValueError("Choose an upstream DNS server independent of the gateway")
     if exercise:
         ups = ["https://127.0.0.1:5533/dns-query"]
     for entry in zones:
@@ -185,10 +185,10 @@ def config(password_hash, address=None, trial=False, zones=(), full=False, exerc
         labels = domain.split(".")
         if len(domain) > 253 or not all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", l)
                                          for l in labels):
-            raise ValueError("Usa --zone dominio.local=IP")
+            raise ValueError("Use --zone domain.local=IP")
         target = ipaddress.IPv4Address(resolver)
         if not any(target in n for n in PRIVATE) or str(target) in own:
-            raise ValueError("El DNS interno debe ser una IP privada diferente del UCG")
+            raise ValueError("Internal DNS must be a private IP distinct from the UCG")
         ups.append(f"[/{domain}/]{target}")
     filters = [] if trial and not exercise else [{
         "enabled": True, "id": fid, "name": name,
@@ -203,7 +203,7 @@ users:
     password: {json.dumps(password_hash)}
 auth_attempts: 5
 block_auth_min: 15
-language: es
+language: en
 log:
   enabled: true
   verbose: false
@@ -241,7 +241,7 @@ schema_version: 35
 def seed_list(fid):
     """Only download built-in public lists. Never follow URLs from an imported profile here."""
     if fid not in {i for i,_ in FILTERS}:
-        raise ValueError("Identificador de lista no previsto")
+        raise ValueError("Unexpected filter ID")
     url=f"https://adguardteam.github.io/HostlistsRegistry/assets/filter_{fid}.txt"
     with tempfile.TemporaryDirectory() as d:
         f=Path(d)/'filter.txt'
@@ -249,10 +249,10 @@ def seed_list(fid):
                 "--max-time","60","--retry","1","--max-filesize","33554432",
                 "-o",str(f),url],check=True)
         if not 1024<=f.stat().st_size<=32*1024*1024:
-            raise ValueError("El tamaño de la lista recibida no es válido")
+            raise ValueError("Invalid filter size")
         data=f.read_bytes()
         if b'\x00' in data or b'<html' in data[:512].lower() or data.count(b'\n')<100:
-            raise ValueError("El contenido de la lista recibida no es válido")
+            raise ValueError("Invalid filter contents")
         return data
 
 
@@ -297,12 +297,17 @@ def local_payload(apps, answers):
 
 
 def package(destination, initial=None, address=None, panel=None, lists=None, *,
-            arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False):
+            arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False, existing=None):
     """Build only from checked regular members, never unpack upstream paths."""
     selected = REGISTRY.members(apps)
+    complete = apps
+    if existing is not None:
+        if len(selected) != 1 or update:
+            raise ValueError("Add one new app at a time")
+        complete = REGISTRY.encode((*REGISTRY.members(existing), *selected))
     payload = list(local_payload(apps, {} if settings is None else settings))
     if 'adguard' not in selected and any([initial,address,panel,lists,extra,origins,expected]):
-        raise ValueError("El paquete no incluye AdGuard")
+        raise ValueError("Package does not include AdGuard")
     fetch(arch, apps)
     hashes = []
     with tarfile.open(destination, "w:gz", compresslevel=2) as out:
@@ -323,18 +328,18 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     if name is None:
                         continue
                     if name in found or not member.isreg() or not 52 <= member.size <= 128 << 20:
-                        raise ValueError(f"Contenido no reconocido: {name}")
+                        raise ValueError(f"Unrecognized contents · {name}")
                     info = tarfile.TarInfo(name)
                     info.size, info.mode = member.size, 0o700
                     with src.extractfile(member) as stream:
                         binary = CheckedBinary(stream, arch, name)
                         out.addfile(info, binary)
                     if binary.seen != info.size:
-                        raise ValueError(f"Ejecutable incompleto: {name}")
+                        raise ValueError(f"Incomplete executable · {name}")
                     hashes.append(binary.digest.hexdigest() + "  " + name + "\n")
                     found.add(name)
                 if found != set(members):
-                    raise ValueError(f"Faltan ejecutables en {file}")
+                    raise ValueError(f"Missing executables in {file}")
         files = ["manage", "on-boot", "updates.py", "updates.service"]
         versions = [f"UniFi Gateway {VERSION}", arch]
         if 'adguard' in selected:
@@ -342,13 +347,13 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             versions.append(f"AdGuard Home {AGH}")
             helper = (ROOT / "helper" / f"ucg-{arch}").read_bytes()
             if hashlib.sha256(helper).hexdigest() != PLATFORMS[arch].helper_digest:
-                raise ValueError("Huella del auxiliar HTTPS incorrecta")
+                raise ValueError("HTTPS helper checksum mismatch")
             check_binary(helper, arch, "ucg-helper")
             add("ucg-helper", helper, 0o700)
         if 'tailscale' in selected:
             files += ["tailscale.service","ts_options.py"]
             versions.append(f"Tailscale {TS}")
-        if REGISTRY.has(apps, 'adguard', 'tailscale'):
+        if REGISTRY.has(complete, 'adguard', 'tailscale'):
             files += ["tsdns.py", "tsdns.service"]
         for key, version, body, unit, config_json in payload:
             versions.append(f"Local {key} {version}")
@@ -358,14 +363,18 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                 add(f"init-{key}.json", config_json, track=False)
         for file in files:
             add(file, manager_source() if file=="manage" else (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
-        add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
-        for file in ('router.py','instalar.py','selector.py','panel_access.py','compat.py','profile_import.py','ucg.py',
+        # Keep the original offline entry point for existing shortcuts.
+        for entry in ('open', 'abrir'):
+            add(entry,(GATEWAY/'open').read_bytes(),0o700)
+        for file in ('install.sh','router.py','wizard.py','selector.py','panel_access.py','compat.py','profile_import.py','ucg.py',
                      'gateway/manage','gateway/__init__.py','gateway/lan.py'):
             add('ui/'+file,(ROOT/file).read_bytes())
         add("architecture", (arch + "\n").encode())
         add("components", (apps + "\n").encode())
         add("versions", (" · ".join(versions)+"\n").encode())
         add("SHA256SUMS", "".join(hashes).encode(), track=False)
+        if existing is not None:
+            add("existing-apps",(existing+"\n").encode(),track=False)
         if initial:
             add("init.yaml", initial, track=False)
             add("ports.conf", (" ".join(map(str, ports)) + "\n").encode(), track=False)
@@ -374,7 +383,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     for fid in expected:
                         body=seed_list(fid)
                         add(f"initial-filters/{fid}.txt",body,track=False)
-                        print(f"Lista {fid} recibida por HTTPS · {len(body)//1024} KiB")
+                        print(f"Filter {fid} downloaded over HTTPS · {len(body)//1024} KiB")
                 add("expected-lists", "".join(f"{fid}\n" for fid in expected).encode(), track=False)
             if extra:
                 add("extra-lans", "".join(str(a) + "\n" for a in extra).encode(), track=False)
@@ -389,7 +398,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             for fid, _ in FILTERS:
                 body = (lists / f"{fid}.txt").read_bytes()
                 if not 1000 <= len(body) <= 16*1024*1024:
-                    raise ValueError(f"Tamaño inesperado en la lista {fid}")
+                    raise ValueError(f"Unexpected size for filter {fid}")
                 add(f"list-{fid}.txt", body, track=False)
 
 
@@ -397,7 +406,7 @@ def transport(ssh,cmd):
     # Only an explicitly empty list selects the local router. Missing SSH
     # arguments must never make a desktop invocation run a root command locally.
     if ssh==[]:return cmd
-    if not ssh:raise ValueError('Conexión no definida')
+    if not ssh:raise ValueError('Connection not configured')
     return [*ssh,shlex.join(cmd)]
 
 def ts_info(output):
@@ -408,7 +417,7 @@ def ts_info(output):
         or obj['state'] not in ('Stopped','Starting','Running','NeedsMachineAuth','NeedsLogin','NoState')
         or not isinstance(obj['subnets'],list) or not all(isinstance(s,str) for s in obj['subnets'])
         or not all(type(obj[k]) is bool for k in ('incoming','exit_node','protected'))):
-        raise ValueError('Respuesta del nodo no reconocida')
+        raise ValueError('Unrecognized node response')
     advertised(obj['subnets'])
     return obj
 
@@ -436,35 +445,35 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
         for line in output.splitlines():
             failed = bool(proc.returncode)
             if line.startswith("UCG_LAN="):
-                report(('lan',line[8:]),"LAN disponible ·",line[8:],force=failed)
+                report(('lan',line[8:]),"Available LAN ·",line[8:],force=failed)
             elif line.startswith("UCG_"):
                 continue
-            elif (line in ("· Instalación existente. Usa status, update o repair.",
-                           "· Recuperación adicional disponible con UniFi Common",
-                           "· Tras actualizar el firmware comprueba status antes de recuperar los servicios")
+            elif (line in ("· Existing installation. Use status, update or repair.",
+                           "· Additional recovery available with UniFi Common",
+                           "· After a firmware update, check status before restoring services")
                   or re.fullmatch(r"· .+ · Linux \w+ · UniFi OS [0-9.]+ · Network [0-9.]+",line)):
                 report(('platform',line),line,force=failed)
-            elif re.fullmatch(r"· Disponibles \d+ MiB en /data y \d+ MiB RAM",line):
+            elif re.fullmatch(r"· Available space · \d+ MiB in /data and \d+ MiB RAM",line):
                 # The preflight still checks memory on each run and reports low resources separately.
                 if failed or _shown.get() is None or 'memory' not in _shown.get():
                     report('memory',line,force=failed)
             else:
                 print(line)
         if proc.returncode:
-            raise ValueError("Diagnóstico interrumpido. No se ha cargado ningún archivo")
+            raise ValueError("Diagnostics stopped. No files uploaded")
         facts = Facts.parse(output)
         if facts.link:
-            report('site',"Site Manager · conexión TCP 8883", "detectada" if facts.link[0]=='yes' else "sin confirmar",
-                  "· HTTPS", "correcto" if facts.link[1]=='yes' else "sin confirmar")
+            report('site',"Site Manager · TCP 8883 connection", "detected" if facts.link[0]=='yes' else "unconfirmed",
+                  "· HTTPS", "OK" if facts.link[1]=='yes' else "unconfirmed")
         if facts.custom:
-            print("Este equipo utiliza reglas personalizadas. La actualización automática está bloqueada.")
+            print("This gateway uses custom rules. Automatic updates are blocked.")
         return facts
     sp.run(transport(ssh,cmd), input=data, check=True)
 
 
 def upload(ssh, action, archive):
-    if action not in ("trial", "install", "update", "exercise"):
-        raise ValueError("Operación de carga desconocida")
+    if action not in ("trial", "install", "add", "update", "exercise"):
+        raise ValueError("Unknown upload operation")
     digest=hashlib.sha256()
     with archive.open('rb') as src:
         for chunk in iter(lambda:src.read(1024*1024),b''):digest.update(chunk)
@@ -488,102 +497,103 @@ sha256sum --quiet -c SHA256SUMS
 
 
 def main(argv=None, connection=None):
-    p = argparse.ArgumentParser(description="Tailscale y AdGuard Home para gateways UniFi OS 6.0.19 y Network 11.1.61")
-    p.add_argument("--host", default="192.168.1.1", help="IP LAN privada del UCG (por defecto 192.168.1.1)")
-    p.add_argument("--ssh-port", type=int, default=22, help="puerto SSH de la consola")
-    p.add_argument("--identity", type=Path, help="clave privada local para SSH")
-    p.add_argument("--apps", type=app_profile, default="both", help="both o selección por ID del catálogo")
-    actions = p.add_subparsers(dest="action", required=True, title="Operaciones")
+    p = argparse.ArgumentParser(description="Tailscale and AdGuard Home for gateways running UniFi OS 6.0.19 and Network 11.1.61")
+    p.add_argument("--host", default="192.168.1.1", help="private LAN IP of the gateway (default 192.168.1.1)")
+    p.add_argument("--ssh-port", type=int, default=22, help="console SSH port")
+    p.add_argument("--identity", type=Path, help="local private key for SSH")
+    p.add_argument("--apps", type=app_profile, default="both", help="both or a selection of catalog IDs")
+    actions = p.add_subparsers(dest="action", required=True, title="Commands")
     for action, description in (
 
-        ("doctor", "comprobar requisitos, solo lectura"),
-        ("trial", "prueba aislada y temporal, sin login, antes de instalar"),
-        ("status", "estado y comprobación de DNS"),
+        ("doctor", "check requirements without making changes"),
+        ("trial", "run an isolated test before installation without signing in"),
+        ("status", "check status and DNS"),
 
-        ("dns-off", "retirar la redirección opcional"),
-        ("repair", "reponer servicios desde /data, sin descargar"),
-        ("update", "actualizar al paquete verificado de esta carpeta"),
-        ("rollback", "volver a la versión anterior y su configuración DNS"),
-        ("uninstall", "desactivar y conservar datos"),
-        ("ts-info", "ver solo las opciones del nodo Tailscale"),
-        ("ts-pause", "pausar Tailscale sin borrar su identidad"),
-        ("ts-resume", "reanudar Tailscale con las opciones guardadas"),
-        ("tsdns-on", "filtrar el DNS de la IP de gestión recibido por Tailscale"),
-        ("tsdns-off", "retirar solo el filtrado de DNS por Tailscale"),
-        ("tsdns-status", "comprobar la integración de DNS por Tailscale"),
-        ("updates-check", "buscar versiones estables sin instalarlas"),
-        ("updates-apply", "buscar e instalar actualizaciones verificadas de las aplicaciones"),
-        ("updates-on", "activar las actualizaciones de las aplicaciones cada 24 horas"),
-        ("updates-off", "desactivar las actualizaciones automáticas"),
+        ("dns-off", "remove optional DNS redirection"),
+        ("repair", "restore services from /data without downloading"),
+        ("update", "update from the verified package in this folder"),
+        ("rollback", "restore the previous release and DNS settings"),
+        ("uninstall", "disable services and keep data"),
+        ("ts-info", "show Tailscale node preferences only"),
+        ("ts-pause", "pause Tailscale and keep the node identity"),
+        ("ts-resume", "resume Tailscale with the saved settings"),
+        ("tsdns-on", "filter DNS queries sent over Tailscale to the management IP"),
+        ("tsdns-off", "remove only DNS filtering over Tailscale"),
+        ("tsdns-status", "check DNS integration over Tailscale"),
+        ("updates-check", "check for stable versions without installing"),
+        ("updates-apply", "check for and install verified app updates"),
+        ("updates-on", "enable app updates every 24 hours"),
+        ("updates-off", "disable automatic updates"),
     ):
         sub=actions.add_parser(action, help=description)
         if action=='trial':
             sub.add_argument('--app-settings', type=json.loads, default={})
-            sub.add_argument('--repeat',action='store_true',help='ensayo aislado aun con una instalación activa')
-    fetcher = actions.add_parser("fetch", help="descargar y verificar binarios sin acceder al gateway")
+            sub.add_argument('--repeat',action='store_true',help='allow an isolated test alongside an active installation')
+    fetcher = actions.add_parser("fetch", help="download and verify binaries without contacting the gateway")
     fetcher.add_argument("--arch", choices=PLATFORMS.keys(), default="arm64")
-    tunnel = actions.add_parser("panel", help="abrir un túnel al panel local de AdGuard Home")
-    tunnel.add_argument("--web-port", type=port, help="puerto HTTP del gateway")
+    tunnel = actions.add_parser("panel", help="tunnel to the local AdGuard Home dashboard")
+    tunnel.add_argument("--web-port", type=port, help="gateway HTTP port")
     tunnel.add_argument("--local-port", type=port, default=13000)
-    for act, help_text in (("install", "instalar los servicios elegidos"),
-                           ("plan", "comprobar la configuración antes de instalar, sin cambios")):
+    for act, help_text in (("install", "install selected services"),
+                           ("add", "add one app and keep existing settings"),
+                           ("plan", "validate the proposed settings without making changes")):
         inst = actions.add_parser(act, help=help_text)
         inst.add_argument("--app-settings", type=json.loads, default={})
-        inst.add_argument("--lan", type=lambda v: v if v == "auto" else lan(v), help="IP/prefijo LAN o auto")
-        inst.add_argument("--extra-lan", type=lan, action="append", default=[], help="otra IP/prefijo LAN para DNS")
-        inst.add_argument("--dns-from", action="append", default=[], help="limitar el DNS a esta IP o subred, repetible")
-        inst.add_argument("--zone", action="append", default=[], help="dominio.local=IP para reenvío privado")
-        inst.add_argument("--upstream", action="append", default=[], help="DNS de salida IPv4 o https://IP/dns-query")
+        inst.add_argument("--lan", type=lambda v: v if v == "auto" else lan(v), help="LAN IP/prefix or auto")
+        inst.add_argument("--extra-lan", type=lan, action="append", default=[], help="additional LAN IP/prefix for DNS")
+        inst.add_argument("--dns-from", action="append", default=[], help="limit DNS to this IP or subnet, repeatable")
+        inst.add_argument("--zone", action="append", default=[], help="domain.local=IP for private forwarding")
+        inst.add_argument("--upstream", action="append", default=[], help="IPv4 upstream DNS or https://IP/dns-query")
         filtering = inst.add_mutually_exclusive_group()
-        filtering.add_argument("--four-lists", action="store_true", help="AdGuard, 1Hosts Lite, OISD Small y Steven Black")
-        filtering.add_argument("--import-adguard", type=Path, help="copiar solo listas, reescrituras y filtros personalizados (esquema 35)")
-        inst.add_argument("--panel-from", help="IPs o redes autorizadas para HTTPS, separadas por comas")
-        inst.add_argument("--local-dns", action="store_true", help="mantener el DNS en localhost con panel LAN")
-        inst.add_argument("--dns-port", type=port, help="puerto UDP/TCP de AdGuard (automático desde 1053)")
-        inst.add_argument("--panel-port", type=port, help="puerto HTTPS (automático desde 13443)")
-        inst.add_argument("--web-port", type=port, help="puerto HTTP interno (automático desde 13000)")
-    login = actions.add_parser("login", help="vincular este nodo a Tailscale, sin anunciar rutas")
-    login.add_argument("--hostname", default="ucg-fiber", help="nombre del equipo en Tailscale")
-    bench = actions.add_parser("exercise", help="instalación efímera y carga con cuatro listas locales")
-    bench.add_argument("--lists", type=Path, required=True, help="directorio con 1.txt, 24.txt, 5.txt y 33.txt")
+        filtering.add_argument("--four-lists", action="store_true", help="AdGuard, 1Hosts Lite, OISD Small and Steven Black")
+        filtering.add_argument("--import-adguard", type=Path, help="copy only filter lists, rewrites and custom rules (schema 35)")
+        inst.add_argument("--panel-from", help="comma-separated IPs or networks allowed to access the HTTPS dashboard")
+        inst.add_argument("--local-dns", action="store_true", help="keep DNS on localhost with LAN dashboard access")
+        inst.add_argument("--dns-port", type=port, help="AdGuard UDP/TCP port (automatic from 1053)")
+        inst.add_argument("--panel-port", type=port, help="HTTPS port (automatic from 13443)")
+        inst.add_argument("--web-port", type=port, help="internal HTTP port (automatic from 13000)")
+    login = actions.add_parser("login", help="link this Tailscale node without advertising routes")
+    login.add_argument("--hostname", default="ucg-fiber", help="Tailscale device name")
+    bench = actions.add_parser("exercise", help="temporary installation and load test with four local lists")
+    bench.add_argument("--lists", type=Path, required=True, help="directory with 1.txt, 24.txt, 5.txt and 33.txt")
     bench.add_argument("--lan", type=lan, required=True)
-    bench.add_argument("--panel-from", required=True, help="IP concreta del Mac de prueba")
-    dns = actions.add_parser("dns-on", help="redirigir solo clientes elegidos que consulten al propio gateway")
+    bench.add_argument("--panel-from", required=True, help="specific IP of the test Mac")
+    dns = actions.add_parser("dns-on", help="redirect only selected clients querying the gateway itself")
     dns.add_argument("--lan", type=lan, required=True)
-    dns.add_argument("--from", type=str, dest="client", required=True, help="IP o subred de clientes")
+    dns.add_argument("--from", type=str, dest="client", required=True, help="client IP or subnet")
     for action in ('lan-on','lan-preview'):
-        scoped=actions.add_parser(action,help="varias redes DNS, una opción --scope IP/prefijo=origen por red")
+        scoped=actions.add_parser(action,help="multiple DNS networks, one --scope IP/prefix=source per network")
         scoped.add_argument('--scope',action='append',required=True)
         scoped.add_argument('--shared-listener',action='store_true',
-                            help='usar la IP de gestión como destino local para todas las redes elegidas')
-    routes = actions.add_parser("routes", help="sustituir los anuncios de Tailscale de este nodo")
+                            help='use the management IP as the local destination for all selected networks')
+    routes = actions.add_parser("routes", help="replace Tailscale route advertisements for this node")
     routes.add_argument("--subnet", action="append", default=[])
     routes.add_argument("--exit-node", action="store_true")
     routes.add_argument("--allow-incoming", action="store_true",
-                        help="aceptar conexiones de la red Tailscale según sus controles de acceso")
-    ts_opts=actions.add_parser('ts-options',help='ajustar el nombre, las entradas, subredes y salida del nodo')
+                        help="allow incoming tailnet connections subject to access policies")
+    ts_opts=actions.add_parser('ts-options',help='set the node name, incoming connections, subnets and exit node')
     ts_opts.add_argument('--hostname',default='')
     ts_opts.add_argument('--subnet',action='append',default=[])
     ts_opts.add_argument('--exit-node',action='store_true')
     ts_opts.add_argument('--allow-incoming',action='store_true')
-    actions.add_parser("purge", help="eliminar también datos y claves").add_argument("--confirm", required=True, choices=["BORRAR"])
+    actions.add_parser("purge", help="also delete data and keys").add_argument("--confirm", required=True, choices=["DELETE"])
     opts = p.parse_args(argv)
     action = opts.action
     apps = opts.apps
     settings = REGISTRY.settings(apps,getattr(opts,"app_settings",{}))
-    if not REGISTRY.has(apps,"adguard") and action in ("plan","install") and any(
+    if not REGISTRY.has(apps,"adguard") and action in ("plan","install","add") and any(
             vars(opts).get(x) for x in ("lan","extra_lan","dns_from","zone","upstream","four_lists",
                                          "import_adguard","panel_from","local_dns","dns_port","panel_port","web_port")):
-        raise ValueError("Retira las opciones de AdGuard si no lo has seleccionado")
+        raise ValueError("Remove AdGuard options when AdGuard is not selected")
     if action=="exercise" and apps!="both":
-        raise ValueError("El ensayo de carga avanzado utiliza ambos servicios")
+        raise ValueError("The advanced load test uses both services")
     if action == "fetch":
         return fetch(opts.arch, apps)
     host = ipaddress.IPv4Address(opts.host)
     if not any(host in n for n in PRIVATE):
-        raise ValueError("El destino debe ser una IP privada del UCG")
+        raise ValueError("Use a private UCG address as the destination")
     if not 1 <= opts.ssh_port <= 65535:
-        raise ValueError("El puerto SSH no es válido")
+        raise ValueError("Invalid SSH port")
     ssh = ["ssh", "-p", str(opts.ssh_port), "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=20",
            "-o", "StrictHostKeyChecking=ask", "-o", "ForwardAgent=no", "-o", "ForwardX11=no"]
     if opts.identity:
@@ -594,10 +604,10 @@ def main(argv=None, connection=None):
     if action == "panel":
         saved = CACHE / f"ports-{host}"
         target = opts.web_port or (port(saved.read_text().split()[0]) if saved.exists() else 13000)
-        print(f"Abre http://127.0.0.1:{opts.local_port} mientras dure esta sesión. Ctrl+C para cerrar.", flush=True)
+        print(f"Open http://127.0.0.1:{opts.local_port} during this session. Press Ctrl+C to close.", flush=True)
         return sp.run([*ssh[:-1], "-N", "-o", "ExitOnForwardFailure=yes",
                        "-L", f"127.0.0.1:{opts.local_port}:127.0.0.1:{target}", ssh[-1]], check=True)
-    if action in ("install", "plan", "trial", "update", "doctor", "exercise"):
+    if action in ("install", "add", "plan", "trial", "update", "doctor", "exercise"):
         address = getattr(opts, "lan", None)
         extra = getattr(opts, "extra_lan", [])
         panel = None
@@ -605,17 +615,17 @@ def main(argv=None, connection=None):
         local = getattr(opts, "local_dns", False)
         if allow:
             if not address or (address != "auto" and address.ip != host):
-                raise ValueError("El panel requiere --lan y la misma IP del router que --host")
+                raise ValueError("The dashboard requires --lan and the same router IP as --host")
             if not all("." in v for v in allow.split(",")):
-                raise ValueError("Indica IP o CIDR para el panel")
+                raise ValueError("Specify a dashboard IP or CIDR")
             if address != "auto" and action=="exercise":
                 normalized = source(allow, address)
                 if not normalized.endswith("/32"):
-                    raise ValueError("La prueba solo permite un Mac")
+                    raise ValueError("Only one Mac is allowed during the test")
         if local and not allow:
-            raise ValueError("Con --local-dns indica la IP del panel mediante --panel-from y --lan")
+            raise ValueError("With --local-dns, specify dashboard access using --panel-from and --lan")
         if (extra or getattr(opts, "dns_from", [])) and (not address or local):
-            raise ValueError("Para configurar más LAN o clientes hace falta activar el DNS de la LAN")
+            raise ValueError("Enable LAN DNS before configuring additional LANs or clients")
         requested = tuple(getattr(opts, key, None) for key in ("dns_port", "web_port", "panel_port"))
         choose_ports(requested, set(), bool(allow))
         facts = execute(ssh, "doctor", (apps,), data=manager_source())
@@ -623,13 +633,17 @@ def main(argv=None, connection=None):
             return facts
         if action == "update":
             if facts.custom:
-                raise ValueError("Se conservan las reglas personalizadas de esta instalación")
+                raise ValueError("Custom rules for this installation have been preserved")
             apps=facts.apps
             settings=REGISTRY.settings(apps,{})
         if facts.existing and (action in ("install", "exercise") or (action=="trial" and not opts.repeat)):
-            raise ValueError("Ya existe una instalación. Consulta status o utiliza repair o update")
+            raise ValueError("Existing installation found. Use status, repair or update")
+        if action == "add":
+            if not facts.existing or facts.custom or not facts.gateway_python or len(REGISTRY.members(apps))!=1:
+                raise ValueError("Adding an app requires a managed installation and one new app")
+            REGISTRY.encode((*REGISTRY.members(facts.apps),apps))
         if action == "update" and not facts.existing:
-            raise ValueError("No hay una instalación que actualizar")
+            raise ValueError("No installation to update")
         if address:
             address = facts.resolve(address, host)
         extra = [facts.resolve(a, host) for a in extra]
@@ -637,10 +651,10 @@ def main(argv=None, connection=None):
             if action == "exercise":
                 policy = source(allow, address)
                 if not policy.endswith("/32"):
-                    raise ValueError("La prueba solo permite un Mac")
+                    raise ValueError("Only one Mac is allowed during the test")
             else:
                 if not facts.gateway_python:
-                    raise ValueError("El panel requiere Python 3.9 o posterior en el gateway")
+                    raise ValueError("The dashboard requires Python 3.9 or later on the gateway")
                 policy = panel_access.encode(facts, address, allow)
             panel = (str(address), policy)
         if local or action == "exercise":
@@ -649,17 +663,17 @@ def main(argv=None, connection=None):
         first = None
         expected=[]
         if settings and not facts.gateway_python:
-            raise ValueError("Los servicios locales necesitan Python 3.9 o posterior")
+            raise ValueError("Local services require Python 3.9 or later")
         if action == "plan":
             for key, version, *_ in local_payload(apps,settings):
-                report(("service",key),f"{REGISTRY.labels[key]} · {version} · sin acceso a la red")
+                report(("service",key),f"{REGISTRY.labels[key]} · {version} · no network access")
         if not REGISTRY.has(apps, "adguard"):
             if REGISTRY.has(apps, "tailscale"):
-                report("ts-default","Tailscale · sin aceptar DNS ni rutas, con cortafuegos de Tailscale desactivado y acceso entrante bloqueado.")
+                report("ts-default","Tailscale · DNS and routes ignored, Tailscale firewall off, incoming connections blocked.")
             if action=="plan":
-                report("planned","Simulación completada sin cambios.")
+                report("planned","Dry run completed without changes.")
                 return facts
-        elif action in ("install", "plan"):
+        elif action in ("install", "add", "plan"):
             ports = choose_ports(requested, facts.busy, bool(panel))
             profile = load_profile(opts.import_adguard) if opts.import_adguard else None
             expected = enabled_ids(profile) if profile else [fid for fid, _ in (FILTERS if opts.four_lists else FILTERS[:1])]
@@ -671,26 +685,26 @@ def main(argv=None, connection=None):
                 return merge(base, profile) if profile else base
             build_config("preview")
             listeners = ["127.0.0.1"] + ([str(address.ip)] if address else []) + [str(x.ip) for x in extra]
-            report('listeners',f"DNS UDP y TCP · {', '.join(listeners)} · puerto {ports[0]}")
+            report('listeners',f"DNS over UDP and TCP · {', '.join(listeners)} · port {ports[0]}")
             access = opts.dns_from or [str(a.network) for a in ([address] if address else []) + extra]
-            report('clients',"Clientes DNS · " + (", ".join(access) if access else "solo el router"))
-            report('filters',f"Listas activas · {len(expected)}" + (" · Tailscale sin vincular" if REGISTRY.has(apps,"tailscale") else ""))
+            report('clients',"DNS clients · " + (", ".join(access) if access else "gateway only"))
+            report('filters',f"Active filters · {len(expected)}" + (" · Tailscale not linked" if REGISTRY.has(apps,"tailscale") else ""))
             if profile:
-                print("Solo se importarán listas, reescrituras y filtros personalizados.")
-                print(f"Reescrituras · {len(profile['filtering']['rewrites'])} · Reglas personales · {len(profile['user_rules'])}")
-                print("Los clientes, la red, los límites y los demás ajustes se definen en la instalación nueva.")
-            report('local-panel',f"Panel interno · 127.0.0.1:{ports[1]}")
+                print("Only filter lists, rewrites and custom rules will be imported.")
+                print(f"Rewrites · {len(profile['filtering']['rewrites'])} · Custom rules · {len(profile['user_rules'])}")
+                print("Clients, networking, limits and other settings come from the new setup.")
+            report('local-panel',f"Internal dashboard · 127.0.0.1:{ports[1]}")
             if panel:
-                report('panel',f"Panel HTTPS · https://{host}:{ports[2]} · origen {allow}")
+                report('panel',f"HTTPS dashboard · https://{host}:{ports[2]} · source {allow}")
             if action == "plan":
                 if facts.existing:
-                    print("Ya existe estado previo. No se puede instalar encima.")
-                report("planned","Simulación completada sin cambios.")
+                    print("An existing installation requires the Add or Update action.")
+                report("planned","Dry run completed without changes.")
                 return facts
             first = build_config(credentials(False))
         elif action == "exercise":
             if ports[2] in facts.busy:
-                raise ValueError("El ejercicio aislado necesita libre el puerto 13443")
+                raise ValueError("The isolated test requires port 13443 to be available")
             first = config(credentials(False), trial=True, exercise=True)
         elif action == "trial":
             first = config(credentials(True), trial=True)
@@ -698,22 +712,23 @@ def main(argv=None, connection=None):
             filename = Path(d) / "bundle.tar.gz"
             package(filename, first, address, panel=panel, lists=getattr(opts, "lists", None),
                     arch=facts.arch, ports=ports, extra=extra, origins=getattr(opts, "dns_from", ()),
-                    expected=expected if action == "install" else (), apps=apps,
+                    expected=expected if action in ("install","add") else (), apps=apps,
+                    existing=facts.apps if action=="add" else None,
                     settings=settings, update=action=="update",
-                    seed=action=="install" and REGISTRY.has(apps,"adguard") and not opts.import_adguard)
+                    seed=action in ("install","add") and REGISTRY.has(apps,"adguard") and not opts.import_adguard)
             upload(ssh, action, filename)
-        if action == "install" and REGISTRY.has(apps,"adguard"):
+        if action in ("install","add") and REGISTRY.has(apps,"adguard"):
             try:
                 meta = CACHE / f"ports-{host}"
                 meta.write_text(f"{ports[1]} {ports[2] if panel else 0}\n")
             except OSError:
-                print("Instalación completada. No se pudo guardar la preferencia del menú local.")
+                print("Installation complete. Could not save the local menu preference.")
         return facts
 
     args = []
     if action == "login":
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", opts.hostname):
-            raise ValueError("Nombre de Tailscale no válido. Usa letras minúsculas, números o guiones")
+            raise ValueError("Invalid Tailscale name. Use lowercase letters, digits or hyphens")
         args = [opts.hostname]
     if action == "dns-on":
         args = [str(opts.lan), source(opts.client, opts.lan)]
@@ -723,22 +738,22 @@ def main(argv=None, connection=None):
         for entry in opts.scope:
             left,sep,right=entry.partition('=')
             if not sep or not right:
-                raise ValueError('Usa --scope IP/prefijo=origen')
+                raise ValueError('Use --scope IP/prefix=source')
             addr=lan(left)
             subnets.append(addr)
             args.append(f'{addr}={source(right,addr)}')
         validate_lans(subnets)
     if action in ("routes","ts-options"):
         if len(opts.subnet)>16:
-            raise ValueError("Máximo de 16 redes")
+            raise ValueError("Up to 16 networks")
         if (opts.subnet or opts.exit_node) and not opts.allow_incoming:
-            raise ValueError("Revisa los permisos de la red Tailscale. Para anunciar rutas añade --allow-incoming")
+            raise ValueError("Check tailnet permissions. Add --allow-incoming to advertise routes")
         if action=="routes" and opts.allow_incoming and not (opts.subnet or opts.exit_node):
-            raise ValueError("Para retirar los anuncios usa routes sin parámetros")
+            raise ValueError("To withdraw all advertisements, use routes without arguments")
         args = [advertised(opts.subnet), str(opts.exit_node).lower()]
         if action=='ts-options':
             if opts.hostname and not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", opts.hostname):
-                raise ValueError("Nombre de Tailscale no válido")
+                raise ValueError("Invalid Tailscale name")
             args.extend([str(opts.allow_incoming).lower(),opts.hostname])
     result=execute(ssh, action, args)
     if action=='ts-info' and connection is None:
@@ -750,7 +765,7 @@ if __name__ == "__main__":
     try:
         main()
     except sp.CalledProcessError as e:
-        print(f"Operación interrumpida en {e.cmd[0]} (código {e.returncode}). Comprueba el mensaje anterior.", file=sys.stderr)
+        print(f"Operation interrupted in {e.cmd[0]} (exit code {e.returncode}). Check the previous message.", file=sys.stderr)
         sys.exit(1)
     except (ValueError, OSError, tarfile.TarError) as e:
         print(f"Error: {e}", file=sys.stderr)

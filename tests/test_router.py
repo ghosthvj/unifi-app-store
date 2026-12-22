@@ -1,8 +1,8 @@
-"""Pruebas de instalación nativa y de actualizaciones sin privilegios ni red."""
+"""Native installation and update tests without privileges or networking."""
 import contextlib,hashlib,io,json,os,ssl,subprocess as sp,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
-import comando,router,ucg
+import command,router,ucg
 from gateway import updates as up
 from test_options import facts
 
@@ -47,7 +47,7 @@ class Native(unittest.TestCase):
     def test_cancel_native(self):
         before=facts();before.existing=False
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
-          patch.object(ucg,'execute',return_value=before),patch.object(ucg,'main') as cli,patch('builtins.input',side_effect=['2','','','no']):
+          patch.object(ucg,'execute',return_value=before),patch.object(ucg,'main') as cli,patch('builtins.input',side_effect=['2','','no']):
             router.wizard()
             self.assertEqual([x.args[0][-1] for x in cli.call_args_list],['plan'])
     def test_no_implicit_update(self):
@@ -56,14 +56,14 @@ class Native(unittest.TestCase):
         with patch('builtins.input',side_effect=['1']):router.w.maintenance([],go,before,'10.24.0.1',True)
         go.assert_called_once_with('status')
     def test_restart_notice_before_confirmation(self):
-        for key, word in [('2', 'REPARAR'), ('3', 'ACTUALIZAR'), ('4', 'VOLVER')]:
+        for key, word in [('2', 'REPAIR'), ('3', 'UPDATE'), ('4', 'ROLLBACK')]:
             with self.subTest(word=word):
                 go = Mock()
                 output = io.StringIO()
 
                 def cancel(prompt):
-                    self.assertIn('Para confirmar escribe ' + word, prompt)
-                    self.assertIn('Los servicios pueden reiniciarse', output.getvalue())
+                    self.assertIn('To confirm, type ' + word, prompt)
+                    self.assertIn('Services may restart', output.getvalue())
                     return 'no'
 
                 with contextlib.redirect_stdout(output), patch.object(router.w, 'choice', return_value=int(key)), \
@@ -73,7 +73,7 @@ class Native(unittest.TestCase):
 
     def test_automatic_link_validation(self):
         url='https://release-assets.githubusercontent.com/asset?exp=1&sig=a%2Bb'
-        line=comando.command(url,'a'*64)
+        line=command.command(url,'a'*64)
         self.assertEqual(line.count('\n'),0)
         self.assertIn('sha256sum',line)
         self.assertNotIn('Bearer',line)
@@ -81,8 +81,8 @@ class Native(unittest.TestCase):
         self.assertEqual(sp.run(['sh','-n','-c',line]).returncode,0)
         for bad in [url.replace('https','http'),url.replace('githubusercontent','incorrect'),url+"'",
                     url+'$(echo 1)',url+'\n',url.split('?')[0]]:
-            with self.assertRaises(ValueError):comando.command(bad,'f'*64)
-        with self.assertRaises(ValueError):comando.command(url,'unknown')
+            with self.assertRaises(ValueError):command.command(bad,'f'*64)
+        with self.assertRaises(ValueError):command.command(url,'unknown')
 
 class ScreenOutput(unittest.TestCase):
     def render(self,lines,**kwargs):
@@ -92,10 +92,10 @@ class ScreenOutput(unittest.TestCase):
         return body.getvalue()
 
     def test_only_hide_expected_intermediate_state(self):
-        pending=['ucgf-dns.service inactive / disabled','· Actualizaciones de aplicaciones en modo manual',
+        pending=['ucgf-dns.service inactive / disabled','· Manual app updates',
                  'udp 127.0.0.1:1053','tcp 10.24.0.1%br0:13443']
-        alerts=['ucgf-dns.service failed / enabled','· El certificado HTTPS caduca en menos de 30 días',
-                '· Revisa el DNS por Tailscale. La verificación del túnel está pendiente.']
+        alerts=['ucgf-dns.service failed / enabled','· HTTPS certificate expires in less than 30 days',
+                '· Check DNS over Tailscale. Tunnel verification is pending.']
         self.assertEqual(self.render(pending+alerts,preparing=True).splitlines(),alerts)
         self.assertEqual(self.render(pending+alerts).splitlines(),pending+alerts)
 
@@ -103,11 +103,11 @@ class ScreenOutput(unittest.TestCase):
         ts=dict(state='Stopped',hostname='edge',incoming=True,exit_node=False,subnets=['10.24.0.0/23'],protected=True)
         lans=[dict(dev='br0',addr='10.24.0.1/23',src='10.24.1.34/32',zone='UBIOS_LAN_LOCAL_USER')]
         result=self.render([json.dumps(ts),json.dumps(lans),'UCG_LINK=unknown yes '+'a'*64+' '+'b'*64])
-        for text in ['en pausa · edge','10.24.0.0/23','10.24.1.34/32 → 10.24.0.1',
-                     'TCP 8883 · sin confirmar','HTTPS · correcto']:
+        for text in ['paused · edge','10.24.0.0/23','10.24.1.34/32 → 10.24.0.1',
+                     'TCP 8883 · unconfirmed','HTTPS · OK']:
             self.assertIn(text,result)
         self.assertNotIn('UCG_LINK',result)
-        self.assertNotIn('conectado',result)
+        self.assertNotIn('connected',result)
 
     def test_unrecognized_diagnostics_survive(self):
         lines=['[{"missing":"value"}]','{"state":"Running"}','[{','UCG_LINK=unavailable',
@@ -146,7 +146,7 @@ class ScreenOutput(unittest.TestCase):
                 out=io.StringIO()
                 with contextlib.redirect_stdout(out):router.panel_details('EPHEMERAL')
                 self.assertEqual(out.getvalue().count('EPHEMERAL'),1)
-                if content=='broken':self.assertIn('Revisa Estado',out.getvalue())
+                if content=='broken':self.assertIn('Open Status',out.getvalue())
                 else:self.assertIn(hashlib.sha256(b'test-certificate').hexdigest().upper(),out.getvalue())
 
 

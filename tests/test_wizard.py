@@ -1,4 +1,4 @@
-"""Pruebas del asistente y de la selección de reglas. Sin red ni privilegios."""
+"""Wizard and rule selection tests. No network or privileges."""
 import contextlib
 import io
 import unittest
@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch, call, Mock
 import tempfile
 
-import instalar as w
+import wizard as w
 import ucg
 from gateway import lan as dns
 
@@ -69,7 +69,7 @@ class Wizard(unittest.TestCase):
             with self.assertRaises(ValueError):w.selection(t,nets)
 
     def test_cancel_before_trial(self):
-        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['1','cancelar']):
+        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['1','cancel']):
             w.wizard(HOST,'22','adguard',['ssh'])
         self.assertEqual([x.args[0][6] for x in cli.call_args_list],['doctor','plan'])
 
@@ -83,7 +83,7 @@ class Wizard(unittest.TestCase):
             self.assertFalse(pack.call_args.kwargs['seed'])
 
     def test_tailscale_flow_no_panel_or_dns(self):
-        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['','INSTALAR']), \
+        with patch.object(ucg,'main',return_value=facts()) as cli,patch('builtins.input',side_effect=['','INSTALL']), \
             patch.object(w,'wizard_status') as status, \
             patch.object(w,'verify_https') as panel,patch.object(w,'enable_dns') as dns_on:
             w.wizard(HOST,'2222','tailscale',['ssh'])
@@ -232,10 +232,10 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual(p.link_name,'unifi-gateway')
         self.assertIsNone(p.advanced)
         text=self.out.getvalue()
-        self.assertRegex(text,r'AdGuard Home +Aplicación 1 de 2')
-        self.assertRegex(text,r'Tailscale +Aplicación 2 de 2')
+        self.assertRegex(text,r'AdGuard Home +App 1 of 2')
+        self.assertRegex(text,r'Tailscale +App 2 of 2')
         self.assertLess(text.index('AdGuard Home'),text.index('Tailscale'))
-        for extra in ('br22','172.21.9.33','¿Permitir conexiones','¿Compartir alguna','Números de red','E1, E2'):
+        for extra in ('br22','172.21.9.33','Allow incoming','Share any','Network numbers','E1, E2'):
             self.assertNotIn(extra,text)
         run=Mock()
         p.link(run,facts())
@@ -245,7 +245,7 @@ class GuidedSetup(unittest.TestCase):
         p=self.prepare('adguard',['2'])
         self.assertEqual(p.scopes,['10.30.0.1/23=10.30.0.0/23'])
         self.assertEqual(p.options,['--lan','10.30.0.1/23','--panel-from','10.30.1.34'])
-        self.assertIn('Aplicación 1 de 1',self.out.getvalue())
+        self.assertIn('App setup',self.out.getvalue())
         self.assertNotIn('Tailscale',self.out.getvalue())
 
     def test_only_tailscale_can_stay_unlinked(self):
@@ -254,7 +254,7 @@ class GuidedSetup(unittest.TestCase):
         p.link(run,facts())
         run.assert_not_called()
         self.assertEqual((p.options,p.scopes),([],[]))
-        self.assertIn('Aplicación 1 de 1',self.out.getvalue())
+        self.assertIn('App setup',self.out.getvalue())
         self.assertNotIn('AdGuard',self.out.getvalue())
 
     def test_advanced_multi_network_with_private_panel(self):
@@ -262,7 +262,7 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual(len(p.scopes),2)
         self.assertIn('--extra-lan',p.options)
         self.assertEqual(p.options[p.options.index('--panel-from')+1],'10.30.1.34')
-        self.assertIn('AdGuard Home · Avanzado',self.out.getvalue())
+        self.assertIn('AdGuard Home · Advanced',self.out.getvalue())
 
     def test_advanced_panel_and_local_dns(self):
         p=self.prepare('adguard',['3','4','1'])
@@ -277,13 +277,13 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual(p.scopes,['10.30.0.1/15=10.30.1.34/32'])
 
     def test_advanced_proposal_is_inert_until_accepted(self):
-        p=self.prepare('both',['','3','router-test','2','2','1','2','ANUNCIAR'])
+        p=self.prepare('both',['','3','router-test','2','2','1','2','ADVERTISE'])
         run=Mock()
         with patch('builtins.input',return_value=''):
             self.assertFalse(p.summary())
         self.assertIn('10.30.0.0/23',self.out.getvalue())
-        self.assertIn('Salida a Internet · sí',self.out.getvalue())
-        with patch('builtins.input',return_value='INSTALAR'):
+        self.assertIn('Internet access · yes',self.out.getvalue())
+        with patch('builtins.input',return_value='INSTALL'):
             self.assertTrue(p.summary())
         p.link(run,facts())
         self.assertEqual(run.call_args_list,[
@@ -303,15 +303,16 @@ class GuidedSetup(unittest.TestCase):
         self.assertEqual([x.args[0][6] for x in go.call_args_list],['doctor','plan'])
 
     def test_preview_has_no_external_effects(self):
-        for keys in (['1','','','INSTALAR'],['2','','','INSTALAR'],['1,2','','','','INSTALAR'],
-                     ['1,2','','3','3','1,2','1,E3','3','','2','2','1','2','ANUNCIAR','INSTALAR']):
+        for keys in (['1','','INSTALL'],['2','','INSTALL'],['1,2','q'],
+                     ['1','3','3','1,2','1,E3','INSTALL'],
+                     ['2','3','','2','2','1','2','ADVERTISE','INSTALL']):
             with self.subTest(keys=keys),patch('builtins.input',side_effect=keys), \
                  patch.object(w,'session') as ssh,patch.object(ucg,'main') as run, \
                  patch.object(w,'ts_login') as login,patch.object(ucg,'execute') as execute:
-                w.main(['--demo-asistente'])
+                w.main(['--demo-wizard'])
                 for action in (ssh,run,login,execute):action.assert_not_called()
-        self.assertEqual(self.out.getvalue().count('Fin de la vista previa'),4)
-        self.assertNotIn('Contraseña ·',self.out.getvalue())
+        self.assertEqual(self.out.getvalue().count('Preview complete'),5)
+        self.assertNotIn('Password ·',self.out.getvalue())
 
     def test_brief_mode_keeps_failures_and_restores_output(self):
         with ucg.interactive(brief=True):
