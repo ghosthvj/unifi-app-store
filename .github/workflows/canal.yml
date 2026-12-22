@@ -16,16 +16,15 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: distribucion-estable
-  cancel-in-progress: false
-
 jobs:
   distribuir:
     if: >-
       github.repository == 'jcastro/unifi-app-store' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'release' && github.event.workflow_run.conclusion == 'success'))
+    concurrency:
+      group: distribucion-estable
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

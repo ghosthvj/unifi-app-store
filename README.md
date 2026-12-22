@@ -8,6 +8,16 @@ Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.
 
 Necesitas [UniFi OS 6.0.19 y Network 11.1.61 en el router](COMPATIBILIDAD.md). Guarda una copia de UniFi. Los cambios por consola pueden afectar a la garantía.
 
+**[unifi.jonatancastro.com](https://unifi.jonatancastro.com/)** es el enlace permanente. Mientras no haya una versión estable, muestra un aviso y termina sin instalar. Para las versiones en pruebas sigue los pasos privados de abajo.
+
+Cuando haya una estable, abre **UniFi Network → Dispositivos → tu router → Ajustes → Debug**. Revisa [el comando que se ejecutará](https://unifi.jonatancastro.com/install.sh), pega esta línea y continúa en el paso 3.
+
+```sh
+curl -fsS https://unifi.jonatancastro.com | bash
+```
+
+[Cómo se publica y se comprueba la última estable](https://github.com/jcastro/unifi-app-store/blob/main/canal/README.md)
+
 ### 1. Genera el comando en el Mac
 
 Abre **Terminal** con Python 3.9 o posterior y [GitHub CLI](https://cli.github.com/). Inicia sesión con `gh auth login` si hace falta. Usa una cuenta con acceso al repositorio privado.

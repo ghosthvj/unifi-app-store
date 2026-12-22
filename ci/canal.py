@@ -106,6 +106,15 @@ def minimal(archive, tag):
     return output.getvalue()
 
 
+def same_release(one, two):
+    """Descargar un adjunto cambia su contador aunque su contenido sea idéntico."""
+    def identity(r):
+        keys = ('id','tag_name','draft','prerelease','target_commitish','body')
+        files = sorted((a['id'],a['name'],a['size'],a['state'],a['digest'],a['updated_at']) for a in r['assets'])
+        return [r[k] for k in keys],files
+    return bool(one and two and identity(one)==identity(two))
+
+
 def bundle(release):
     import tempfile
     tag = release['tag_name']
@@ -116,7 +125,7 @@ def bundle(release):
             if binary:
                 return check.api(path,True)
             current = rest(path)
-            require(current==release, 'La publicación ha cambiado durante la verificación')
+            require(same_release(current,release), 'La publicación ha cambiado durante la verificación')
             return json.dumps(current)
         check.download(tag,name,target,api)
         data = (target/(name+'.zip')).read_bytes()
@@ -208,7 +217,7 @@ def deliver(release,trial):
     eligible(release)
     current = read_current()
     visible = public_command(current)
-    require(visible or trial,'La consola externa no recibió el lanzador esperado')
+    require(visible,'La consola externa no recibió el lanzador esperado')
     if current and not trial:
         if current['version']==tag[1:]:
             print('La estable ya está publicada',tag)
@@ -236,10 +245,10 @@ def deliver(release,trial):
         unavailable(prefix+'/inicio.sh')
         unavailable(path)
         require(read_current()==current,'Se ha modificado la versión pública durante el ensayo')
-        require(visible,'La consola externa no recibió el aviso adecuado')
         print('Ensayo privado correcto · Sin cambio de versión pública · Caducidad de 15 minutos')
         return
-    require(select(rest('/releases?per_page=100',True))==release,'Ha cambiado la selección estable')
+    require(same_release(select(rest('/releases?per_page=100',True)),release),'Ha cambiado la selección estable')
+    eligible(release)
     require(call(prefix+'/activar',token,'POST',b'')==b'OK','No se confirmó la publicación')
     for _ in range(10):
         if read_current()==dict(version=tag[1:],sha=digest):

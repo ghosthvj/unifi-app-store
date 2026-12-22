@@ -85,3 +85,23 @@ test('el dominio, la versión y los métodos deben coincidir',async()=>{
   assert.equal((await get('/?trial=1')).status,404)
   assert.equal((await serve(new Request('https://example.org/'),{})).status,404)
 })
+
+test('preparar la 1.4.12 mantiene la 1.4.11 hasta activar y el enlace queda igual', async()=>{
+  const {get} = fixture()
+  const next = '/estable/1.4.12/'+'c'.repeat(64)
+  for(const path of [release,next]) {
+    assert.equal((await get(path+'/app.zip','PUT',true)).status,200)
+    if(path===next) {
+      assert.ok((await (await get('/')).text()).includes(release+'/app.zip'))
+      assert.equal((await get(next+'/app.zip')).status,404)
+    }
+    assert.equal((await get(path+'/activar','POST',true)).status,200)
+    const launcher = await (await get('/')).text()
+    assert.ok(launcher.includes(path+'/app.zip'))
+    assert.equal(launcher,await (await get('/install.sh')).text())
+    assert.equal((await get(path+'/app.zip')).status,200)
+  }
+  assert.equal((await get(release+'/app.zip')).status,404)
+  assert.equal((await get(preview+'/app.zip')).status,404)
+  assert.match(await (await get('/','GET',false,{accept:'text/html'})).text(),/ESTABLE · 1\.4\.12/)
+})

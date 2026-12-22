@@ -94,9 +94,9 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 </details>
 
 <details>
-<summary>Qué se vería al usar la futura descarga pública</summary>
+<summary>Alternativa para una versión concreta si GitHub llega a ser público</summary>
 
-Esta línea solo funcionará cuando el repositorio y la versión sean públicos. Mientras sean privados, usa el paso 1.
+El [enlace permanente de la versión estable](https://unifi.jonatancastro.com/) funciona con el repositorio privado. Para ensayar versiones privadas usa el paso 1. La siguiente alternativa fija una versión de GitHub y solo funciona si sus archivos son públicos.
 
 ```bash
 ( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )

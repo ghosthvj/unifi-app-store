@@ -2,6 +2,10 @@
 
 El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documentación, el código del auxiliar HTTPS y tres compilaciones del auxiliar. La carpeta de trabajo de una instalación puede contener cachés y preferencias personales. Usa el archivo distribuible original para compartir esta versión.
 
+## Enlace permanente
+
+[unifi.jonatancastro.com](https://unifi.jonatancastro.com/) sirve la versión estable más alta que ha pasado las pruebas. **Publicar una versión sin marcar Pre-release permite que cualquiera descargue los archivos de ejecución.** El repositorio permanece privado. Consulta [el procedimiento del canal estable](https://github.com/jcastro/unifi-app-store/blob/main/canal/README.md).
+
 ## Preparar una versión
 
 [GitHub Actions](https://github.com/jcastro/unifi-app-store/actions/workflows/pruebas.yml) genera una entrega con cada envío que supera las pruebas. Abre la ejecución del commit, descarga el archivo de **Artifacts** y descomprímelo una vez. Dentro están el ZIP del instalador, su `.sha256` y `notas.md`. Se conservan siete días. Usa los dos adjuntos del mismo lote y copia el contenido de `notas.md` en la publicación.
