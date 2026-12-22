@@ -6,6 +6,10 @@ Cada número abre la versión de GitHub con su ZIP y su archivo de verificación
 
 El gestor se actualiza ejecutando el instalador de la versión elegida. La comprobación automática de cada 24 horas cubre las aplicaciones instaladas. Para volver atrás, consulta [qué se restaura y qué se conserva](docs/recuperacion.md).
 
+## Documentación posterior a la 1.4.8
+
+- [Cómo empezar](README.md#cómo-empezar) resume la instalación y las comprobaciones en cuatro pasos. Las opciones del menú pasan a [Mantenimiento](docs/mantenimiento.md#1-vuelve-al-menú-instalado). El instalador sigue en la 1.4.8.
+
 ## [1.4.8](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.8) · 2026-12-22
 
 **Interfaz de terminal**

@@ -2,45 +2,45 @@
 
 [Guía visual](README.md) · [Tailscale](tailscale.md) · [Mantenimiento](mantenimiento.md) · [Recuperación](recuperacion.md)
 
-**Para una primera prueba**, instala las dos aplicaciones, limita AdGuard a tu ordenador y deja Tailscale sin vincular. Marca ambas casillas. En los pasos siguientes puedes aceptar las opciones propuestas. Si ya sabes qué redes van a usar el DNS, lee el paso 4 antes de confirmar.
-
-Las capturas muestran una [instalación de laboratorio](README.md). En el ejemplo, el ordenador tiene la IP `10.30.1.34`, el router de esa red tiene la `10.30.0.1` y el de invitados tiene la `172.21.9.33`. Sustituye esas IP por las tuyas.
+[Cómo empezar en cuatro pasos](../README.md#cómo-empezar) · [Vincular Tailscale](#7-elige-cuándo-vincular-tailscale) · [Comprobar el DNS](#9-prueba-antes-de-cambiar-dhcp)
 
 ## 1. Abre la consola y pega la línea
 
-1. Revisa [los requisitos del gateway](../COMPATIBILIDAD.md). Esta versión está preparada para UniFi OS **6.0.19** y UniFi Network **11.1.61** local. Guarda una copia de UniFi, apunta el DNS que usas y asegúrate de poder entrar al router por su IP.
-2. En UniFi Network abre **Dispositivos**, selecciona el **gateway** y abre **Ajustes → Debug**. También puedes usar SSH local como administrador. Lee el aviso de garantía y las [indicaciones de Ubiquiti](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
-3. **Mientras el repositorio sea privado**, genera el comando en el Mac con [GitHub CLI](https://cli.github.com/) conectado a una cuenta con acceso al repositorio. Copia el siguiente bloque en Terminal del **Mac** y pulsa Intro una sola vez.
+**Antes de instalar**, comprueba [los requisitos](../COMPATIBILIDAD.md), guarda una copia de UniFi y apunta el DNS actual. Usa la red local. Revisa el [aviso de UniFi sobre el acceso por consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
+
+**En el Mac**, abre Terminal. Necesitas Python 3.9 o posterior y [GitHub CLI](https://cli.github.com/) con acceso al repositorio privado. Si aún no tienes sesión, ejecuta `gh auth login`. Después pega esta línea.
 
 ```sh
 gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
 ```
 
-La terminal puede mostrar la línea en dos renglones. El texto `Mac %` forma parte de la terminal. Cuando aparezca **Comando temporal copiado**, pasa al gateway sin copiar nada más.
-
-Si has descargado el ZIP y ya lo has descomprimido en el Mac, también puedes entrar en su carpeta y ejecutar `python3 -IB comando.py --copiar`. Se obtiene la misma línea temporal. Elige solo uno de los dos métodos.
+Espera a ver **Comando temporal copiado**. No compartas ni grabes el contenido del portapapeles. Si el enlace caduca, repite el paso.
 
 ![Terminal del Mac tras generar la línea temporal desde la carpeta del ZIP con GitHub CLI](capturas/00-preparar-en-mac.png)
 
-El comando que se copia es para el **gateway**. Contiene un enlace temporal al ZIP privado. No lo compartas ni lo grabes. Si caduca, genera uno nuevo. Si ya tienes el proyecto, también puedes abrir `Copiar-comando.command`. En Linux, desde la carpeta del proyecto, usa `python3 -IB comando.py`.
+**En UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. Pega con **⌘V** y pulsa Intro. El router descarga y comprueba el ZIP. Si Debug recorta la línea, cancela con Ctrl+C y usa SSH local. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
 
-4. Pega **una vez** el contenido del portapapeles en la terminal del gateway. Comprueba que se ha pegado íntegro antes de pulsar Intro. Si Debug recorta la línea, cancela con Ctrl+C y usa SSH local. El router descarga y verifica el ZIP.
+<details>
+<summary>Linux, otra versión o instalación por SSH</summary>
 
-Si el proyecto y la versión se hacen públicos, podrás usar [la línea pública del README](../README.md#instalar-con-una-línea-desde-debug-o-ssh). Si ves **Hay una instalación**, ve directamente a [Mantenimiento](mantenimiento.md).
+Descarga de [Releases](https://github.com/jcastro/unifi-app-store/releases) el ZIP de UniFi App Store y su `.sha256`. [Comprueba la descarga](../DISTRIBUCION.md#comprobar-el-archivo) y descomprime el ZIP.
+
+- **Linux** · Con GitHub CLI conectado a tu cuenta, ejecuta `python3 -IB comando.py` desde esa carpeta. Copia la línea resultante en Debug o SSH del router.
+- **Mac** · Abre `Copiar-comando.command` desde la carpeta de la versión elegida y pega el resultado en el router.
+- **Instalación desde el ordenador por SSH** · Abre `Instalar.command` en macOS o ejecuta `sh instalar.sh`. Necesitas Python 3.9 o posterior, OpenSSH y curl. Para AdGuard se usa `htpasswd` o la biblioteca del sistema en Linux. Revisa la huella SSH antes de aceptar. Cierra el acceso temporal al terminar.
+
+</details>
 
 ## 2. Elige las aplicaciones
 
-El selector empieza vacío. La franja muestra dónde está el cursor. La marca [x] indica qué se instalará. Mueve el cursor con **↑** y **↓**, marca o desmarca con **Espacio** y pulsa **Intro** para continuar. La línea **Selección** muestra todo lo que vas a instalar. Mientras estás en esta pantalla puedes salir con `q` e Intro sin descargar las aplicaciones.
+Marca con **Espacio** las aplicaciones que quieras y pulsa **Intro**. La franja sigue al cursor y las casillas `[x]` indican qué se instalará. Para cancelar, escribe `q` y pulsa Intro.
 
 ![Selector individual sin ninguna aplicación marcada con el comando privado](capturas/01a-menu-privado.png)
 
-También puedes escribir el número o el nombre y pulsar Intro. Funciona incluso en una consola sin color ni flechas. Esta tabla parte de una selección vacía.
+Si la consola no admite flechas, escribe `1` para AdGuard, `2` para Tailscale o `1,2` para ambos. Pulsa Intro para marcar y otra vez para continuar. Repite el número para desmarcarlo.
 
-| Quiero instalar | Escribo y pulso Intro | Para continuar |
-| --- | --- | --- |
-| Solo AdGuard Home | `1` o `adguard` | Compruebo que solo AdGuard esté marcado y pulso Intro |
-| Solo Tailscale | `2` o `tailscale` | Compruebo que solo Tailscale esté marcado y pulso Intro |
-| Las dos | `1,2` | Compruebo las dos casillas y pulso Intro |
+<details>
+<summary>Ver las tres combinaciones de aplicaciones</summary>
 
 ![Solo AdGuard Home marcado antes de confirmar la selección](capturas/01b-selector-adguard.png)
 
@@ -48,16 +48,24 @@ También puedes escribir el número o el nombre y pulsar Intro. Funciona incluso
 
 ![AdGuard Home y Tailscale marcados en el mismo selector](capturas/01d-selector-ambas.png)
 
-Si te equivocas, vuelve a marcar el mismo número para quitarlo. Si pulsas Intro sin elegir nada, el menú espera a que marques al menos una aplicación. La instalación definitiva requiere escribir `INSTALAR` más adelante.
+</details>
 
-En catálogos grandes, `n` y `p` cambian de página. Escribe `/vpn` para buscar por nombre o categoría, `*` para ver solo las marcadas o `/` para volver a ver todo. Pulsa Intro después de cada comando. Los números y las casillas se conservan al buscar. Cada aplicación nueva empieza sin marcar. En una terminal pequeña, revisa la selección completa con `*` si se acorta la línea de resumen.
+Con **solo Tailscale**, pasa al [resumen](#5-revisa-el-resumen). Con **solo AdGuard**, omite el paso 7.
 
 <details>
 <summary>Practicar sin conectar al router y recorrer un catálogo de 20 fichas</summary>
 
-Desde una copia del proyecto en macOS o Linux, ejecuta `sh instalar.sh --demo` para ver las aplicaciones disponibles. Necesitas Python 3.9 o posterior. El modo de prueba termina al revisar tu selección.
+Con Python 3.9 o posterior, abre la carpeta del proyecto en macOS o Linux. Estas vistas previas terminan sin aplicar cambios.
 
-Para practicar con un catálogo grande, ejecuta esta variante en la misma carpeta.
+| Vista previa | Comando |
+| --- | --- |
+| Selector de aplicaciones | `sh instalar.sh --demo` |
+| Menú de mantenimiento | `sh instalar.sh --demo-menu` |
+| Acceso al panel de AdGuard | `sh instalar.sh --demo-panel` |
+
+Para prescindir del color usa `NO_COLOR=1 sh instalar.sh --demo`. Si tu terminal admite colores pero no los detecta, prueba `FORCE_COLOR=1 sh instalar.sh --demo`.
+
+En el catálogo de prueba, `n` y `p` cambian de página, `/vpn` busca y `*` muestra las casillas marcadas.
 
 ```sh
 sh instalar.sh --demo 20
@@ -82,7 +90,11 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 <details>
 <summary>Qué se vería al usar la futura descarga pública</summary>
 
-En el ensayo de la descarga pública se mostró además el aviso de descarga. El selector es el mismo. Mientras el repositorio sea privado, sigue los pasos del Mac.
+Esta línea solo funcionará cuando el repositorio y la versión sean públicos. Mientras sean privados, usa el paso 1.
+
+```bash
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.8/install.sh) && bash -c "$instalador" )
+```
 
 ![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)
 
@@ -107,11 +119,11 @@ En el ensayo de la descarga pública se mostró además el aviso de descarga. El
 
 ## 3. Indica desde dónde vas a administrar AdGuard
 
-Escribe la **IP local del ordenador** en el que abrirás el navegador. En el ejemplo se escribió `10.30.1.34`. Por SSH el asistente puede detectarla y saltarse esta pregunta. Comprueba el origen que aparece en el resumen.
+Escribe la **IP local del ordenador** donde abrirás el panel. Por SSH puede aparecer ya detectada. La IP de las capturas es de ejemplo.
 
 ![Comprobación de versiones, memoria, interfaces y pregunta por la IP del ordenador](capturas/02-ip-del-ordenador.png)
 
-Reserva esa IP en UniFi. Es el permiso inicial del panel y podrás ampliarlo después de elegir el DNS.
+Reserva esa IP en UniFi para que el permiso siga asociado al mismo equipo.
 
 ## 4. Decide quién usará el DNS
 
@@ -119,18 +131,23 @@ Reserva esa IP en UniFi. Es el permiso inicial del panel y podrás ampliarlo des
 
 | Elige | Cuándo usarlo |
 | --- | --- |
-| **Intro** · Solo este ordenador | Para comprobar el filtro con un cliente. También se restringe el acceso dentro de AdGuard. Ampliar este modo requiere preparar una instalación nueva. |
+| **Intro** · Solo este ordenador para probar | Para comprobar el filtro con un cliente. También se restringe el acceso dentro de AdGuard. Ampliar este modo requiere preparar una instalación nueva. |
 | **2** · Toda la red 1 | Para incluir todos los clientes de la LAN de gestión que consulten al router. Es el alcance necesario en esa LAN para usar el [DNS remoto de Tailscale](tailscale.md). |
 | **3** · Elegir varias redes | Para incluir además otras LAN o VLAN detectadas. Verifica cada prefijo y el aislamiento de invitados. |
 | **4** · Solo servicio local y panel | Para abrir la web y preparar AdGuard dejando el puerto 53 de los clientes en UniFi. El DNS de AdGuard escucha en el propio gateway. |
 
-**Si eliges varias**, escribe los números separados por comas. Hay que incluir la red 1. En este recorrido se escribió `3` y después `1,2` para comprobar dos redes con prefijos diferentes. Elige solo las redes a las que quieras aplicar el filtrado.
+**Si eliges varias**, escribe los números separados por comas. Hay que incluir la red 1. Por ejemplo, escribe `3` y después `1,2` para las dos primeras redes. Elige solo las redes a las que quieras aplicar el filtrado.
+
+<details>
+<summary>Ver un ejemplo con dos redes</summary>
 
 ![Red principal e invitados con sus IP de gateway y la pregunta por la selección](capturas/04-varias-redes.png)
 
+</details>
+
 ### Elige quién puede abrir el panel
 
-Después de elegir el alcance del DNS, el asistente muestra las redes locales de UniFi que reconoce para administración. **Intro** conserva el acceso actual. En una instalación nueva empieza con tu equipo y debes incluirlo para comprobar la conexión.
+El acceso a la web se elige por separado. Pulsa **Intro** para autorizar solo tu equipo en una instalación nueva. Si añades otros, incluye también el tuyo.
 
 | Escribe | Resultado en el ejemplo |
 | --- | --- |
@@ -139,7 +156,7 @@ Después de elegir el alcance del DNS, el asistente muestra las redes locales de
 | `1,E3` | Autoriza la primera red completa, incluidos equipos futuros, y un equipo de la segunda. |
 | `1,2` | Autoriza las dos redes completas. Comprueba los prefijos antes de aceptar. |
 
-La contraseña sigue siendo obligatoria. Las redes de invitados identificadas y las interfaces ambiguas quedan fuera del selector. El cortafuegos de UniFi puede seguir bloqueando el acceso entre redes.
+El panel sigue pidiendo contraseña. El selector excluye las redes de invitados identificadas y las interfaces ambiguas. UniFi puede bloquear el acceso entre redes.
 
 ![Redes disponibles y códigos de los equipos detectados al escribir el signo de interrogación](capturas/04c-acceso-panel.png)
 
@@ -177,59 +194,76 @@ Si la interfaz, el origen o la política no se reconocen, detente y revisa [las 
 
 ## 5. Revisa el resumen
 
-Comprueba los clientes DNS, las direcciones de escucha y el origen de acceso al panel. Hasta aquí el asistente ha hecho una simulación. Para continuar, escribe **`INSTALAR`** en mayúsculas. Una respuesta distinta cancela antes de instalar.
+Comprueba las aplicaciones y, si usas AdGuard, las redes y los permisos del panel. Escribe `INSTALAR` para continuar. Cualquier otra respuesta cancela la instalación.
 
 ![Resumen de AdGuard y Tailscale con puertos, redes, acceso al panel y confirmación](capturas/05-revisar-e-instalar.png)
+
+<details>
+<summary>Qué pasa si un puerto está ocupado</summary>
 
 El puerto 53 es el que usan los clientes. `1053` es el puerto alternativo de AdGuard y `13443` es el puerto HTTPS habitual. Si están ocupados pueden cambiar. Usa siempre el resultado de tu instalación.
 
 ![Elección automática de puertos alternativos cuando los habituales ya están ocupados](capturas/19-puertos-alternativos.png)
 
+</details>
+
 ## 6. Deja terminar las tres fases
 
-**Descarga y prueba aislada.** El instalador comprueba los archivos y ejecuta los programas en una red temporal. En este punto `NeedsLogin` significa que Tailscale está pendiente de autorización. El aviso `netfilter=off` corresponde al modo de integración con el cortafuegos de UniFi.
+El instalador verifica los archivos, prueba las aplicaciones en una red aislada y activa los servicios elegidos. Deja la comprobación de actualizaciones en modo diario. Mantén la consola abierta.
+
+**Avisos previstos** · `NeedsLogin` indica que falta vincular Tailscale. Con `netfilter=off`, UniFi gestiona el cortafuegos.
+
+<details>
+<summary>Ver la descarga, la prueba y la activación paso a paso</summary>
 
 ![Prueba temporal con verificación de archivos, red aislada y comprobación del bloqueo](capturas/06-prueba-aislada.png)
 
-**Instalación.** El asistente instala los programas elegidos y verifica los servicios. El HTTP 401 de esta comprobación significa que el panel interno rechazó una petición sin credenciales.
+El código HTTP 401 confirma que el panel interno rechazó una petición sin credenciales.
 
 ![Segunda fase con la lista inicial de AdGuard, el panel y los puertos](capturas/07-instalacion.png)
 
 ![Comprobación de versiones, servicios activos, DNS y protección del panel](capturas/07b-servicios.png)
 
-**Actualizaciones y red.** Se activa la comprobación diaria. Con un alcance de red seleccionado, se verifican las reglas de DNS. La sesión de ejemplo está aislada de Internet. Si tu equipo real indica que la nube sigue sin confirmar, comprueba el acceso en [Site Manager](https://unifi.ui.com/).
+En el laboratorio la nube figura sin confirmar. Comprueba [Site Manager](https://unifi.ui.com/) desde tu red.
 
 ![Verificación de las reglas de las dos redes y del puerto 53](capturas/08-red-y-actualizaciones.png)
 
 ![Correspondencia entre cada subred y el gateway al que se deben dirigir las consultas](capturas/08b-comprobacion-local.png)
 
+</details>
+
 ## 7. Elige cuándo vincular Tailscale
 
-Pulsa **Intro** para dejarlo instalado y pendiente. Puedes recuperarlo en **Configuración de Tailscale**. Si prefieres conectar la cuenta ahora, continúa con [la guía de vinculación simple o avanzada](tailscale.md).
+Elige **2** para vincular sin anunciar rutas. Confirma el nombre y abre el enlace privado. Para dejarlo pendiente elige **1**. Para compartir redes u ofrecer salida a Internet, [configura la opción 3](tailscale.md#b-vinculación-avanzada).
 
 ![Las tres opciones de vinculación de Tailscale](capturas/09-tailscale-opcional.png)
 
 ## 8. Guarda la contraseña y abre el panel
 
-**Detén la grabación antes de llegar aquí.** Guarda el usuario y la contraseña en tu gestor de contraseñas. La clave aleatoria de una instalación nueva aparece **una sola vez**. La palabra `[oculta]` de la captura sustituye a la contraseña real.
+**Guarda la contraseña de `admin`. Solo aparece una vez.** Evita grabar esta pantalla. La captura oculta la contraseña y la huella.
 
 ![Instalación terminada, Tailscale pendiente, URL de AdGuard, credenciales protegidas y acceso al menú](capturas/10-fin-y-acceso.png)
 
-Desde el ordenador autorizado, abre la URL HTTPS exacta. La del ejemplo es `https://10.30.0.1:13443/`. Compara la huella SHA-256 del certificado con la que muestra la consola. Al comparar puedes ignorar los dos puntos y el uso de mayúsculas. Si difieren, detente. Después inicia sesión con `admin` y tu clave.
+Desde el equipo autorizado, abre la **URL HTTPS que muestra el instalador**. Compara la huella SHA-256 del certificado con la de la consola. Si difieren, detente. Si coinciden, inicia sesión con `admin` y comprueba que **Protección** esté activa.
 
-En la pantalla de acceso puedes cambiar el idioma arriba a la derecha. Si ya usabas el panel en el router, se mantienen sus credenciales.
+<details>
+<summary>Ver la pantalla de acceso y el panel</summary>
 
 ![Acceso al panel de AdGuard Home en español con los dos campos vacíos](capturas/10a-acceso-web.png)
 
-Comprueba que **Protección** esté activa y mira si tu ordenador aparece entre los clientes cuando hagas las consultas del siguiente paso. Los porcentajes de la captura proceden de consultas sintéticas de bloqueo.
+En el panel aparecerán las consultas que hagas en el siguiente paso.
 
 ![Panel de control en la red de prueba con la protección activada y clientes de laboratorio](capturas/10b-panel-de-control.png)
+
+</details>
 
 Una instalación nueva incluye una lista inicial. Configura tus filtros, servidores DNS, clientes y reescrituras en el panel o consulta la [importación avanzada](../AVANZADO.md) antes de migrar una instalación anterior.
 
 ## 9. Prueba antes de cambiar DHCP
 
-En el ordenador autorizado, sustituye la IP de ejemplo por la del router en tu red. Esta prueba se aplica a los modos que activan el puerto 53.
+Si instalaste solo Tailscale, comprueba el nodo en [Machines](https://login.tailscale.com/admin/machines) y el acceso a [Site Manager](https://unifi.ui.com/).
+
+Con AdGuard, desde el ordenador autorizado, sustituye la IP de ejemplo por la del router en tu red. Esta prueba se aplica a los modos que activan el puerto 53.
 
 ```sh
 dig @10.30.0.1 ucg-block.test A +short
@@ -242,6 +276,9 @@ dig @10.30.0.1 unifi.ui.com A +short
 - Abre el registro de consultas de AdGuard y confirma que recibió las peticiones. Prueba también tus dominios internos. Repite desde **un cliente de cada red elegida**, con la IP del router de esa red.
 - Comprueba que puedes abrir la consola en Site Manager y acceder a las sedes y VPN que utilizas. Si algo falla, revisa [cómo recuperar el DNS](recuperacion.md) antes de continuar.
 
+<details>
+<summary>Ver el resultado en el cliente y en el registro DNS</summary>
+
 Así se ven las cuatro consultas en el cliente de laboratorio. Al estar aislado de Internet usamos dos reescrituras de prueba para `example.org` y `unifi.ui.com`. En tu red verás sus direcciones reales. No copies las reescrituras ni las IP de la captura.
 
 ![Consultas de bloqueo por UDP y TCP y dos respuestas de prueba desde el cliente](capturas/10c-dns-del-cliente.png)
@@ -250,9 +287,13 @@ En **Registro de consultas**, busca la IP del ordenador de prueba. Aquí se ven 
 
 ![Registro de AdGuard filtrado por la IP del cliente con los dos bloqueos y las dos reescrituras](capturas/10d-registro-de-consultas.png)
 
-Si el registro está activo y no aparece tu equipo, revisa el DNS que ha recibido, la IP de destino, el alcance elegido y el DNS cifrado. Haz esa comprobación antes de ampliar el cambio.
+</details>
 
-Si elegiste redes completas y las pruebas salen bien, puedes anunciar a los clientes por DHCP la IP de **su propio gateway** como DNS. Empieza por una red y renueva un cliente. Mantén la WAN y el DNS interno del gateway como estaban. Si habilitaste SSH para esta prueba, ciérralo al terminar.
+Si el registro está activo y no aparece tu equipo, revisa la IP de destino, las redes elegidas y el DNS cifrado.
+
+**Solo un equipo** · Anota su DNS anterior y usa la IP del router como DNS en ese equipo. Deja DHCP como está.
+
+**Redes completas** · Si las pruebas salen bien, anuncia por DHCP la IP del router en cada red como DNS. Empieza por una red y renueva un cliente. Mantén la WAN y el DNS interno del gateway como estaban. Si habilitaste SSH para esta prueba, ciérralo al terminar.
 
 ## Qué hace cada DNS
 

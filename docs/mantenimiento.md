@@ -2,27 +2,41 @@
 
 [Guía visual](README.md) · [Primera instalación](instalacion.md) · [Tailscale](tailscale.md) · [Recuperación](recuperacion.md)
 
-| Quieres… | Usa |
-| --- | --- |
-| Comprobar el estado o cambiar ajustes | El menú guardado en el gateway |
-| Actualizar los programas AdGuard Home y Tailscale | **Actualizar aplicaciones y elegir frecuencia** |
-| Actualizar el propio gestor UniFi App Store | El comando de la versión nueva y **Actualizar conservando selección y datos** |
-| Actualizar filtros, reescrituras o servidores DNS | El panel HTTPS de AdGuard |
-| Actualizar el firmware de UniFi | La consola de UniFi y las [comprobaciones de recuperación](recuperacion.md) |
+[Actualizar aplicaciones](#2-actualiza-adguard-home-y-tailscale) · [Actualizar el gestor](#4-actualiza-el-gestor) · [Cambiar el acceso al panel](#acceso-al-panel-de-adguard)
 
 ## 1. Vuelve al menú instalado
 
-Desde Debug o SSH local en el gateway, ejecuta la siguiente línea. Funciona incluso si el servidor de descargas está inaccesible.
+Ejecuta esta línea en Debug o SSH del router. El menú funciona sin conexión al servidor de descargas.
 
 ```sh
 /data/ucg-fiber/current/abrir
 ```
 
+Elige la opción por su nombre. Los números cambian según las aplicaciones instaladas y el estado de la red.
+
+<details>
+<summary>Ver todas las opciones del menú</summary>
+
+| Opción | Qué puedes hacer |
+| --- | --- |
+| Estado y diagnóstico | Consultar las versiones, los servicios, las pruebas DNS y el acceso al panel. |
+| Reparar después de un reinicio o actualización | Restaurar el arranque en versiones compatibles de UniFi. |
+| Actualizar conservando selección y datos | Actualizar el gestor. Aparece al ejecutar el instalador de la versión nueva. |
+| Volver a la versión anterior | Recuperar el gestor anterior y la copia de configuración de AdGuard, si están disponibles. |
+| Desinstalar y conservar datos | Retirar los servicios instalados y conservar sus datos. Si instalaste ambos, se retiran los dos. |
+| Retirar las reglas DNS del puerto 53 | Devolver las consultas al DNS de UniFi y mantener AdGuard instalado. |
+| Activar el DNS de las redes ya configuradas | Recuperar el filtrado tras revisar las redes y las pruebas de AdGuard. |
+| Configuración de Tailscale | Vincular, pausar, reanudar, cambiar el nombre, permitir entradas, compartir redes, ofrecer salida o retirar anuncios. |
+| Actualizar aplicaciones y elegir frecuencia | Consultar versiones, instalar las estables ahora o elegir entre revisión cada 24 horas y actualización manual. |
+| DNS de Tailscale con AdGuard | Consultar, activar o retirar el filtrado remoto si se cumplen los [requisitos](tailscale.md#c-usar-adguard-a-través-de-tailscale). |
+| Acceso al panel de AdGuard | Elegir equipos y redes para la web HTTPS de forma independiente del DNS. |
+| Salir | Cerrar el menú sin aplicar cambios. |
+
+</details>
+
 ![Menú local sin la opción de sustituir el gestor](capturas/40-menu-local.png)
 
-Para probar este menú en el ordenador, ejecuta `sh instalar.sh --demo-menu` en la carpeta del proyecto. La vista previa muestra la opción elegida y termina sin ejecutarla.
-
-En el gateway, pulsa **Intro** para entrar en **Estado y diagnóstico**. Las opciones restantes cambian según las aplicaciones instaladas y las funciones disponibles. Después de una acción, el asistente puede terminar y devolverte a la consola. Ejecuta la misma línea para volver al menú.
+Pulsa **Intro** para ver **Estado y diagnóstico**. Si vuelves a la consola, ejecuta la misma línea para abrir el menú.
 
 ![Estado de los servicios, verificación del bloqueo, nodo sin vincular y actualizaciones diarias](capturas/41-estado.png)
 
@@ -40,6 +54,8 @@ Si quieres volver a una versión anterior a la 1.4.7, deja primero un único ori
 [Ejemplos y captura del selector](instalacion.md#elige-quién-puede-abrir-el-panel)
 
 ## 2. Actualiza AdGuard Home y Tailscale
+
+El gestor actualiza los programas. Las listas de AdGuard se gestionan desde el panel web. El firmware se actualiza desde UniFi.
 
 Elige **Actualizar aplicaciones y elegir frecuencia**. En una instalación nueva el modo diario queda activado. El gestor comprueba los canales estables de las aplicaciones instaladas. Para revisar qué hay disponible sin aplicar nada, pulsa Intro.
 
@@ -92,13 +108,13 @@ Si solo querías ver el estado, pulsa Intro. Para salir sin aplicar cambios elig
 
 ## 4. Actualiza el gestor
 
-Revisa el [historial de cambios](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) y abre la versión elegida en [Releases](https://github.com/jcastro/unifi-app-store/releases). La nota de cada versión indica qué se ha cambiado. Elige el ZIP del instalador y comprueba su archivo `.sha256` si usas una copia local. La actualización diaria de AdGuard Home y Tailscale deja el gestor en su versión actual.
-
-Guarda una copia antes de empezar. Usa [el procedimiento de descarga](instalacion.md) de la versión nueva, comprueba la versión de la cabecera y elige **Actualizar conservando selección y datos**. Confirma con `ACTUALIZAR` desde una conexión local.
+1. Guarda una copia de UniFi. Revisa los [cambios de versión](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md). La actualización diaria solo cubre las aplicaciones.
+2. Desde la red local, [ejecuta el instalador nuevo](instalacion.md#1-abre-la-consola-y-pega-la-línea) y comprueba la versión de la cabecera.
+3. Elige **Actualizar conservando selección y datos** y escribe `ACTUALIZAR`. Comprueba después el panel, el DNS, Tailscale y Site Manager.
 
 ![Elección de actualización del gestor y aviso de posible reinicio de los servicios](capturas/43-actualizar-gestor.png)
 
-**Al pasar de la 1.4.4 a la 1.4.6 con AdGuard**, cambian las unidades de arranque. El gestor reinicia los servicios afectados. La captura muestra la comprobación de la 1.4.6 tras actualizar una máquina que tenía la 1.4.4.
+Si actualizas desde **1.4.4 o 1.4.5 con AdGuard**, prevé una interrupción al cambiar las unidades de arranque. Si solo cambia el menú y los componentes son compatibles, las aplicaciones siguen en marcha.
 
 ![Activación de la versión 1.4.6 con el bloqueo y las dos redes verificados](capturas/43b-gestor-actualizado.png)
 
