@@ -31,7 +31,8 @@ Select the **Installed** app you want to manage. Use **Back** to return to the s
 - **Status and diagnostics** reports the installed versions, service state and available checks.
 - **Updates → Update apps and choose frequency** lets you check without installing, apply stable app updates now, enable automatic updates every 24 hours or switch to manual mode. App updates can restart services. Major version changes require review.
 - **AdGuard Home filters** update separately. Use the update control on the dashboard’s DNS blocklists page. Use the gateway menu to update the AdGuard binary.
-- **AdGuard Home → Remove DNS rules from port 53** restores the native DNS path for local clients. Re-enable the saved scope with **AdGuard Home → Enable DNS for configured networks** after verifying it.
+- **AdGuard Home → Remove DNS rules from port 53** restores UniFi DNS and keeps the dashboard running. From 1.4.22 the installed manager saves the last active networks or single device.
+- **AdGuard Home → Enable DNS for configured networks** shows the saved selection. Review it before choosing **Enable**. If an older manager removed the rules and several networks are available, choose the networks again. Install the manager update before removing the rules to save your selection.
 
 ## Change DNS networks
 

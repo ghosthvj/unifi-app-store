@@ -56,7 +56,8 @@ jobs:
   mac:
     name: macOS · wizard and menu
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    runs-on: macos-15
+    # Keep macOS validation independent of the ARM runner queue.
+    runs-on: macos-15-intel
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

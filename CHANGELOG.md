@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.22](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.22) · 2026-12-22
+
+**Remember AdGuard DNS networks · Pre-release**
+
+- Restore the last selected networks or single device after removing the DNS rules. Keep each network's original DNS listener.
+- Update the installed manager before removing the rules. If an older manager already removed them, select the networks again when several are available.
+- Show a short confirmation after removing the rules. The local-only setup makes clear that UniFi keeps answering on port 53 and hides the removal option when there are no DNS rules.
+
 ## [1.4.21](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.21) · 2026-12-22
 
 **Keep the catalog open after removal · Pre-release**

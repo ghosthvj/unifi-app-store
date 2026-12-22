@@ -93,6 +93,33 @@ def apply_dns(scopes,before,run):
     return after
 
 def reenable(facts,run):
+    paused=D/'lan-paused.json'
+    if paused.is_symlink():
+        raise ValueError('Invalid saved DNS selection.')
+    if paused.exists():
+        if not paused.is_file() or paused.stat().st_size>16384:
+            raise ValueError('Invalid saved DNS selection.')
+        rows=json.loads(paused.read_bytes())
+        w.validate_dns(rows)
+        for row in rows:
+            if (facts.addresses.get(row['addr'])!=[row['dev']] or
+                    facts.zones.get(row['dev'])!=row['zone']):
+                raise ValueError('A saved network changed. Check the gateway interfaces and zones.')
+        scopes=[r['addr']+'='+r['src'] for r in rows]
+        if 'target' in rows[0]:
+            if rows[0]['addr']!=(D/'address').read_text().strip():
+                raise ValueError('The shared DNS listener changed. Check the gateway address.')
+            scopes.insert(0,'--shared-listener')
+        w.note('Resume filtering for the last selected devices or networks.')
+    else:
+        scopes=initial_dns_scopes()
+        if not scopes:return
+    ucg.execute([],'lan-preview',scopes)
+    if w.actions('Enable',safe_default=True):
+        apply_dns(scopes,facts,run)
+
+def initial_dns_scopes():
+    """Choose from configured sources if an older manager discarded the selection."""
     endpoints=[ucg.lan((D/'address').read_text().strip())]
     if (D/'extra-lans').exists():
         endpoints.extend(ucg.lan(line) for line in (D/'extra-lans').read_text().split())
@@ -108,10 +135,13 @@ def reenable(facts,run):
             raise ValueError('Multiple exceptions or a missing network source. Check the scopes with lan-preview.')
         scopes.append(str(net)+'='+ucg.source(str(matches[0]),net))
     if not scopes:raise ValueError('No configured DNS sources')
+    if len(scopes)>1:
+        w.note('No previous selection saved. Choose which networks should use AdGuard.')
+        chosen=w.selector.network_picker([v.split('=')[1] for v in scopes],w.ink,initial=[])
+        if not chosen:return
+        scopes=[scopes[i] for i in chosen]
     if scopes[0].startswith(str(endpoints[0])+'='):scopes.insert(0,'--shared-listener')
-    ucg.execute([],'lan-preview',scopes)
-    if w.actions('Enable',safe_default=True):
-        apply_dns(scopes,facts,run)
+    return scopes
 
 def edit_dns():
     """Only offer networks already authorized by the AdGuard configuration."""
@@ -152,6 +182,7 @@ def maintenance(run,facts,host,installed):
     manager=D/'current/manage'
     commands=manager.read_text() if manager.is_file() else ''
     facts.remove_one='remove-app) lock;' in commands and (D/'enabled').is_file()
+    facts.dns_rules=any((D/name).is_file() for name in ('scope','lan.json','tsdns.json'))
     facts.edit_dns=('edit-dns) lock;' in commands and (D/'lan.json').is_file() and (D/'enabled').is_file())
     if facts.edit_dns:dns_setup=edit_dns
     if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()

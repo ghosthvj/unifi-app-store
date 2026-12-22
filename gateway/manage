@@ -404,6 +404,7 @@ lan_on() {
     systemctl --quiet enable --now "$LAN"
     if ! wait_rules; then dns_off; die 'Could not verify rules. Native DNS restored'; fi
     trap - ERR
+    rm -f -- "$D/lan-paused.json"
     log 'DNS on port 53 active. DHCP and UniFi outbound rules are unchanged.'
 }
 wait_rules() {
@@ -467,7 +468,13 @@ dns_off() {
             die 'Check the active DNS unit before removing rules'
         fi
         clear_rules
-        rm -f "$D/scope" "$D/lan.json"
+        # The install-time allowlist may be broader than the active selection.
+        # Keep the exact rows out of the watcher's path while DNS is disabled.
+        if [[ -f $D/lan.json ]]; then
+            [[ ! -L $D/lan.json && ! -d $D/lan-paused.json ]] || die 'Check the saved DNS selection'
+            mv -f "$D/lan.json" "$D/lan-paused.json"
+        fi
+        rm -f "$D/scope"
     fi
 }
 trial() {
@@ -827,7 +834,7 @@ check_local() {
 addition_paths() {
     case "$1" in
         adguard)
-            NEW_FILES=(agh ports.conf extra-lans allowed-dns address panel.conf tls adguard.service)
+            NEW_FILES=(agh ports.conf extra-lans allowed-dns lan-paused.json address panel.conf tls adguard.service)
             NEW_UNITS=("$WEB.socket" "$WEB.service" "$LAN" "$AG") ;;
         tailscale)
             NEW_FILES=(ts)

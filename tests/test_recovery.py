@@ -11,6 +11,33 @@ import ucg
 
 
 class DNSRecoveryTests(unittest.TestCase):
+    def test_dns_off_keeps_only_the_last_active_selection(self):
+        source=(ucg.GATEWAY/'manage').read_text()
+        script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""
+D=$1
+owned(){ return 0; }
+systemctl(){ :; }
+clear_rules(){ [[ -s $D/lan.json ]]; }
+need(){ :; }
+check(){ :; }
+multi_dns(){ [[ $1 == prepare ]]; cp "$D/lan-paused.json" "$D/lan.json"; }
+wait_rules(){ return 0; }
+dns_off
+dns_off
+[[ ! -e $D/lan.json && $(cat "$D/lan-paused.json") == selection ]]
+lan_on
+[[ ! -e $D/lan-paused.json && $(cat "$D/lan.json") == selection ]]
+dns_off
+addition_paths adguard
+[[ " ${NEW_FILES[*]} " == *' lan-paused.json '* ]]
+"""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'lan.json').write_text('selection')
+            (Path(d)/'lan-paused.json').write_text('obsolete')
+            result=sp.run(['bash','-c',script,'local',d],capture_output=True,text=True,timeout=10)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual((Path(d)/'lan-paused.json').read_text(),'selection')
+
     def test_edit_preserves_old_state_on_failure(self):
         import hashlib
         source=(ucg.GATEWAY/'manage').read_text()

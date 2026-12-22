@@ -38,6 +38,63 @@ class Native(unittest.TestCase):
             self.assertEqual(cmd.call_args.args[1],'edit-dns')
             self.assertEqual(cmd.call_args.args[2][1:],('172.30.0.17/28=172.30.0.16/28',))
 
+    def test_resume_exact_dns_selection(self):
+        primary=dict(addr='10.24.0.1/23',src='10.24.1.14/32',dev='br0',zone='UBIOS_LAN_LOCAL_USER')
+        guest=dict(addr='172.30.0.17/28',src='172.30.0.16/28',dev='br4',zone='UBIOS_GUEST_LOCAL_USER')
+        for rows,expected in [
+                ([primary],['10.24.0.1/23=10.24.1.14/32']),
+                ([guest],['172.30.0.17/28=172.30.0.16/28']),
+                ([dict(r,target='10.24.0.1') for r in (primary,guest)],
+                 ['--shared-listener','10.24.0.1/23=10.24.1.14/32','172.30.0.17/28=172.30.0.16/28'])]:
+            with self.subTest(rows=rows),tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)), \
+                    patch.object(ucg,'execute') as preview,patch.object(router,'apply_dns') as apply:
+                (Path(d)/'address').write_text(primary['addr'])
+                (Path(d)/'extra-lans').write_text(guest['addr'])
+                paused=Path(d)/'lan-paused.json'
+                paused.write_text(json.dumps(rows))
+                before,run=facts(),Mock()
+                with patch('builtins.input',side_effect=['','1']):
+                    router.reenable(before,run)
+                    preview.assert_called_once_with([],'lan-preview',expected)
+                    apply.assert_not_called()
+                    router.reenable(before,run)
+                    apply.assert_called_once_with(expected,before,run)
+                self.assertEqual(json.loads(paused.read_text()),rows)
+
+    def test_invalid_saved_selection_never_falls_back_to_all(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(ucg,'execute') as cmd:
+            base=Path(d)
+            (base/'address').write_text('10.24.0.1/23')
+            saved=base/'lan-paused.json'
+            row=dict(addr='10.24.0.1/23',src='10.24.0.0/23',dev='br0',zone='UBIOS_LAN_LOCAL_USER')
+            for value in ('','[]',json.dumps([dict(row,dev='br9')]),json.dumps([dict(row,zone='UBIOS_GUEST_LOCAL_USER')])):
+                saved.write_text(value)
+                with self.assertRaises(ValueError):router.reenable(facts(),Mock())
+            saved.unlink()
+            saved.symlink_to(base/'missing')
+            with self.assertRaises(ValueError):router.reenable(facts(),Mock())
+            cmd.assert_not_called()
+
+    def test_legacy_reenable_requires_a_choice(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(ucg,'execute') as cmd:
+            (Path(d)/'address').write_text('10.24.0.1/23')
+            (Path(d)/'extra-lans').write_text('172.30.0.17/28')
+            with patch('builtins.input',side_effect=['','q','2','2']):
+                router.reenable(facts(),Mock())
+                cmd.assert_not_called()
+                router.reenable(facts(),Mock())
+                cmd.assert_called_once_with([],'lan-preview',['172.30.0.17/28=172.30.0.16/28'])
+
+    def test_local_service_has_no_rules_to_remove(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(router.w,'maintenance'):
+            state=facts()
+            state.panel_access=True
+            router.maintenance(Mock(),state,'10.24.0.1',False)
+            self.assertEqual([x[1] for x in router.w.adguard_actions(state,False)],['dashboard','panel-access'])
+            (Path(d)/'scope').touch()
+            router.maintenance(Mock(),state,'10.24.0.1',False)
+            self.assertIn('dns-off',[x[1] for x in router.w.adguard_actions(state,False)])
+
     def test_delete_requires_explicit_selection(self):
         f=facts()
         f.remove_one=True
@@ -192,7 +249,7 @@ class RemovalNavigation(unittest.TestCase):
             self.assertEqual(prompt.call_count,len(answers))
 
     def test_last_app_returns_to_catalog_until_quit(self):
-        self.play(['1','4','1','q'])
+        self.play(['1','3','1','q'])
         self.assertFalse(self.state.exists())
         self.run.assert_called_once()
         self.resume.assert_not_called()
@@ -226,13 +283,13 @@ class RemovalNavigation(unittest.TestCase):
 
     def test_offline_download_failure_keeps_catalog_open(self):
         self.download.side_effect=lambda cmd:sp.CompletedProcess(cmd,1)
-        self.play(['1','4','1','2','q'],True)
+        self.play(['1','3','1','2','q'],True)
         self.assertEqual(self.out.getvalue().count('Choose one app'),2)
         self.assertFalse(self.state.exists())
 
     def test_removing_one_app_refreshes_remaining_app(self):
         self.site.apps='both'
-        self.play(['1','4','1','q'])
+        self.play(['1','3','1','q'])
         self.assertTrue(self.state.exists())
         self.assertEqual(self.site.apps,'tailscale')
         self.resume.assert_not_called()
@@ -240,16 +297,16 @@ class RemovalNavigation(unittest.TestCase):
         self.assertRegex(self.out.getvalue(),r'AdGuard Home +Available')
 
     def test_cancel_does_not_empty_the_store(self):
-        self.play(['1','4','2'])
+        self.play(['1','3','2'])
         self.run.assert_not_called()
         self.assertTrue(self.state.exists())
         self.assertNotIn('were removed',self.out.getvalue())
 
     def test_failed_or_incomplete_deletion_does_not_report_success(self):
         self.run.side_effect=sp.CalledProcessError(1,['purge'])
-        with self.assertRaises(sp.CalledProcessError):self.play(['1','4','1'])
+        with self.assertRaises(sp.CalledProcessError):self.play(['1','3','1'])
         self.run.side_effect=None
-        with self.assertRaisesRegex(ValueError,'still present'):self.play(['1','4','1'])
+        with self.assertRaisesRegex(ValueError,'still present'):self.play(['1','3','1'])
         self.assertNotIn('were removed',self.out.getvalue())
 
     def test_new_app_is_used_only_once_and_requires_a_clean_gateway(self):

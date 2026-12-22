@@ -950,7 +950,7 @@ class AdGuardStep:
     def show(self):
         origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
         panel=self.options[self.options.index('--panel-from')+1]
-        detail('Filter DNS',', '.join(origins) or 'Gateway only')
+        detail('Filter DNS',', '.join(origins) or 'Off on port 53. UniFi keeps answering.')
         if panel=='local':
             detail('Dashboard access','All eligible LANs allowed by UniFi')
             note('Includes guest and IoT if permitted, even when unchecked for DNS.',tone='gold')
@@ -1219,7 +1219,7 @@ def adguard_actions(facts,can_activate):
             items.append(('Change DNS networks','edit-dns',''))
         elif can_activate:
             items.append(('Enable DNS for configured networks','activate',''))
-        if not can_activate or getattr(facts,'edit_dns',False):
+        if getattr(facts,'dns_rules',True) and (not can_activate or getattr(facts,'edit_dns',False)):
             items.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
     return items
 
@@ -1434,6 +1434,11 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         heading(label+'?')
         if not actions('Roll back' if act=='rollback' else word.title(),safe_default=act!='update'):return
     run(act)
+    if act=='dns-off':
+        ensure_link(facts,run('doctor'))
+        note('DNS rules removed. Clients using the gateway now use UniFi DNS.',tone='green')
+        note('AdGuard Home and the dashboard remain available.')
+        return
     if act not in ('status','uninstall'):
         run('status')
         ensure_link(facts,run('doctor'))
