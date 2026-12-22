@@ -14,7 +14,7 @@
 
 ## Probar el asistente sin instalar
 
-En la carpeta del ZIP ejecuta `sh instalar.sh --demo-asistente`. Marca las aplicaciones con **Espacio** y avanza con **Intro**. La opción **3** abre los ajustes avanzados de la aplicación que figura arriba.
+En macOS o Linux, con Python 3.9 o posterior, descarga el [ZIP del instalador y su archivo `.sha256`](https://github.com/jcastro/unifi-app-store/releases), [comprueba la suma](../DISTRIBUCION.md#comprobar-el-archivo) y descomprímelo. Desde esa carpeta ejecuta `sh instalar.sh --demo-asistente`. Marca las aplicaciones con **Espacio** y avanza con **Intro**. La opción **3** abre los ajustes avanzados de la aplicación que figura arriba.
 
 ![Asistente con AdGuard Home como primera aplicación y Tailscale como segunda](capturas/01h-asistente.png)
 
@@ -36,6 +36,6 @@ Pulsa **Intro** para ver **Estado y diagnóstico**.
 
 Las [98 capturas](capturas/) usan datos de laboratorio. Algunos ejemplos de diagnóstico y mantenimiento muestran versiones anteriores. Sustituye las IP por las de tu red. En tu equipo, comprueba el acceso a [Site Manager](https://unifi.ui.com/) aunque el ejemplo muestre la nube sin confirmar.
 
-Para grabar un vídeo, oculta la contraseña, el comando temporal y los enlaces privados de Tailscale.
+Para grabar un vídeo, puedes mostrar el comando público. Oculta la contraseña, las IP privadas y los enlaces de autorización de Tailscale.
 
 [Compatibilidad](../COMPATIBILIDAD.md) · [Pruebas](../PRUEBAS.md) · [Uso avanzado](../AVANZADO.md)

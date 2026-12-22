@@ -13,7 +13,11 @@ Cada envío de código, cambio de documentación o del historial, solicitud de c
 | Servicios reales | En Linux ARM64 y x86-64 se descargan y verifican los programas fijados. Se arrancan por separado y juntos sin acceso externo. Se comprueban bloqueo y respuesta DNS por TCP y UDP, protección del panel y Tailscale sin vincular. |
 | Panel | El auxiliar HTTPS real recibe 24 solicitudes por arquitectura desde seis clientes en tres redes aisladas. Se comprueban los equipos admitidos y los excluidos. |
 | Tercera aplicación | La unidad de ejemplo se inicia sin privilegios. Se comprueban la memoria, el aislamiento de red, el reinicio, el rechazo de ajustes incorrectos y la recuperación. |
-| Distribución | Enlaces, capturas, versión, historial, ZIP, permisos, integridad, notas y ejecución de las pruebas desde una extracción limpia. Al publicar también se descargan y contrastan los dos adjuntos. |
+| Distribución | Comando público de ambas guías, descarga interrumpida, enlaces, capturas, versión, historial, ZIP, permisos, integridad, notas y ejecución de las pruebas desde una extracción limpia. Al publicar también se descargan y contrastan los dos adjuntos. |
+
+### Comprobación de la guía pública de la 1.4.11
+
+Se descargaron sin sesión el script, el ZIP y su suma. La prueba interactiva usó esos archivos en máquinas Linux aisladas con la identificación y las redes de UniFi simuladas. El asistente instaló AdGuard y Tailscale por separado y juntos. Se verificaron los dos métodos de selección, la cancelación, el acceso HTTPS, las consultas DNS de la guía y la repetición del comando con los mismos ajustes. La vinculación se ensayó aparte con un servidor local de Headscale. La prueba no verifica el acceso a una cuenta real ni a Site Manager.
 
 ### Si algo falla
 

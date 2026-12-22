@@ -31,7 +31,8 @@ Si el alcance no es el que querías, escribe algo distinto de `INSTALAR` en la c
 <details>
 <summary>Si falla la descarga o el archivo no coincide</summary>
 
-- Si caducó el enlace temporal, [genera otra línea](instalacion.md). Comprueba que tienes acceso al repositorio y que se ha pegado completa.
+- Si tienes un enlace temporal antiguo, usa el [comando público](instalacion.md#1-abre-la-consola-y-pega-la-línea). Pégalo entero en Debug o en una sesión SSH interactiva del router.
+- Si falla la descarga, comprueba que el router puede resolver nombres y acceder por HTTPS a `raw.githubusercontent.com`, `github.com` y `release-assets.githubusercontent.com`.
 - Si falla SHA-256, detente. Revisa el origen y la conectividad. Vuelve a obtener la versión verificada y conserva los controles de integridad.
 - Si el tamaño de la lista no es válido, comprueba el proveedor y repite la operación solo cuando responda correctamente. Si ya hay datos en el equipo, empieza por **Estado y diagnóstico**.
 

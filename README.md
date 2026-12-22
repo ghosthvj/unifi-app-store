@@ -10,38 +10,40 @@ Necesitas [UniFi OS 6.0.19 y Network 11.1.61 en el router](COMPATIBILIDAD.md). G
 
 ### 1. Abre la consola del router
 
-Desde tu red local, ve a **UniFi Network → Dispositivos → tu router → Ajustes → Debug**. Lee el aviso y acepta si estás de acuerdo. Puedes usar Debug sin activar SSH.
+Desde tu red local, abre **UniFi Network → Dispositivos → tu router → Ajustes**. Baja hasta **Debug** y acepta el aviso si estás de acuerdo. Puedes usarlo sin activar SSH.
 
 ### 2. Pega el comando
 
-Esta línea descarga **la versión 1.4.11 en pruebas** desde GitHub. Puedes [revisar el instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/install.sh) antes de ejecutarlo. No necesitas una cuenta de GitHub.
+Pega la línea en **la consola del router**. El router descarga [el instalador 1.4.11 en pruebas](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/install.sh) sin que tengas que iniciar sesión en GitHub.
 
 ```sh
 ( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )
 ```
 
-Comprueba que la línea esté completa y pulsa **Intro**. Si [Debug recorta el comando](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH), cancela con **Ctrl+C** y usa SSH local.
+Comprueba que la línea termina en `"$instalador" )` y pulsa **Intro**. Si está cortada, cancela con **Ctrl+C** y usa una sesión SSH local. [Ayuda de Ubiquiti sobre Debug y SSH](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
+
+Si aparece **Hay una instalación**, entrarás en el [menú de mantenimiento](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md#3-comprueba-qué-pasa-si-repites-el-comando).
 
 ### 3. Elige qué instalar
 
-Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar.
+Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar. Si no funcionan las flechas, escribe `1` para AdGuard, `2` para Tailscale o `1,2` para ambas y pulsa **Intro dos veces**.
 
-Pulsa **Intro** una vez por aplicación para aceptar las propuestas. Si eliges las dos, primero configuras **AdGuard Home · Aplicación 1 de 2** y luego **Tailscale · Aplicación 2 de 2**.
+Si eliges ambas, configura primero AdGuard y después Tailscale.
 
-- **AdGuard Home** filtra solo las consultas de tu equipo al router. Solo ese equipo abre el panel. Si te pide la IP local, escribe la de tu ordenador. Para filtrar toda esta red, elige **2** desde el principio. Ampliar el filtrado requiere reinstalar.
-- **Tailscale** te pedirá vincular el router al terminar, sin compartir redes. Elige **1** para dejarlo pendiente.
+1. **AdGuard Home**. En Debug, escribe la IPv4 local del ordenador desde el que abrirás el panel. Pulsa **Intro** para filtrar solo sus consultas al router o **2** para toda esa red. Pasar después de un equipo a toda la red requiere reinstalar. El panel queda limitado a ese ordenador en ambos casos.
+2. **Tailscale**. Pulsa **Intro** para vincular el router al terminar, sin compartir redes, o **1** para dejarlo pendiente.
 
-Para personalizar una aplicación, elige **3 · Opciones avanzadas** en su pantalla. Revisa el resumen y escribe `INSTALAR`. Si elegiste vincular Tailscale, abre el enlace privado y aprueba el router.
+Para personalizar una aplicación, elige **3 · Opciones avanzadas** en su pantalla. Revisa el resumen y escribe `INSTALAR`. Mantén la consola abierta. Si elegiste vincular Tailscale, abre el enlace privado y aprueba el router.
 
 ### 4. Comprueba que funciona
 
 - **Panel de AdGuard** · Guarda la contraseña de `admin`. Solo aparece una vez. Abre la URL HTTPS indicada desde el equipo autorizado y [comprueba la huella](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#8-guarda-la-contraseña-y-abre-el-panel).
-- **Filtro de AdGuard** · Prueba `dig @192.168.1.1 ucg-block.test +short` en tu ordenador, sustituyendo la IP de ejemplo por la del router. Debe devolver `0.0.0.0`. Para usar el filtro, configura la IP del router como DNS de ese equipo.
+- **Filtro de AdGuard** · Desde un equipo incluido, ejecuta `nslookup -type=A ucg-block.test 192.168.1.1` con la IP de tu router. Debe responder `0.0.0.0`. Para usar el filtro, configura la IP del router como DNS del equipo.
 - **Tailscale** · Si lo vinculaste, comprueba que aparece conectado en [Machines](https://login.tailscale.com/admin/machines).
 
 Antes de [cambiar el DNS de la red](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#9-prueba-antes-de-cambiar-dhcp), comprueba que puedes navegar y abrir [Site Manager](https://unifi.ui.com/).
 
-¿Quieres practicar? Descomprime el ZIP de la versión y ejecuta `sh instalar.sh --demo-asistente` en esa carpeta. Usa datos de ejemplo y termina sin instalar nada. Para ensayar con una tercera aplicación, ejecuta `sh instalar.sh --demo-asistente 3`.
+¿Quieres practicar? [Prueba el asistente sin instalar nada](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md#probar-el-asistente-sin-instalar).
 
 ## Opciones del menú
 

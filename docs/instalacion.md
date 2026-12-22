@@ -8,7 +8,7 @@
 
 **Antes de instalar**, comprueba [los requisitos](../COMPATIBILIDAD.md), guarda una copia de UniFi y apunta el DNS actual. Usa la red local. Revisa el [aviso de UniFi sobre el acceso por consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
 
-En **UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. Puedes entrar sin activar SSH. Acepta el aviso si estás de acuerdo.
+En la interfaz web de **UniFi Network**, abre **Dispositivos → tu router → Ajustes** y baja hasta **Debug**. Con UniFi OS en funcionamiento puedes entrar sin activar SSH. Acepta el aviso si estás de acuerdo.
 
 Revisa el [instalador de la 1.4.11 en pruebas](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/install.sh) y pega la línea completa en el router. La descarga es pública.
 
@@ -16,30 +16,26 @@ Revisa el [instalador de la 1.4.11 en pruebas](https://github.com/jcastro/unifi-
 ( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )
 ```
 
-Si Debug recorta la línea, cancela con **Ctrl+C** y usa SSH local. Pulsa **Intro** para que el router descargue el ZIP y compruebe su suma SHA-256. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
+Comprueba que la línea termina en `"$instalador" )`. Si está cortada, cancela con **Ctrl+C** y consulta la opción de SSH más abajo. Con la línea completa, pulsa **Intro**. El router descarga el ZIP y comprueba su suma SHA-256. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md#3-comprueba-qué-pasa-si-repites-el-comando).
 
 ![Ejemplo de descarga y selector de aplicaciones en una versión anterior](capturas/01-aplicaciones.png)
 
 <details>
-<summary>Otras versiones e instalación desde el ordenador por SSH</summary>
+<summary>Si usas SSH o ya descargaste el ZIP</summary>
 
-Descarga de [Releases](https://github.com/jcastro/unifi-app-store/releases) el ZIP de UniFi App Store y su `.sha256`. [Comprueba la descarga](../DISTRIBUCION.md#comprobar-el-archivo) y descomprime el ZIP.
+**Por SSH**. Desde la red local, abre una sesión interactiva en el router y pega la misma línea. [Ubiquiti explica cómo habilitar SSH en la consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Comprueba la huella del equipo antes de aceptar. Si activaste SSH para instalar, desactívalo al terminar.
 
-- **Linux** · Con GitHub CLI conectado a tu cuenta, ejecuta `python3 -IB comando.py` desde esa carpeta. Copia la línea resultante en Debug o SSH del router.
-- **Mac** · Abre `Copiar-comando.command` desde la carpeta de la versión elegida y pega el resultado en el router.
-- **Instalación desde el ordenador por SSH** · Abre `Instalar.command` en macOS o ejecuta `sh instalar.sh`. Necesitas Python 3.9 o posterior, OpenSSH y curl. Para AdGuard se usa `htpasswd` o la biblioteca del sistema en Linux. Revisa la huella SSH antes de aceptar. Cierra el acceso temporal al terminar.
+**Desde el ordenador**. Para practicar o instalar por SSH desde macOS o Linux, descarga el ZIP del instalador y su `.zip.sha256` en [Releases](https://github.com/jcastro/unifi-app-store/releases). [Verifica el archivo](../DISTRIBUCION.md#comprobar-el-archivo) y descomprímelo. Con Python 3.9 o posterior, ejecuta `sh instalar.sh --demo-asistente` para practicar o `sh instalar.sh` para instalar por SSH. La instalación por SSH requiere OpenSSH y curl. Para AdGuard se usa `htpasswd` o la biblioteca del sistema en Linux.
 
-Si usas el comando temporal, evita grabarlo o compartirlo.
-
-![Terminal del Mac con el método opcional de GitHub CLI](capturas/00-preparar-en-mac.png)
+El README incluido en el ZIP de la 1.4.11 explica el método anterior con GitHub CLI. La descarga pública de arriba funciona sin generar un comando temporal.
 
 </details>
 
 ## 2. Elige las aplicaciones
 
-Marca con **Espacio** las aplicaciones que quieras y pulsa **Intro**. La franja sigue al cursor y las casillas `[x]` indican qué se instalará. Para cancelar, escribe `q` y pulsa Intro.
+Muévete con **↑ ↓**, marca con **Espacio** las aplicaciones que quieras y pulsa **Intro**. La franja sigue al cursor y las casillas `[x]` indican qué se instalará. Para cancelar, escribe `q` y pulsa Intro.
 
-![Selector individual sin ninguna aplicación marcada con el comando privado](capturas/01a-menu-privado.png)
+![Selector de aplicaciones al comenzar, sin ninguna casilla marcada](capturas/01a-menu-privado.png)
 
 Si la consola no admite flechas, escribe `1` para AdGuard, `2` para Tailscale o `1,2` para ambos. Pulsa Intro para marcar y otra vez para continuar. Repite el número para desmarcarlo.
 
@@ -116,7 +112,7 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 
 ## 3. Indica desde dónde vas a administrar AdGuard
 
-Escribe la **IP local del ordenador** donde abrirás el panel. Por SSH puede aparecer ya detectada. La IP de las capturas es de ejemplo.
+En Debug, escribe la **IPv4 del ordenador que abrirá el panel**. Puedes verla en la ficha de ese equipo en **Clientes** de UniFi. Debe pertenecer a la red local de gestión. El asistente rechaza la dirección del propio router y las de invitados. Por SSH puede detectarla automáticamente.
 
 ![Comprobación de versiones, memoria, interfaces y pregunta por la IP del ordenador](capturas/02-ip-del-ordenador.png)
 
@@ -278,7 +274,7 @@ Una instalación nueva incluye una lista inicial. Configura tus filtros, servido
 
 Si instalaste solo Tailscale, comprueba el nodo en [Machines](https://login.tailscale.com/admin/machines) y el acceso a [Site Manager](https://unifi.ui.com/).
 
-Con AdGuard, desde el ordenador autorizado, sustituye la IP de ejemplo por la del router en tu red. Esta prueba se aplica a los modos que activan el puerto 53.
+Si activaste el filtrado de AdGuard en el puerto 53, haz las pruebas desde un equipo incluido. Sustituye la IP de ejemplo por la del router en esa red. En Windows puedes usar `nslookup -type=A ucg-block.test 10.30.0.1` y comprobar que la respuesta es `0.0.0.0`. Con `dig` puedes probar los dos protocolos y la resolución normal.
 
 ```sh
 dig @10.30.0.1 ucg-block.test A +short
