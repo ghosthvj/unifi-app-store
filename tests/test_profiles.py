@@ -57,15 +57,15 @@ class Profile(unittest.TestCase):
         self.assertEqual(set(obj),{"filters","whitelist_filters","filtering","user_rules"})
         self.assertNotIn(b"10.20.1.14",raw)
         self.assertEqual(cfg["filtering"]["rewrites"],obj["filtering"]["rewrites"])
-        self.assertEqual(cfg["user_rules"],["||ad.example^","||ucg-block.test^"])
+        self.assertEqual(cfg["user_rules"],["||ad.example^","||dns-healthcheck.test^"])
 
     def test_reject_incompatible_profile(self):
         for key, value in [("schema_version",34),("filters",None),("filtering","bad"),
                            ("filtering",{"rewrites":[{"domain":"x.test"}]}),
-                           ("filtering",{"rewrites":[{"domain":"ucg-block.test","answer":"192.0.2.9"}]}),
+                           ("filtering",{"rewrites":[{"domain":"dns-healthcheck.test","answer":"192.0.2.9"}]}),
                            ("filtering",{"rewrites_enabled":"yes"}),
                            ("filtering",{"rewrites":[{"domain":"a","answer":"b","enabled":1}]}),
-                           ("user_rules",["@@||ucg-block.test^"])]:
+                           ("user_rules",["@@||dns-healthcheck.test^"])]:
             obj=example()
             obj[key]=value
             with self.subTest(key=key),self.assertRaises(ValueError):
@@ -83,7 +83,7 @@ class Profile(unittest.TestCase):
         self.assertNotIn('discard',json.dumps(simple))
         self.assertEqual(set(simple['filtering']),{'rewrites','rewrites_enabled'})
         base=dict(users=[dict(name='new')],dns=dict(ratelimit=0,ratelimit_subnet_len_ipv4=32),
-                  filtering=dict(blocking_mode='default',protection_enabled=True),user_rules=['||ucg-block.test^'])
+                  filtering=dict(blocking_mode='default',protection_enabled=True),user_rules=['||dns-healthcheck.test^'])
         for source in (old,simple):
             result=json.loads(merge(json.dumps(base),source))
             self.assertEqual(result['users'],base['users'])

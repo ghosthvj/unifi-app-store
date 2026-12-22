@@ -20,7 +20,7 @@ Open `/data/ucg-fiber/current/open` locally. If unavailable, repeat the [quick s
 | Setup disconnected | Start with **Status and diagnostics**. If the manager reports an interrupted operation, choose **Advanced → Repair after a reboot or update** and select **Repair**. |
 | Adding a second app failed | Repair restores the prior selection when a pending addition exists. Verify the first app before retrying. Partial settings can remain in a private `failed-add.*` directory. |
 | Dashboard unavailable | Check its current IP, port, authorized sources and certificate. Confirm the client IP still matches its reservation. |
-| DNS is healthy again | Verify the upstream and the `ucg-block.test` rule. Choose **AdGuard Home → Enable DNS for configured networks**, review the sources and select **Enable**. |
+| DNS is healthy again | Verify the upstream and the `dns-healthcheck.test` rule. Choose **AdGuard Home → Enable DNS for configured networks**, review the sources and select **Enable**. |
 | After a reboot | Check services, DNS, dashboard access, Tailscale and Site Manager. Use Repair if startup units are missing on a supported version. |
 | After a firmware change | Recheck the OS and Network versions. Firmware can remove startup units. Stop on incompatible versions and restore native DNS until support is available. |
 

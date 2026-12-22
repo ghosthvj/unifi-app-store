@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.28"
+VERSION = "1.4.29"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -218,13 +218,13 @@ dns:
   ratelimit: 50
   ratelimit_subnet_len_ipv4: 32
 querylog:
-  ignored: [ucg-block.test]
+  ignored: [dns-healthcheck.test]
   ignored_enabled: true
   enabled: true
   file_enabled: false
   size_memory: 500
 statistics:
-  ignored: [ucg-block.test]
+  ignored: [dns-healthcheck.test]
   ignored_enabled: true
   enabled: true
   interval: 24h
@@ -235,7 +235,7 @@ filtering:
   filters_update_interval: {0 if exercise else 24}
 filters: {json.dumps(filters)}
 user_rules:
-  - '||ucg-block.test^'
+  - '||dns-healthcheck.test^'
 {probe}dhcp:
   enabled: false
 schema_version: 35

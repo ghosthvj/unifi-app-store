@@ -20,20 +20,28 @@ statistics:
   enabled: true
   ignored_enabled: false
 user_rules:
-  - '||ucg-block.test^'
+  - '||dns-healthcheck.test^'
 """
 
 
 class QuietProbe(unittest.TestCase):
+    def test_upgrade_legacy_name(self):
+        old=CONFIG.replace('dns-healthcheck.test','ucg-block.test').replace('private.test','ucg-block.test')
+        new=lan.quiet_probe(old)
+        self.assertNotIn('ucg-block.test',new)
+        self.assertEqual(new.count('dns-healthcheck.test'),3)
+        self.assertIn("'||dns-healthcheck.test^'",new)
+        self.assertEqual(lan.quiet_probe(new),new)
+
     def test_seed(self):
         for trial in (False,True):
             raw=ucg.config('',trial=trial).decode()
-            self.assertEqual(raw.count('  ignored: [ucg-block.test]'),2)
+            self.assertEqual(raw.count('  ignored: [dns-healthcheck.test]'),2)
             self.assertEqual(raw.count('  ignored_enabled: true'),2)
-            self.assertIn("'||ucg-block.test^'",raw)
+            self.assertIn("'||dns-healthcheck.test^'",raw)
 
     def test_upgrade(self):
-        expected=CONFIG.replace('  ignored: []','  ignored:').replace('  ignored:\n','  ignored:\n    - ucg-block.test\n')
+        expected=CONFIG.replace('  ignored: []','  ignored:').replace('  ignored:\n','  ignored:\n    - dns-healthcheck.test\n')
         expected=expected.replace('ignored_enabled: false','ignored_enabled: true')
         self.assertEqual(lan.quiet_probe(CONFIG),expected)
         self.assertEqual(lan.quiet_probe(expected),expected)
@@ -47,8 +55,8 @@ class QuietProbe(unittest.TestCase):
     def test_json(self):
         raw=json.dumps(dict(querylog=dict(ignored=['keep.test']),statistics=dict(enabled=False)))
         cfg=json.loads(lan.quiet_probe(raw))
-        self.assertEqual(cfg['querylog']['ignored'],['keep.test','ucg-block.test'])
-        self.assertEqual(cfg['statistics'],dict(enabled=False,ignored_enabled=True,ignored=['ucg-block.test']))
+        self.assertEqual(cfg['querylog']['ignored'],['keep.test','dns-healthcheck.test'])
+        self.assertEqual(cfg['statistics'],dict(enabled=False,ignored_enabled=True,ignored=['dns-healthcheck.test']))
         self.assertEqual(json.loads(lan.quiet_probe(json.dumps(cfg))),cfg)
 
     def test_safe_write(self):

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.29](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.29) · 2026-12-22
+
+**Gateway-independent DNS health check · Pre-release**
+
+- Use `dns-healthcheck.test` for UDP and TCP checks on all supported gateways.
+- Migrate the previous built-in blocking rule and ignore lists during updates. Keep the health check out of statistics and the query log.
+
 ## [1.4.28](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.28) · 2026-12-22
 
 **Keep AdGuard health checks out of the dashboard · Pre-release**

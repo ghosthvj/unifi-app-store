@@ -252,8 +252,13 @@ dns_check() {
     # shellcheck disable=SC2016
     timeout 3 bash -ec '
         exec 3<>"/dev/$1/127.0.0.1/$4"
-        if [[ $1 = tcp ]]; then printf "\x00\x20" >&3; fi
-        printf "\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x09ucg-%s\x04test\x00\x00\x01\x00\x01" "$2" >&3
+        if [[ $2 = allow ]]; then
+            label=ucg-allow; length=09; size=20
+        else
+            label=dns-healthcheck; length=0f; size=26
+        fi
+        if [[ $1 = tcp ]]; then printf "\x00\x$size" >&3; fi
+        printf "\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x$length%s\x04test\x00\x00\x01\x00\x01" "$label" >&3
         if [[ $1 = tcp ]]; then
             size=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tx1 | tr -d " \n")
             [[ $size =~ ^[0-9a-f]{4}$ ]] && (( 16#$size >= 48 && 16#$size <= 512 )) || exit 1

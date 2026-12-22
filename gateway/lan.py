@@ -320,7 +320,8 @@ def check_policy(rows,port,apply=False,verify=False):
                 reserve(nat_rule,data['nat'])
                 reserve(allow,data['filter'])
 
-PROBE_NAME='ucg-block.test'
+PROBE_NAME='dns-healthcheck.test'
+OLD_PROBE='ucg-block.test'
 
 
 def quiet_probe(raw):
@@ -328,15 +329,24 @@ def quiet_probe(raw):
     sections=('querylog','statistics')
     if raw.lstrip().startswith('{'):
         data=json.loads(raw)
+        if 'user_rules' in data:
+            data['user_rules']=['||'+PROBE_NAME+'^' if r=='||'+OLD_PROBE+'^' else r for r in data['user_rules']]
         for key in sections:
             section=data.setdefault(key,{})
             require(isinstance(section,dict),'Invalid AdGuard settings')
             names=section.setdefault('ignored',[])
             require(isinstance(names,list) and all(isinstance(s,str) for s in names),'Invalid ignore list')
+            names[:]=[s for s in names if s!=OLD_PROBE]
             if PROBE_NAME not in names:names.append(PROBE_NAME)
             section['ignored_enabled']=True
         return json.dumps(data,ensure_ascii=False,allow_nan=False)
     lines=raw.splitlines(keepends=True)
+    in_rules=False
+    for i,line in enumerate(lines):
+        if line.strip() and not line.startswith((' ','#')):
+            in_rules=line.strip()=='user_rules:'
+        if in_rules and line.startswith('  - ') and line[4:].strip().strip("'\"")=='||'+OLD_PROBE+'^':
+            lines[i]=line.replace(OLD_PROBE,PROBE_NAME)
     for key in sections:
         starts=[i for i,line in enumerate(lines) if line.rstrip()==key+':']
         require(len(starts)==1,'Expected standard AdGuard settings for '+key)
@@ -356,6 +366,9 @@ def quiet_probe(raw):
                 body[i:i+len(indices)]=['  ignored:\n']
                 j=i+1
                 while j<len(body) and body[j].startswith('    - '):j+=1
+                keep=[line for line in body[i+1:j] if line[6:].strip().strip("'\"")!=OLD_PROBE]
+                body[i+1:j]=keep
+                j=i+1+len(keep)
                 if not any(line[6:].strip() in (PROBE_NAME,"'"+PROBE_NAME+"'",json.dumps(PROBE_NAME))
                            for line in body[i+1:j]):
                     body.insert(i+1,'    - '+PROBE_NAME+'\n')
@@ -384,21 +397,21 @@ def migrate_probe(path):
 def probe(host,port,tcp):
     # Marker DNS A used exclusively to check the local filter.
     xid=os.urandom(2)
-    query=xid+b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x09ucg-block\x04test\x00\x00\x01\x00\x01'
+    query=xid+b'\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x0fdns-healthcheck\x04test\x00\x00\x01\x00\x01'
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
         s.settimeout(1.3)
         s.connect((host,port))
         if tcp:
             s.sendall(len(query).to_bytes(2,'big')+query)
             size=int.from_bytes(s.recv(2,socket.MSG_WAITALL),'big')
-            require(48<=size<=1024,'Invalid DNS response length')
+            require(54<=size<=1024,'Invalid DNS response length')
             out=s.recv(size,socket.MSG_WAITALL)
         else:
             s.sendall(query)
             out=s.recv(1024)
-        require(len(out)>=48 and out[:2]==xid and out[2]&0x80 and not out[3]&15 and out[4:8]==b'\0\1\0\1'
-                and out[12:32]==query[12:] and out[32:38]==b'\xc0\x0c\0\1\0\1'
-                and out[42:48]==b'\0\4\0\0\0\0','Could not confirm DNS blocking')
+        require(len(out)>=54 and out[:2]==xid and out[2]&0x80 and not out[3]&15 and out[4:8]==b'\0\1\0\1'
+                and out[12:38]==query[12:] and out[38:44]==b'\xc0\x0c\0\1\0\1'
+                and out[48:54]==b'\0\4\0\0\0\0','Could not confirm DNS blocking')
 
 def healthy(rows,port):
     command('systemctl','is-active','--quiet','ucgf-adguard.service')

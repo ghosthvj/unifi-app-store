@@ -62,7 +62,7 @@ def load_profile(path):
     rules = obj.get("user_rules", [])
     if not isinstance(rules, list) or not all(isinstance(s, str) for s in rules):
         raise ValueError("Invalid custom rules")
-    if any("ucg-block.test" in r and r != "||ucg-block.test^" for r in rules):
+    if any("dns-healthcheck.test" in r and r != "||dns-healthcheck.test^" for r in rules):
         raise ValueError("A rule already exists for the test domain")
     # Retain only the three categories requested by the administrator. Drop
     # credentials and network/client settings as soon as the source is read.
@@ -85,7 +85,7 @@ def imported_values(obj):
                 not all(isinstance(rewrite.get(k), str) and rewrite[k].strip() and
                         not any(ord(ch) < 32 for ch in rewrite[k]) for k in ("domain", "answer"))):
             raise ValueError("Incomplete or invalid rewrite")
-        if rewrite["domain"].lower().rstrip(".") == "ucg-block.test":
+        if rewrite["domain"].lower().rstrip(".") == "dns-healthcheck.test":
             raise ValueError("A rewrite interferes with the blocking test")
         clean.append({k: rewrite[k] for k in ("domain", "answer", "enabled") if k in rewrite})
     selected["filtering"] = {"rewrites": clean}
@@ -105,7 +105,7 @@ def merge(base, profile):
     cfg.setdefault("filtering", {}).update(profile["filtering"])
     for key in ("filters","whitelist_filters"):
         cfg[key] = profile[key]
-    rules = list(profile.get("user_rules", []))
+    rules = [r for r in profile.get("user_rules", []) if r != "||ucg-block.test^"]
     for rule in cfg["user_rules"]:
         if rule not in rules:
             rules.append(rule)

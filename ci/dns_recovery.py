@@ -86,7 +86,7 @@ def run(base,uid,gid,stack):
             out=client.communicate(timeout=6)[0].strip()
             assert out==('192.0.2.123' if fallback else '0.0.0.0'),out
     def verify():
-        lookup('ucg-block.test')
+        lookup('dns-healthcheck.test')
         lookup('other.test')
         stats=api('stats')
         names=[q['question']['name'] for q in api('querylog')['data']]
@@ -104,10 +104,10 @@ def run(base,uid,gid,stack):
             verify()
             stop()
             cfg.write_text(cfg.read_text().replace('  ignored_enabled: true','  ignored_enabled: false')
-                           .replace('    - ucg-block.test','    - existing.test'))
+                           .replace('    - dns-healthcheck.test','    - existing.test'))
             lan.migrate_probe(cfg)
         elif len(steps)==2:
-            lookup('ucg-block.test',fallback=True)
+            lookup('dns-healthcheck.test',fallback=True)
             start()
         else:
             verify()

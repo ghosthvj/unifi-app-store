@@ -57,7 +57,7 @@ class NetworkTests(unittest.TestCase):
     def test_trial(self):
         trial = ucg.config("hash", trial=True)
         for part in (b"127.0.0.1:13000", b"port: 1053", b"filters: []",
-                     b"ucg-allow.test", b"ucg-block.test", b"dhcp:\n  enabled: false"):
+                     b"ucg-allow.test", b"dns-healthcheck.test", b"dhcp:\n  enabled: false"):
             self.assertIn(part, trial)
         self.assertNotIn(b"0.0.0.0", trial)
         self.assertIn("PrivateNetwork=yes", (ucg.GATEWAY / "manage").read_text())
