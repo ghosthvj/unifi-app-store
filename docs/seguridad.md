@@ -6,7 +6,7 @@
 
 **Debug** está en **UniFi Network → Dispositivos → tu gateway → Ajustes → Debug**. Con UniFi OS operativo y permisos de administración puedes entrar sin habilitar SSH. Lee el aviso de Ubiquiti. Si la línea se corta, cancela con **Ctrl+C**. [Ubiquiti desaconseja pegar comandos largos en Debug](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
 
-El instalador usa permisos de administrador. Guarda una copia de UniFi, la IP de gestión y el DNS anterior. Usa una versión de confianza y comprueba su [suma SHA-256](../DISTRIBUCION.md#comprobar-el-archivo). La huella comprueba que has recibido el archivo previsto. Si alguien controlara tanto la descarga como su huella, esa comprobación sería insuficiente. Mantén en privado el enlace temporal y la contraseña de AdGuard.
+El instalador usa permisos de administrador. Guarda una copia de UniFi, la IP de gestión y el DNS anterior. Usa una versión de confianza y comprueba su [suma SHA-256](../DISTRIBUCION.md#comprobar-el-archivo). La huella comprueba que has recibido el archivo previsto. Si alguien controlara tanto la descarga como su huella, esa comprobación sería insuficiente. Mantén en privado la contraseña de AdGuard, el enlace de autorización de Tailscale y cualquier enlace temporal de descarga.
 
 ## Archivos y accesos
 

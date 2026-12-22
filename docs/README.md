@@ -4,7 +4,7 @@
 
 | Quiero… | Guía |
 | --- | --- |
-| Instalar desde Mac, Linux o SSH | [Preparar el comando](instalacion.md#1-abre-la-consola-y-pega-la-línea) |
+| Instalar desde la consola del router | [Copiar el comando de GitHub](instalacion.md#1-abre-la-consola-y-pega-la-línea) |
 | Elegir quién usa AdGuard | [Equipos y redes para el DNS](instalacion.md#4-decide-quién-usará-el-dns) · [Acceso al panel](instalacion.md#elige-quién-puede-abrir-el-panel) |
 | Ver si el filtro funciona | [Abrir AdGuard](instalacion.md#8-guarda-la-contraseña-y-abre-el-panel) · [Probar el DNS](instalacion.md#9-prueba-antes-de-cambiar-dhcp) |
 | Acceder desde fuera de casa | [Vincular Tailscale, compartir redes y ofrecer salida](tailscale.md) |

@@ -8,26 +8,30 @@
 
 **Antes de instalar**, comprueba [los requisitos](../COMPATIBILIDAD.md), guarda una copia de UniFi y apunta el DNS actual. Usa la red local. Revisa el [aviso de UniFi sobre el acceso por consola](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH).
 
-**En el Mac**, abre Terminal. Necesitas Python 3.9 o posterior y [GitHub CLI](https://cli.github.com/) con acceso al repositorio privado. Si aún no tienes sesión, ejecuta `gh auth login`. Después pega esta línea.
+En **UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. Puedes entrar sin activar SSH. Acepta el aviso si estás de acuerdo.
+
+Revisa el [instalador de la 1.4.11 en pruebas](https://github.com/jcastro/unifi-app-store/blob/v1.4.11/install.sh) y pega la línea completa en el router. La descarga es pública.
 
 ```sh
-gh api -H 'Accept: application/vnd.github.raw+json' repos/jcastro/unifi-app-store/contents/comando.py | python3 -IB - --copiar
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )
 ```
 
-Espera a ver **Comando temporal copiado**. No compartas ni grabes el contenido del portapapeles. Si el enlace caduca, repite el paso.
+Si Debug recorta la línea, cancela con **Ctrl+C** y usa SSH local. Pulsa **Intro** para que el router descargue el ZIP y compruebe su suma SHA-256. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
 
-![Terminal del Mac tras generar la línea temporal desde la carpeta del ZIP con GitHub CLI](capturas/00-preparar-en-mac.png)
-
-**En UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. No necesitas activar SSH para entrar en Debug. Acepta el aviso si estás de acuerdo. Pega con **⌘V** y revisa que la línea esté completa antes de pulsar Intro. Ubiquiti desaconseja pegar líneas largas en Debug. El router descarga y comprueba el ZIP. Si Debug recorta la línea, cancela con Ctrl+C y usa SSH local. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
+![Ejemplo de descarga y selector de aplicaciones en una versión anterior](capturas/01-aplicaciones.png)
 
 <details>
-<summary>Linux, otra versión o instalación por SSH</summary>
+<summary>Otras versiones e instalación desde el ordenador por SSH</summary>
 
 Descarga de [Releases](https://github.com/jcastro/unifi-app-store/releases) el ZIP de UniFi App Store y su `.sha256`. [Comprueba la descarga](../DISTRIBUCION.md#comprobar-el-archivo) y descomprime el ZIP.
 
 - **Linux** · Con GitHub CLI conectado a tu cuenta, ejecuta `python3 -IB comando.py` desde esa carpeta. Copia la línea resultante en Debug o SSH del router.
 - **Mac** · Abre `Copiar-comando.command` desde la carpeta de la versión elegida y pega el resultado en el router.
 - **Instalación desde el ordenador por SSH** · Abre `Instalar.command` en macOS o ejecuta `sh instalar.sh`. Necesitas Python 3.9 o posterior, OpenSSH y curl. Para AdGuard se usa `htpasswd` o la biblioteca del sistema en Linux. Revisa la huella SSH antes de aceptar. Cierra el acceso temporal al terminar.
+
+Si usas el comando temporal, evita grabarlo o compartirlo.
+
+![Terminal del Mac con el método opcional de GitHub CLI](capturas/00-preparar-en-mac.png)
 
 </details>
 
@@ -90,19 +94,6 @@ Escribe `/` para recuperar el catálogo y `p` para saltar a la última página. 
 ![Vista de las tres casillas seleccionadas en páginas diferentes de la demostración](capturas/01g-revisar-marcadas.png)
 
 Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprueba que la combinación elegida esté admitida antes de iniciar las descargas.
-
-</details>
-
-<details>
-<summary>Alternativa para una versión concreta si GitHub llega a ser público</summary>
-
-El [enlace permanente de la versión estable](https://unifi.jonatancastro.com/) funciona con el repositorio privado. Para ensayar versiones privadas usa el paso 1. La siguiente alternativa fija una versión de GitHub y solo funciona si sus archivos son públicos.
-
-```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.11/install.sh) && bash -c "$instalador" )
-```
-
-![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)
 
 </details>
 

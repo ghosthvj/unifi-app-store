@@ -2,14 +2,14 @@
 
 **[unifi.jonatancastro.com](https://unifi.jonatancastro.com/)** muestra la versión que se puede instalar. Sin una estable, la página muestra un aviso y la terminal termina sin hacer cambios.
 
-### Probar sin publicar
+### Probar antes de activar la versión estable
 
 En [Actions → Instalador](https://github.com/jcastro/unifi-app-store/actions/workflows/canal.yml) pulsa **Run workflow**, elige **main** y escribe una etiqueta como `v1.4.11` en **ensayo**. Solo se admiten publicaciones que ya han pasado las pruebas. El archivo temporal necesita autorización y caduca tras 15 minutos. El ensayo comprueba la descarga, la integridad y el asistente de ambas aplicaciones con datos ficticios. El router sigue intacto.
 
 ### Publicar
 
 1. Sigue [Distribución](../DISTRIBUCION.md) para crear una versión con su ZIP y su suma. Marca **Pre-release** durante las pruebas.
-2. Cuando esté lista, quita **Pre-release** en GitHub y guarda. Así autorizas la distribución pública de los archivos de ejecución.
+2. Cuando esté lista, quita **Pre-release** en GitHub y guarda. Así autorizas su distribución en el canal estable. Los adjuntos publicados en GitHub ya son públicos durante las pruebas.
 3. Comprueba [Actions](https://github.com/jcastro/unifi-app-store/actions/workflows/canal.yml) y [la versión activa](https://unifi.jonatancastro.com/version.json). El campo `estable` vale `null` mientras no haya ninguna.
 
 El flujo se ejecuta tras las pruebas de publicación y vuelve a comprobar GitHub una vez al día. Para sincronizar en el momento, ejecuta el mismo flujo con **ensayo** vacío. Escoge el número estable más alto con formato `vX.Y.Z`. Si esa publicación falla, conserva la versión activa. Una prueba o una versión más antigua nunca la reemplaza. Para corregir una estable publica otra con número superior. Cambiar una versión ya distribuida a borrador o a preliminar no retira los archivos existentes.

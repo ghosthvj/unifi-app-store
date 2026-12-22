@@ -4,7 +4,9 @@ El ZIP contiene el asistente, los archivos de servicio, pruebas locales, documen
 
 ## Enlace permanente
 
-[unifi.jonatancastro.com](https://unifi.jonatancastro.com/) sirve la versión estable más alta que ha pasado las pruebas. **Publicar una versión sin marcar Pre-release permite que cualquiera descargue los archivos de ejecución.** El repositorio permanece privado. Consulta [el procedimiento del canal estable](https://github.com/jcastro/unifi-app-store/blob/main/canal/README.md).
+El repositorio es público. Todos los archivos publicados en [GitHub Releases](https://github.com/jcastro/unifi-app-store/releases) se pueden descargar sin iniciar sesión, incluidas las versiones en pruebas. La [guía de inicio](https://github.com/jcastro/unifi-app-store#cómo-empezar) enlaza a una versión concreta.
+
+El [canal estable](https://github.com/jcastro/unifi-app-store/blob/main/canal/README.md) solo distribuye versiones que han superado las pruebas y que ya no están marcadas como **Pre-release**.
 
 ## Preparar una versión
 
@@ -33,7 +35,7 @@ python3 -IB tools/notas_version.py 1.4.11
 ```
 
 4. En [Releases](https://github.com/jcastro/unifi-app-store/releases), crea un borrador con la etiqueta `v` seguida del número. Apunta la etiqueta al commit que generó el paquete. Pega las notas y adjunta el ZIP original y su archivo `.zip.sha256`. Marca **Pre-release** mientras esté en pruebas.
-5. Descarga los dos archivos del borrador y compáralos con los originales. Comprueba el comando de instalación en un entorno de prueba. Tras publicar, abre la ejecución **release** en Actions. Descarga los adjuntos publicados, comprueba los archivos contra la etiqueta y coteja las notas con el historial. Prueba también el comando desde una cuenta con acceso al repositorio.
+5. Descarga los dos archivos del borrador y compáralos con los originales. Comprueba el comando de instalación en un entorno de prueba. Tras publicar, abre la ejecución **release** en Actions. Descarga los adjuntos publicados, comprueba los archivos contra la etiqueta y coteja las notas con el historial. Prueba también la descarga sin iniciar sesión en GitHub.
 
 Las versiones de GitHub corresponden al gestor. Las actualizaciones automáticas de AdGuard Home y Tailscale se configuran aparte. El historial y el generador de notas se mantienen en el repositorio.
 
