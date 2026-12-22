@@ -190,9 +190,9 @@ def maintenance(run,facts,host,installed):
     commands=manager.read_text() if manager.is_file() else ''
     facts.remove_one='remove-app) lock;' in commands and (D/'enabled').is_file()
     facts.dns_rules=any((D/name).is_file() for name in ('scope','lan.json'))
-    facts.remote_filter=(D/'tsdns.json').is_file()
+    facts.legacy_filter=(D/'tsdns.json').is_file()
     # A downloaded menu still calls the installed manager for DNS changes.
-    facts.legacy_dns_pair=facts.remote_filter and 'check_local_dns()' not in commands
+    facts.legacy_dns_pair=facts.legacy_filter and 'check_local_dns()' not in commands
     facts.edit_dns=('edit-dns) lock;' in commands and (D/'lan.json').is_file() and (D/'enabled').is_file())
     if facts.edit_dns:dns_setup=edit_dns
     if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()

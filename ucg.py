@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.25"
+VERSION = "1.4.26"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -300,11 +300,10 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False, existing=None):
     """Build only from checked regular members, never unpack upstream paths."""
     selected = REGISTRY.members(apps)
-    complete = apps
     if existing is not None:
         if len(selected) != 1 or update:
             raise ValueError("Add one new app at a time")
-        complete = REGISTRY.encode((*REGISTRY.members(existing), *selected))
+        REGISTRY.encode((*REGISTRY.members(existing), *selected))
     payload = list(local_payload(apps, {} if settings is None else settings))
     if 'adguard' not in selected and any([initial,address,panel,lists,extra,origins,expected]):
         raise ValueError("Package does not include AdGuard")
@@ -353,8 +352,6 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         if 'tailscale' in selected:
             files += ["tailscale.service","ts_options.py"]
             versions.append(f"Tailscale {TS}")
-        if REGISTRY.has(complete, 'adguard', 'tailscale'):
-            files += ["tsdns.py", "tsdns.service"]
         for key, version, body, unit, config_json in payload:
             versions.append(f"Local {key} {version}")
             add(f"local/{key}.py", body)
@@ -486,9 +483,13 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
     sp.run(transport(ssh,cmd), input=data, check=True)
 
 
-def upload(ssh, action, archive):
+def upload(ssh, action, archive, *, retire_filter=False):
     if action not in ("trial", "install", "add", "update", "exercise"):
         raise ValueError("Unknown upload operation")
+    if retire_filter and action!='update':
+        raise ValueError('Legacy removal is only available during a confirmed upgrade')
+    # Only the confirmed interactive upgrade may retire a legacy gateway redirect.
+    suffix=" '' retire-filter" if retire_filter else ''
     digest=hashlib.sha256()
     with archive.open('rb') as src:
         for chunk in iter(lambda:src.read(1024*1024),b''):digest.update(chunk)
@@ -505,7 +506,7 @@ echo "{verified_sum}  payload.tgz" | sha256sum --check --status
 tar -xzf payload.tgz
 rm payload.tgz
 sha256sum --quiet -c SHA256SUMS
-./manage {action}
+./manage {action}{suffix}
 """
     with archive.open('rb') as f:
         sp.run(transport(ssh,["bash","-c",run]),stdin=f,check=True)
@@ -533,15 +534,14 @@ def main(argv=None, connection=None):
         ("ts-info", "show Tailscale node preferences only"),
         ("ts-pause", "pause Tailscale and keep the node identity"),
         ("ts-resume", "resume Tailscale with the saved settings"),
-        ("tsdns-on", "filter DNS queries sent over Tailscale to the management IP"),
-        ("tsdns-off", "remove only DNS filtering over Tailscale"),
-        ("tsdns-status", "check DNS integration over Tailscale"),
         ("updates-check", "check for stable versions without installing"),
         ("updates-apply", "check for and install verified app updates"),
         ("updates-on", "enable app updates every 24 hours"),
         ("updates-off", "disable automatic updates"),
     ):
         sub=actions.add_parser(action, help=description)
+        if action=='update':
+            sub.add_argument('--retire-legacy-filter',action='store_true',help=argparse.SUPPRESS)
         if action=='trial':
             sub.add_argument('--app-settings', type=json.loads, default={})
             sub.add_argument('--repeat',action='store_true',help='allow an isolated test alongside an active installation')
@@ -650,6 +650,8 @@ def main(argv=None, connection=None):
         if action == "update":
             if facts.custom:
                 raise ValueError("Custom rules for this installation have been preserved")
+            if facts.legacy_filter != opts.retire_legacy_filter:
+                raise ValueError("Check the old DNS redirect in the installer before updating.")
             apps=facts.apps
             settings=REGISTRY.settings(apps,{})
         if facts.existing and (action in ("install", "exercise") or (action=="trial" and not opts.repeat)):
@@ -685,7 +687,7 @@ def main(argv=None, connection=None):
                 report(("service",key),f"{REGISTRY.labels[key]} · {version} · no network access")
         if not REGISTRY.has(apps, "adguard"):
             if REGISTRY.has(apps, "tailscale"):
-                report("ts-default","Tailscale · DNS and routes ignored, Tailscale firewall off, incoming connections blocked.")
+                report("ts-default","Tailscale · Incoming connections blocked, advertised routes ignored, Tailscale firewall off.")
             if action=="plan":
                 report("planned","Dry run completed without changes.")
                 return facts
@@ -732,7 +734,10 @@ def main(argv=None, connection=None):
                     existing=facts.apps if action=="add" else None,
                     settings=settings, update=action=="update",
                     seed=action in ("install","add") and REGISTRY.has(apps,"adguard") and not opts.import_adguard)
-            upload(ssh, action, filename)
+            if action=='update' and opts.retire_legacy_filter:
+                upload(ssh,action,filename,retire_filter=True)
+            else:
+                upload(ssh, action, filename)
         if action in ("install","add") and REGISTRY.has(apps,"adguard"):
             try:
                 meta = CACHE / f"ports-{host}"

@@ -46,7 +46,8 @@ class Settings(unittest.TestCase):
         data=ts.public('Running',prefs())
         self.assertEqual(data,current())
         self.assertNotIn('EXCLUDED',json.dumps(data))
-        for k in ('RouteAll','RunSSH','CorpDNS','NetfilterMode','ExitNodeID','ExitNodeIP'):
+        self.assertEqual(ts.public('Running',prefs(CorpDNS=True)),data)
+        for k in ('RouteAll','RunSSH','NetfilterMode','ExitNodeID','ExitNodeIP'):
             self.assertFalse(ts.public('Running',prefs(**{k:True}))['protected'])
     def test_exit_and_subnets(self):
         data=ts.public('Running',prefs(ShieldsUp=False,AdvertiseRoutes=['::/0','0.0.0.0/0','10.25.0.0/24']))
@@ -150,9 +151,7 @@ class Settings(unittest.TestCase):
             info.return_value=current(state='Stopped')
             ts.change('ts-resume')
             up_call=go.call_args_list[-2].args
-            self.assertEqual(up_call[0],'up')
-            self.assertIn('--shields-up=true',up_call)
-            self.assertIn('--advertise-routes=',up_call)
+            self.assertEqual(up_call,('up',))
             go.assert_called_with('set','--auto-update=false')
             wait.assert_called_with(current())
     def test_failed_resume_undoes_partial_connection(self):

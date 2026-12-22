@@ -416,7 +416,7 @@ def change_panel(ssh,facts):
         note('The dashboard already allows these sources.')
         return
     note('This replaces the current list. Omitted IPs will lose dashboard access.',tone='gold')
-    note('Only the HTTPS dashboard will restart. DNS, users and Tailscale stay unchanged.')
+    note('Only the HTTPS dashboard will restart. DNS and users stay unchanged.')
     if not actions('Apply',safe_default=True):
         note('Canceled without changes.')
         return
@@ -909,8 +909,6 @@ def apply_ts_proposal(run,facts,wanted,new):
         return
     if selected or exit_node:
         print('Check approvals at https://login.tailscale.com/admin/machines and test from outside your LAN.')
-    if selected and REGISTRY.has(facts.apps,'adguard','tailscale'):
-        print('For remote DNS, see Tailscale → Tailscale DNS with AdGuard.')
 
 
 def ts_advanced(run,facts,host,info,new):
@@ -1165,25 +1163,6 @@ def tailscale(run,facts,host,existing=False):
         ts_advanced(run,facts,host,info,False)
 
 
-def remote_dns(run):
-    note('Filters queries to the gateway LAN IP on port 53. Approve its subnet first.')
-    note('This filter is independent of the local network selection in AdGuard Home.')
-    note('Using an exit node? In Tailscale DNS, edit that IP and select “Use with exit node”.')
-    note('This account-wide setting is separate. The installer leaves it unchanged.',tone='muted')
-    choice_id=choice('Tailscale DNS with AdGuard',[
-        'Check status','Enable filtering over Tailscale','Remove this filter','Back without saving'])
-    if choice_id==4:return
-    next_page()
-    heading('Tailscale DNS with AdGuard')
-    if choice_id==1:
-        run('tsdns-status')
-        return
-    note('Tailscale may restart briefly. Run this from the LAN.',tone='gold')
-    if choice_id==2:
-        print('The advertised subnet and process group will be checked. Only DNS from that process to the gateway is redirected.')
-    if actions('Enable' if choice_id==2 else 'Remove',safe_default=True):
-        run('tsdns-on' if choice_id==2 else 'tsdns-off')
-
 def available_apps(facts, registry=None):
     """Offer one compatible addition, independent of the installed profile."""
     registry = registry or REGISTRY
@@ -1232,8 +1211,6 @@ def tailscale_actions(facts,can_activate):
     items=[]
     if facts.ts_options:items.append(('View status and advertised routes','ts-info',''))
     items.append(('Configure account, subnets and exit node','ts',''))
-    if not facts.custom and facts.tsdns and REGISTRY.has(facts.apps,'adguard'):
-        items.append(('Tailscale DNS with AdGuard','tsdns',''))
     return items
 
 
@@ -1318,7 +1295,7 @@ def maintenance_choice(facts,offline,can_activate):
         sections={}
         groups={'dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
                 'activate':'DNS filtering','dns-off':'DNS filtering','ts-info':'Connection',
-                'ts':'Connection','tsdns':'DNS filtering','remove-app':'Removal',
+                'ts':'Connection','remove-app':'Removal',
                 'purge':'Removal','uninstall':'Removal'}
         for i,(_,action,_) in enumerate(items,1):
             group=groups.get(action)
@@ -1390,10 +1367,6 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='panel-access':return change_panel(ssh,facts)
     if act in ('activate','edit-dns','dns-off'):
         return local_dns_action(act,run,facts,dns_setup)
-    if act=='tsdns':
-        remote_dns(run)
-        ensure_link(facts,run('doctor'))
-        return
     if act=='manager':
         note('Manager updates keep your apps, accounts and settings. Services may restart briefly.')
         selected=choice('Manager updates',[
@@ -1435,7 +1408,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         if key not in REGISTRY.members(facts.apps) or len(REGISTRY.members(facts.apps))<2:
             raise ValueError('App selection changed. Open the catalog again.')
         note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
-        if key in ('adguard','tailscale') and getattr(facts,'remote_filter',True):
+        if key in ('adguard','tailscale') and facts.legacy_filter:
             note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
         heading('Remove '+REGISTRY.labels[key]+'?')
         if actions('Delete',safe_default=True):
@@ -1456,10 +1429,25 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         note('All managed services will stop. Their settings and keys stay on the gateway.',tone='gold')
     if act in ('uninstall','rollback') and REGISTRY.has(facts.apps,'adguard'):
         note('Check that UniFi can resolve DNS before continuing.',tone='gold')
-    if word:
+    if act=='update' and facts.legacy_filter:
+        # Only an explicit upgrade can retire an old opt-in redirect.
+        heading('Remove the old gateway DNS redirect and update?')
+        note('Remote clients using this gateway may switch to unfiltered UniFi DNS.',tone='gold')
+        note('Your Tailscale account DNS settings and local AdGuard networks stay unchanged.')
+        note('Removal is permanent even if the later update fails.')
+        if not actions('Remove and update',safe_default=True):return
+    elif word:
         heading(label+'?')
         if not actions('Roll back' if act=='rollback' else word.title(),safe_default=act!='update'):return
-    run(act)
+    if act=='update' and facts.legacy_filter:
+        try:
+            run('update','--retire-legacy-filter')
+        except (ValueError,RuntimeError,sp.CalledProcessError) as exc:
+            if isinstance(exc,sp.CalledProcessError) and exc.returncode==255:raise
+            note('Update incomplete. Check the last message and open Status and diagnostics.',tone='error')
+            return
+    else:
+        run(act)
     if act not in ('status','uninstall'):
         run('status')
         ensure_link(facts,run('doctor'))
@@ -1525,7 +1513,7 @@ def main(argv=None):
         if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale']):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
-            demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,ts_options=True,panel_access=True,can_add=True)
+            demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,ts_options=True,panel_access=True,can_add=True)
             demo.manager_updates=True
             demo.remove_one=True
             demo.edit_dns=REGISTRY.has(profile,'adguard')

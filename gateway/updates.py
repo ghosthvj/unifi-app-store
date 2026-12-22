@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 D=Path('/data/ucg-fiber')
 C=D/'current'
+RETIRED_FILES={'tsdns.py','tsdns.service'}
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
 from compat import PLATFORMS,check_binary,REGISTRY,OS_VERSION,NETWORK_VERSION
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
@@ -172,7 +173,7 @@ def without_app(installed, app, target):
              'tailscale':{'tailscale','tailscaled','tailscale.service','ts_options.py'}}.get(
                  app,{f'local/{app}.py',f'local/{app}.service'})
     require(omitted.issubset(files),'Incomplete app installation')
-    if app in NAMES:omitted.update(('tsdns.py','tsdns.service'))
+    omitted.update(RETIRED_FILES)
     retained=[name for name in files if name not in omitted]
     require(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),'Invalid staging directory')
     old=(installed/'versions').read_text().strip()
@@ -213,8 +214,7 @@ def extend(installed, incoming, target):
     check_parts(installed,old,before)
     check_parts(incoming,new,extra)
     names = before + [k for k in extra if k not in before]
-    if REGISTRY.has(combined,'tailscale','adguard'):
-        require({'tsdns.service','tsdns.py'}.issubset(names),'Incomplete DNS integration')
+    require(not RETIRED_FILES.intersection(names),'Update the manager before adding an app.')
     require(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),'Invalid staging directory')
     for name in names:
         if name in ('versions','components'):continue
@@ -245,17 +245,7 @@ def menu_only(installed,target):
     if not a or not b:return False
     previous,candidate=version(a[1]),version(b[1])
     if previous[:2]!=(1,4) or candidate[:2]!=(1,4) or candidate<previous:return False
-    # The first delivery of the optional Tailscale DNS integration is inert.
-    # Its activation is a separate, explicitly confirmed operation.
-    optional={'tsdns.py','tsdns.service'}
-    added=(previous < (1,4,2) <= candidate and
-           set(versions(before))=={'adguard','tailscale'} and new-old==optional
-           and not old-new and not old & optional and not (D/'tsdns.json').exists())
-    if old!=new and not added:return False
-    if previous >= (1,4,2) and set(versions(before))=={'adguard','tailscale'} and not optional<=old:
-        return False
-    if candidate >= (1,4,2) and set(versions(after))=={'adguard','tailscale'} and not optional<=new:
-        return False
+    if old!=new or new & RETIRED_FILES:return False
     management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
                 'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
     required={'architecture','components','manage','versions','updates.service','on-boot','open'}
@@ -265,6 +255,18 @@ def menu_only(installed,target):
                         if app=='adguard' else {'tailscale.service','ts_options.py'})
     if not required.issubset(old):return False
     return all(sha(installed/p)==sha(target/p) for p in old-management)
+
+def drop_retired_files(target):
+    """Old updaters stage every filename from the previous manifest, including two obsolete files."""
+    if not any((target/name).exists() or (target/name).is_symlink() for name in RETIRED_FILES):
+        return
+    names=inventory(target)
+    require(RETIRED_FILES.issubset(names) and all(
+            (target/name).read_bytes()==b'# Retired in 1.4.26. Compatibility marker only.\n'
+            for name in RETIRED_FILES),'Unexpected legacy files in update')
+    for name in RETIRED_FILES:(target/name).unlink()
+    refresh_manifest(target,[name for name in names if name not in RETIRED_FILES])
+
 
 def retain_newer(installed,target):
     """Keep later vendor binaries when updating the installer from a pinned ZIP."""
@@ -278,6 +280,7 @@ def retain_newer(installed,target):
     old=versions(a)
     new=versions(b)
     require(old.keys()==new.keys(),'Package apps do not match')
+    drop_retired_files(target)
     keep=[app for app in new if version(old[app])>version(new[app])]
     require(all(app in KEYS for app in keep),'Update cannot downgrade a local service')
     if not keep:return
@@ -399,7 +402,7 @@ def download_manager(row,folder):
 def stage_manager(current,archive,number,target):
     """Use only the installed component set. Keep vendor executables byte-for-byte."""
     version(number)
-    files=inventory(current)
+    files=[name for name in inventory(current) if name not in RETIRED_FILES]
     required={'versions','components','architecture','manage','updates.py','ui/install.sh','ui/ucg.py','ui/router.py','open'}
     require(required.issubset(files),'Incomplete installed manager')
     arch=(current/'architecture').read_text().strip()

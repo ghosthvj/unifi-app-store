@@ -12,38 +12,6 @@ import ucg
 
 
 class DNSRecoveryTests(unittest.TestCase):
-    def test_move_only_our_previous_remote_dns_dependency(self):
-        source=(ucg.GATEWAY/'manage').read_text()
-        script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""
-D=$1
-C=$D/current
-UNITS=$D/units
-ts_dns(){ [[ $1 == unit ]]; cat "$C/tailscale.service"; }
-place_ts
-place_ts
-"""
-        for target in ('ours','foreign','missing'):
-            with self.subTest(target=target),tempfile.TemporaryDirectory() as d:
-                root=Path(d).resolve()
-                (root/'tsdns.json').write_text('unchanged')
-                current=root/'current'
-                current.mkdir()
-                for name in ('tailscale.service','tsdns.service','tsdns.py'):
-                    (current/name).write_bytes((ucg.GATEWAY/name).read_bytes())
-                units=root/'units'
-                old=units/'ucgf-dns.service.wants'/'ucgf-tsdns.service'
-                old.parent.mkdir(parents=True)
-                foreign=root/'custom.service'
-                foreign.write_text('custom')
-                if target!='missing':
-                    old.symlink_to(units/old.name if target=='ours' else foreign)
-                result=sp.run(['bash','-c',script,'local',str(root)],capture_output=True,text=True,timeout=10)
-                self.assertEqual(result.returncode,0,result.stderr)
-                self.assertEqual(old.is_symlink(),target=='foreign')
-                self.assertEqual(foreign.read_text(),'custom')
-                self.assertEqual((root/'tsdns.json').read_text(),'unchanged')
-                self.assertEqual((units/old.name).read_bytes(),(current/'tsdns.service').read_bytes())
-
     def test_dns_off_keeps_only_the_last_active_selection(self):
         source=(ucg.GATEWAY/'manage').read_text()
         script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""

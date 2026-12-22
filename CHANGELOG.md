@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.26](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.26) · 2026-12-22
+
+**Separate app settings · Pre-release**
+
+- Manage AdGuard Home filtering on the gateway and Tailscale DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns). Installing either app keeps the other app’s settings unchanged.
+- Remove the shared DNS menu, commands, service and automatic tunnel checks. Keep the node’s DNS preference when starting, editing or resuming Tailscale.
+- If the old redirect is active, automatic manager upgrades stop. Run the new installer and choose **Updates → Update and keep selected apps and data** to review removal. **Cancel** keeps the existing setup.
+- Removing the old redirect can leave remote queries to the gateway unfiltered. Review [the upgrade steps](https://github.com/jcastro/unifi-app-store/blob/v1.4.26/docs/maintenance.md#upgrading-an-older-dns-redirect) before confirming.
+
 ## [1.4.25](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.25) · 2026-12-22
 
 **Independent local and remote DNS controls · Pre-release**

@@ -20,7 +20,7 @@
 
 ![Tailscale review](screenshots/review-tailscale.png)
 
-On a basic terminal, choose **1** to leave the router unlinked, **2** to sign in without sharing or **3** to customize sharing. The gateway leaves Tailscale SSH off and ignores advertised DNS and routes.
+On a basic terminal, choose **1** to leave the router unlinked, **2** to sign in without sharing or **3** to customize sharing. Tailscale SSH and importing other nodes’ routes stay off.
 
 ## Check approvals
 
@@ -39,14 +39,8 @@ Keep local console access while changing these options. Review your tailnet acce
 
 To stop sharing, withdraw routes and block incoming connections. **Pause** disconnects the node while keeping its identity. Resuming a node with routes asks for confirmation.
 
-## Filter DNS over Tailscale
+## DNS
 
-With both apps installed, **Tailscale → Tailscale DNS with AdGuard** can filter remote queries to the management IPv4 address on port 53. The gateway must advertise the non-guest management subnet and AdGuard must allow that whole subnet in its installation settings. The manager also checks the UniFi DNS policy, local NAT chain, process group and kernel support.
+Manage DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns). The installer does not set nameservers, change the client DNS preference or redirect tunnel queries to AdGuard Home. The local network selection applies only to local traffic.
 
-From 1.4.25 this optional filter works even when local filtering is paused or the management LAN is unchecked. Changing the local network selection leaves the remote filter and the tailnet’s DNS settings unchanged.
-
-1. Choose **Check status**, then **Enable filtering over Tailscale**. Tailscale may restart briefly.
-2. In [Tailscale DNS](https://login.tailscale.com/admin/dns), check that clients use the gateway LAN IP. If clients should keep using it through an exit node, edit that nameserver and select **Use with exit node**. This affects the whole tailnet. Confirm that the address is reachable through every exit node you use. The installer never changes this setting.
-3. From an authorized client, check that `ucg-block.test` resolves to `0.0.0.0` and that a public site loads. Repeat with the exit node selected. Check the AdGuard query log.
-
-After resuming or restoring the management subnet, wait for the UDP and TCP checks to finish. Filtering can be briefly unavailable during reconnection. **Remove this filter** removes the gateway integration only. [How Tailscale chooses DNS with exit nodes](https://tailscale.com/docs/reference/dns-in-tailscale#nameservers-and-exit-nodes).
+If you used the old gateway redirect, [review the upgrade steps](maintenance.md#upgrading-an-older-dns-redirect) before updating. Test name resolution and filtering separately from a remote client.

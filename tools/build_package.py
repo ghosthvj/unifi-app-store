@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = """
 .gitignore README.md COMPATIBILITY.md ADVANCED.md DISTRIBUTION.md TESTING.md
 Install.command Copy-Command.command command.py install.sh setup.sh wizard.py selector.py install-gateway.sh router.py gateway/open gateway/updates.py gateway/updates.service UCG-Fiber.command compat.py ucg.py profile_import.py panel_access.py
-gateway/local.service examples/summary.py gateway/__init__.py gateway/manage gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py gateway/tsdns.py gateway/tsdns.service
+gateway/local.service examples/summary.py gateway/__init__.py gateway/manage gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py
 helper/main.go helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
 tools/build_package.py
-tests/test_addition.py tests/test_catalog.py tests/test_extensions.py tests/test_compat.py tests/test_continuity.py tests/test_diagnostics.py tests/test_menu.py tests/test_options.py tests/test_panel_access.py tests/test_pack.py tests/test_profiles.py tests/test_walkthrough.py tests/test_recovery.py tests/test_router.py tests/test_tsdns.py tests/test_ucg.py tests/test_usage.py tests/test_wizard.py
+tests/test_addition.py tests/test_catalog.py tests/test_extensions.py tests/test_compat.py tests/test_continuity.py tests/test_diagnostics.py tests/test_menu.py tests/test_options.py tests/test_panel_access.py tests/test_pack.py tests/test_profiles.py tests/test_walkthrough.py tests/test_recovery.py tests/test_router.py tests/test_app_independence.py tests/test_ucg.py tests/test_usage.py tests/test_wizard.py
 """.split()
 EXECUTABLE = set("""
 Copy-Command.command Install.command UCG-Fiber.command command.py gateway/open gateway/manage gateway/on-boot
@@ -64,6 +64,10 @@ def version(contents):
 def collect(root):
     require(len(FILES)==len(set(FILES)) and EXECUTABLE.issubset(FILES), 'Inconsistent file list')
     contents = {key:read_source(root,key) for key in FILES}
+    # Updaters through 1.4.25 require each old filename in the ZIP. These
+    # inert markers let them stage the upgrade and never enter a new install.
+    for name in ('gateway/tsdns.py','gateway/tsdns.service'):
+        contents[name]=b'# Retired in 1.4.26. Compatibility marker only.\n'
     # No directory scans. Only code explicitly registered by the project enters the ZIP.
     registry = runpy.run_path(str(root/'compat.py'))['REGISTRY']
     for key, service in registry.local.items():

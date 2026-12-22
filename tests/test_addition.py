@@ -105,7 +105,7 @@ class Transaction(unittest.TestCase):
         self.incoming=self.root/'incoming'
         self.current=self.data/'current'
 
-    def release(self,base,app,extra=False):
+    def release(self,base,app):
         base.mkdir()
         (base/'ui').mkdir()
         version='AdGuard Home v1.2.3' if app=='adguard' else 'Tailscale 1.110.0'
@@ -122,15 +122,12 @@ class Transaction(unittest.TestCase):
         extra_files={'adguard':['ucg-helper','adguard.service','dns.service','panel.service','panel.socket','lan.py'],
                      'tailscale':['tailscale.service','ts_options.py']}
         for f in extra_files[app]:(base/f).write_text('fixture')
-        if extra:
-            for f in ('tsdns.service','tsdns.py'):
-                shutil.copyfile(ucg.GATEWAY/f,base/f)
         updates.refresh_manifest(base,sorted(str(p.relative_to(base)) for p in base.rglob('*') if p.is_file()))
 
     def prepare(self,old):
         new='tailscale' if old=='adguard' else 'adguard'
         self.release(self.old,old)
-        self.release(self.incoming,new,True)
+        self.release(self.incoming,new)
         (self.incoming/'existing-apps').write_text(old+'\n')
         self.current.symlink_to(self.old.name)
         name='ts/tailscaled.state' if old=='tailscale' else 'agh/AdGuardHome.yaml'
@@ -244,7 +241,7 @@ sha256sum(){ command shasum -a 256 -c SHA256SUMS >/dev/null; }
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((self.current/'components').read_text().strip(),'both')
         self.assertEqual(self.original.read_text(),'keep original settings\n')
-        self.assertIn('tsdns.py',updates.inventory(self.current))
+        self.assertFalse(updates.RETIRED_FILES.intersection(updates.inventory(self.current)))
         self.assertEqual(updates.versions((self.current/'versions').read_text()),
                          {'adguard':'1.2.3','tailscale':'1.110.0'})
         self.assertEqual((self.data/'events').read_text().splitlines(),['check '+old,'start '+new,'check both'])

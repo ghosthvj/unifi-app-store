@@ -1,6 +1,6 @@
 # UniFi App Store
 
-Install **one app at a time** on your UniFi gateway. [1.4.25 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.25)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+Install **one app at a time** on your UniFi gateway. [1.4.26 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.26)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
 
 ## Quick start
 
@@ -11,7 +11,7 @@ Install **one app at a time** on your UniFi gateway. [1.4.25 · Pre-release](htt
 **2.** Paste this line into the gateway console and press <kbd>Enter</kbd>.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.25/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.26/install.sh) && bash -c "$installer" )
 ```
 
 **3.** Select an app and press **Enter**. Use ↑ ↓ and **Space** to change options. Select **Continue** or press **Tab** to highlight it, then **Enter**. Review the summary and choose **Install** or **Cancel**.
@@ -21,7 +21,7 @@ Install **one app at a time** on your UniFi gateway. [1.4.25 · Pre-release](htt
 
 ### Add another app or manage your installation
 
-Reopen the catalog in Debug. Select **Available** to install an app or **Installed** to open its settings. Each app keeps its number and data.
+Reopen the catalog in Debug. Select **Available** to install an app or **Installed** to open its settings. Each app has its own settings. Manage Tailscale DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns).
 
 ```sh
 /data/ucg-fiber/current/open
@@ -38,4 +38,4 @@ Choose **Updates → Manager updates** to check GitHub, install the latest stabl
 
 More apps can join the catalog. [Suggest one](https://github.com/jcastro/unifi-app-store/issues/new?title=App+suggestion+%C2%B7+) · [Add an app](ADVANCED.md#add-an-app)
 
-[Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Updates](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [Security](https://github.com/jcastro/unifi-app-store/blob/main/docs/security.md) · [Tests](TESTING.md) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Review the installer](https://github.com/jcastro/unifi-app-store/blob/v1.4.25/install.sh)
+[Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Updates](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [Security](https://github.com/jcastro/unifi-app-store/blob/main/docs/security.md) · [Tests](TESTING.md) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Review the installer](https://github.com/jcastro/unifi-app-store/blob/v1.4.26/install.sh)

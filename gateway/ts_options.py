@@ -12,7 +12,7 @@ import time
 
 C = Path('/data/ucg-fiber/current')
 SOCK = '/run/ucg-fiber/ts.sock'
-PROTECTED = ('--accept-dns=false', '--accept-routes=false', '--netfilter-mode=off', '--ssh=false')
+PROTECTED = ('--accept-routes=false', '--netfilter-mode=off', '--ssh=false')
 PRIVATE = tuple(map(ip.ip_network, ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')))
 DEFAULTS = {'0.0.0.0/0','::/0'}
 HOST = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
@@ -59,7 +59,7 @@ def public(state,prefs):
             'Unknown Tailscale state.')
     name=prefs.get('Hostname','')
     require(isinstance(name,str) and (not name or re.fullmatch(HOST,name)), 'Unrecognized node name.')
-    for key in ('ShieldsUp','RunSSH','CorpDNS','RouteAll'):
+    for key in ('ShieldsUp','RunSSH','RouteAll'):
         require(type(prefs.get(key)) is bool,'Incomplete Tailscale preferences.')
     raw=prefs.get('AdvertiseRoutes') or []
     require(isinstance(raw,list) and all(isinstance(s,str) for s in raw),'Unrecognized route format.')
@@ -67,7 +67,7 @@ def public(state,prefs):
     require(not exit_routes or exit_routes==DEFAULTS,'Incomplete exit node advertisement.')
     routes=checked_networks([s for s in raw if s not in DEFAULTS])
     connector=prefs.get('AppConnector',{})
-    protected=(not prefs['CorpDNS'] and not prefs['RouteAll'] and not prefs['RunSSH'] and
+    protected=(not prefs['RouteAll'] and not prefs['RunSSH'] and
                type(prefs.get('NetfilterMode')) is int and prefs['NetfilterMode']==0 and
                not prefs.get('ExitNodeID') and not prefs.get('ExitNodeIP') and
                not prefs.get('AdvertiseConnector') and isinstance(connector,dict) and
@@ -154,7 +154,8 @@ def change(action,*args):
         nets=checked_networks(old['subnets'])
         connected(nets)
         try:
-            ts('up', *args_for(old['hostname'],nets,old['exit_node'],old['incoming']), '--timeout=35s', timeout=40)
+            # A bare up resumes the saved node without resetting user preferences.
+            ts('up', timeout=40)
             # 'up' resets AutoUpdate.Apply to the account default on some clients.
             ts('set','--auto-update=false')
             wait(dict(old,state='Running'))

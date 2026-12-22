@@ -78,7 +78,8 @@ class CatalogContract(unittest.TestCase):
         with patch.object(compat,'REGISTRY',THREE):
             for profile in ('both',PROFILE,'summary','summary+tailscale','adguard+summary'):
                 facts = compat.Facts.parse(template+'UCG_APPS='+profile+'\n')
-                self.assertEqual(facts.tsdns,profile in ('both',PROFILE))
+                self.assertFalse(facts.legacy_filter)
+                self.assertEqual(facts.apps,profile)
             self.assertEqual(compat.Facts.parse(template).apps,'both')
             with self.assertRaises(ValueError):
                 compat.Facts.parse(template+'UCG_APPS=unknown\n')
@@ -147,7 +148,7 @@ class CatalogContract(unittest.TestCase):
 
     def test_local_only_menu_has_no_network_or_update_actions(self):
         state=site('summary')
-        state.updates=state.panel_access=state.tsdns=True
+        state.updates=state.panel_access=True
         with patch.object(wizard,'REGISTRY',THREE), patch('builtins.input',side_effect=['3','1']), \
                 redirect_stdout(StringIO()) as view:
             wizard.maintenance_choice(state,offline=True,can_activate=True)
@@ -254,10 +255,10 @@ class ServiceContract(unittest.TestCase):
 class Storefront(unittest.TestCase):
     def test_one_menu_per_registered_app(self):
         state=site(PROFILE)
-        state.panel_access=state.remove_one=state.tsdns=state.edit_dns=state.ts_options=True
+        state.panel_access=state.remove_one=state.edit_dns=state.ts_options=True
         with patch.object(wizard,'REGISTRY',THREE):
             for key,expected in [('adguard',{'dashboard','panel-access','edit-dns','dns-off'}),
-                                 ('tailscale',{'ts','ts-info','tsdns'}),('summary',{'local-info'})]:
+                                 ('tailscale',{'ts','ts-info'}),('summary',{'local-info'})]:
                 actions=wizard.app_actions(key,state,False)
                 self.assertEqual({act for _,act,_ in actions},expected|{'remove-app'})
                 self.assertEqual(actions[-1][1:],('remove-app',key))
@@ -282,7 +283,7 @@ class Storefront(unittest.TestCase):
 
     def test_back_then_delete_targets_only_selected_app(self):
         state=site(PROFILE)
-        state.remove_one=state.panel_access=state.edit_dns=state.tsdns=True
+        state.remove_one=state.panel_access=state.edit_dns=True
         with patch.object(wizard,'REGISTRY',THREE),patch.object(ucg,'execute') as execute, \
                 redirect_stdout(StringIO()),patch('builtins.input',side_effect=['1','6','3','2','1']):
             wizard.maintenance([],None,state,'10.73.0.1',True)

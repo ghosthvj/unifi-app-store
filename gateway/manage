@@ -15,7 +15,6 @@ SIG='# ucg-fiber-tools v1'
 TEST=0
 WEB=ucgf-panel
 UPD=ucgf-updates.service
-TSD=ucgf-tsdns.service
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "· $*"; }
 need() { local i; for i; do command -v "$i" >/dev/null || die "Missing $i"; done; }
@@ -157,7 +156,7 @@ platform() {
 check_units() {
     local name fragment overrides path
     if [[ -e $D || -L $D ]]; then marked || die "Existing $D belongs to another installation"; fi
-    for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD" "$TSD" "${EXTRA_UNITS[@]}"; do
+    for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD" "${EXTRA_UNITS[@]}"; do
         path=$UNITS/$name
         if [[ -e $path || -L $path ]]; then
             if ! marked || ! owned "$path"; then die "Unmanaged file · $path"; fi
@@ -222,7 +221,7 @@ doctor() {
             if [[ -f $D/manager-auto ]]; then printf 'UCG_MANAGER_AUTO=1\n'; fi
         fi
         if [[ -f $C/updates.py ]]; then printf 'UCG_UPDATES=1\n'; fi
-        if has_ag && has_ts && [[ -f $C/tsdns.py && -f $C/tsdns.service ]]; then printf 'UCG_TSDNS=1\n'; fi
+        if [[ $exists == 1 && -f $D/tsdns.json ]]; then printf 'UCG_LEGACY_FILTER=1\n'; fi
     else
         printf 'UCG_PYTHON=0\n'
     fi
@@ -276,7 +275,7 @@ ts_policy() {
     # preserve the operator's explicit announcements and inbound policy.
     local backend
     # Only the project updater may replace the paired binaries and their manifest.
-    local -a prefs=(--accept-dns=false --accept-routes=false --netfilter-mode=off --ssh=false --auto-update=false)
+    local -a prefs=(--accept-routes=false --netfilter-mode=off --ssh=false --auto-update=false)
     for _ in {1..15}; do
         backend=$(state || true)
         case "$backend" in
@@ -369,9 +368,6 @@ show() {
     check
     if has_ts && [[ -f $C/ts_options.py ]] && command -v python3 >/dev/null; then
         python3 -IB "$C/ts_options.py" report || log 'Cannot read public node preferences.'
-    fi
-    if [[ -f $D/tsdns.json ]]; then
-        tsdns_status || log 'Check DNS over Tailscale. Tunnel verification is pending.'
     fi
     if [[ -f $D/autoupdate ]]; then
         log "Updates every 24 hours · $(systemctl is-active "$UPD" || true)"
@@ -510,7 +506,7 @@ trial() {
         log 'Local DNS response 192.0.2.123 verified (UDP/TCP)'
     fi
     if has_ts; then
-        ts set --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false --hostname=ucg-fiber --auto-update=false
+        ts set --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false --hostname=ucg-fiber --auto-update=false
         [[ $(state) = NeedsLogin ]] || die 'Expected a new, unauthenticated node'
     fi
     [[ -z $(ip route show) ]] || die 'Routes detected in temporary network'
@@ -570,58 +566,6 @@ place() {
         install -m "$perm" "$file" "$dst"
     fi
 }
-ts_dns() {
-    python3 -IB "$C/tsdns.py" "$@"
-}
-place_ts() {
-    if [[ $TEST = 0 && -f $D/tsdns.json ]]; then
-        has_ag && has_ts && [[ -f $C/tsdns.py && -f $C/tsdns.service ]] || die 'Missing remote DNS component'
-        local tmp
-        tmp=$(mktemp "$D/.tailscale.XXXXXXXX")
-        ts_dns unit > "$tmp"
-        place "$tmp" "$UNITS/$TS" 644
-        rm -f -- "$tmp"
-        place "$C/tsdns.service" "$UNITS/$TSD" 644
-        # Retire only the old manager's exact .wants link on upgrade.
-        local old_want=$UNITS/$LAN.wants/$TSD
-        if [[ ! -L $UNITS/$LAN.wants && -L $old_want && $(readlink -f "$old_want") == "$UNITS/$TSD" ]] &&
-                ! grep -Fq "$LAN" "$C/tsdns.service"; then
-            rm -- "$old_want"
-        fi
-    else
-        place "$C/tailscale.service" "$UNITS/$TS" 644
-    fi
-}
-tsdns_status() {
-    if [[ ! -e $D/tsdns.json ]]; then log 'DNS over Tailscale is not configured'; return 0; fi
-    systemctl is-active --quiet "$TSD" || { echo 'Remote DNS supervisor inactive' >&2; return 1; }
-    ts_dns verify
-}
-tsdns_wait() {
-    local i
-    for i in {1..30}; do
-        if systemctl is-active --quiet "$TSD" && ts_dns verify 2>/dev/null; then return; fi
-        sleep 1
-    done
-    tsdns_status
-}
-tsdns_after_change() {
-    # The supervisor withdraws its rules while paused. A reconnected node
-    # can become reachable several seconds before its next health check.
-    [[ -f $D/tsdns.json && $1 != ts-pause ]] || return 0
-    local routed
-    routed=$(ts_dns routed) || return 1
-    if [[ $routed == no ]]; then
-        log 'Remote DNS filtering is inactive without the management subnet.'
-        return 0
-    fi
-    [[ $routed == yes ]] || return 1
-    log 'Checking remote DNS filtering. This can take a few seconds.'
-    if ! tsdns_wait; then
-        log 'Tailscale settings were saved. Remote DNS filtering is unconfirmed.'
-        return 1
-    fi
-}
 wait_connected() {
     local i
     for i in {1..30}; do
@@ -629,46 +573,6 @@ wait_connected() {
         sleep 1
     done
     die 'Tailscale did not reconnect. Check node status.'
-}
-tsdns_off() {
-    local mode=${1:-normal} started=no was_connected=no
-    if [[ ! -e $D/tsdns.json ]]; then log 'DNS over Tailscale already disabled'; return; fi
-    if systemctl is-active --quiet "$TS"; then started=yes; fi
-    if [[ $(state || true) == Running ]]; then was_connected=yes; fi
-    if owned "$UNITS/$TSD"; then
-        systemctl --quiet disable --now "$TSD"
-    elif systemctl is-active --quiet "$TSD"; then
-        die 'Another remote DNS service exists. Leaving it unchanged'
-    fi
-    ts_dns clear
-    if owned "$UNITS/$TSD"; then rm -f "$UNITS/$TSD"; fi
-    place "$C/tailscale.service" "$UNITS/$TS" 644
-    systemctl daemon-reload
-    rm -f "$D/tsdns.json"
-    if [[ $mode == force || ( $mode == normal && -f $D/enabled &&
-          ( $started == yes || $(systemctl show -p Result --value "$TS") == exec-condition ) ) ]]; then
-        systemctl restart "$TS"
-        if [[ $mode == force || $was_connected == yes ]]; then wait_connected; fi
-    fi
-    log 'DNS integration over Tailscale removed'
-}
-tsdns_on() {
-    marked && [[ -f $D/enabled && ! -e $D/pending && -x /usr/bin/python3 ]] || die 'Check the installation before enabling remote DNS'
-    verify_release "$C"
-    if [[ -f $D/tsdns.json ]]; then tsdns_status; return; fi
-    [[ ! -e $UNITS/$TSD && ! -L $UNITS/$TSD ]] || die 'A remote DNS unit remains. Check the installation'
-    cmp -s "$UNITS/$TS" "$C/tailscale.service" || die 'External changes detected in the Tailscale unit'
-    check
-    ts_dns prepare
-    trap 'if [[ $? != 0 ]]; then log "Restoring Tailscale without the new filter"; tsdns_off force; fi' EXIT
-    place_ts
-    systemctl daemon-reload
-    systemctl --quiet enable "$TSD"
-    systemctl restart "$TS"
-    systemctl start "$TSD"
-    tsdns_wait
-    check
-    trap - EXIT
 }
 render_adguard() {
     # Tie the socket to the selected release, not to a persistent .wants link.
@@ -685,7 +589,7 @@ restore_units() {
     for key in "${EXTRAS[@]}"; do
         place "$C/local/$key.service" "$UNITS/ucgf-app-$key.service" 644
     done
-    if has_ts; then place_ts; fi
+    if has_ts; then place "$C/tailscale.service" "$UNITS/$TS" 644; fi
     if [[ $TEST = 0 && ( -f $D/autoupdate || -f $D/manager-auto ) && -f $C/updates.service ]]; then
         place "$C/updates.service" "$UNITS/$UPD" 644
     fi
@@ -717,16 +621,9 @@ restore_units() {
         panel_status
     fi
     if has_ag && [[ -f $D/scope || -f $D/lan.json ]]; then systemctl --quiet enable --now "$LAN"; fi
-    if has_ts && has_ag && [[ -f $D/tsdns.json ]]; then
-        if ! ts_dns identity 2>/dev/null; then
-            systemctl restart "$TS"
-        fi
-        systemctl --quiet enable --now "$TSD"
-    fi
     if [[ ( -f $D/autoupdate || -f $D/manager-auto ) && -f $C/updates.service ]]; then systemctl --quiet enable --now "$UPD"; fi
 }
 halt_pair() {
-    if [[ -f $D/tsdns.json ]]; then systemctl stop "$TSD"; ts_dns clear; fi
     if [[ -f $D/panel.conf ]]; then systemctl stop "$WEB.socket" "$WEB.service"; fi
     if [[ -f $D/scope || -f $D/lan.json ]]; then systemctl stop "$LAN"; clear_rules; fi
     selected_units
@@ -735,7 +632,7 @@ halt_pair() {
 remove_units() {
     local name
     local names=("$WEB.socket" "$WEB.service" "$LAN" "$TS" "$AG")
-    if [[ $TEST = 0 ]]; then names=("$TSD" "$UPD" "${names[@]}" "${EXTRA_UNITS[@]}"); fi
+    if [[ $TEST = 0 ]]; then names=("$UPD" "${names[@]}" "${EXTRA_UNITS[@]}"); fi
     for name in "${names[@]}"; do
         if owned "$UNITS/$name"; then
             if [[ $TEST = 1 || $name = "$WEB.service" ]]; then
@@ -808,7 +705,6 @@ restore_previous() {
         die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
     if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Disable multi-network DNS first using dns-off'; fi
-    if [[ -f $D/tsdns.json && ! -f $D/$prev/tsdns.py ]]; then tsdns_off skip; fi
     halt_pair
     if [[ -f $D/autoupdate && ! -f $D/$prev/updates.service ]]; then
         if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; rm -f "$UNITS/$UPD"; fi
@@ -999,8 +895,40 @@ initialize_adguard() {
     fi
 }
 
+check_legacy_filter() {
+    # Never carry a running redirect into a release without its supervisor.
+    # Older automatic updaters pass a release name, never the consent flag.
+    local service=ucgf-tsdns.service config=$D/tsdns.json
+    if [[ ! -e $config && ! -L $config && ! -e $UNITS/$service && ! -L $UNITS/$service ]]; then
+        [[ -z $1 ]] || die 'Legacy filter changed. Reopen the menu.'
+        return
+    fi
+    [[ $1 == retire-filter ]] ||
+        die 'A legacy gateway DNS redirect is still installed. Use the new installer and choose Updates → Update and keep selected apps and data.'
+    has_ag && has_ts && [[ -f $config && ! -L $config && -f $C/tsdns.py && ! -L $C/tsdns.py ]] &&
+        owned "$UNITS/$TS" && owned "$UNITS/$service" && cmp -s "$UNITS/$service" "$C/tsdns.service" ||
+        die 'Legacy filter files changed. Check the previous installation.'
+    local key
+    for key in tsdns.py tsdns.service tailscale.service; do
+        grep -Fxq "$(sha256sum "$C/$key" | cut -d' ' -f1)  $key" "$C/SHA256SUMS" ||
+            die 'Unverified legacy component. Update canceled.'
+    done
+    # The verified previous release generated this service. Do not overwrite
+    # a modified unit or call the old restart hook that also changed node prefs.
+    if ! cmp -s "$UNITS/$TS" "$C/tailscale.service"; then
+        python3 -IB "$C/tsdns.py" unit | cmp -s - "$UNITS/$TS" ||
+            die 'Tailscale service changed. Update canceled.'
+    fi
+    systemctl --quiet disable --now "$service"
+    python3 -IB "$C/tsdns.py" clear
+    place "$C/tailscale.service" "$UNITS/$TS" 644
+    rm -- "$UNITS/$service" "$config"
+    systemctl daemon-reload
+    log 'Old gateway redirect removed. Remote clients may now use UniFi DNS.'
+}
+
 deploy() {
-    local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated menu_only=no remote_before=no
+    local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated menu_only=no
     preflight
     [[ -s components && ! -L components ]] || die "Missing app selection in package"
     [[ -s architecture && $(cat architecture) == "$ARCH" ]] || die 'Incorrect package architecture'
@@ -1043,6 +971,7 @@ deploy() {
         if command -v python3 >/dev/null; then
             python3 -IB ./updates.py retain
         elif [[ -e $D/autoupdate ]]; then die 'Python 3 required for updates'; fi
+        check_legacy_filter "${3:-}"
         if cmp -s SHA256SUMS "$C/SHA256SUMS"; then
             log 'Identical package. Checking service'
             verify_release "$C"
@@ -1058,9 +987,6 @@ deploy() {
         fi
         baseline=$(connectivity)
         if has_ts; then ts_before=$(state || true); fi
-        # A paused router or a deliberately withdrawn subnet is allowed to
-        # keep the opt-in without redirecting traffic during an app update.
-        if [[ -f $D/tsdns.json && $ts_before == Running ]]; then remote_before=$(ts_dns routed); fi
         snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
         if has_ag; then cp -p "$D/agh/AdGuardHome.yaml" "$snapshot/before.yaml"; fi
         echo "$old" > "$snapshot/previous"
@@ -1090,7 +1016,6 @@ deploy() {
         fi
     fi
     if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
-    if has_ag && has_ts; then cp -p tsdns.service tsdns.py "$rel/"; fi
     verify_release "$rel"
     link_release "${rel##*/}"
     if [[ $menu_only == yes ]]; then
@@ -1104,7 +1029,6 @@ deploy() {
     if [[ $mode == install && $TEST == 0 ]]; then wait_lists; fi
     if [[ $mode == update ]]; then
         if [[ $ts_before == Running ]]; then wait_connected; fi
-        if [[ $remote_before == yes ]]; then tsdns_wait; fi
         updated=$(connectivity)
         local bcloud bweb broutes bdns newcloud newweb newroutes newdns
         read -r bcloud bweb broutes bdns <<< "$baseline"
@@ -1172,10 +1096,7 @@ finish_removal() {
     [[ "+$APPS+" != *"+$app+"* && ( $APPS != both || ( $app != adguard && $app != tailscale ) ) ]] || die 'Unexpected remaining apps'
     addition_paths "$app"
     [[ ! -L $D/apps ]] || die 'Invalid app directory'
-    if [[ $app == adguard ]]; then
-        if [[ -f $D/tsdns.json ]]; then tsdns_off; fi
-        dns_off
-    elif [[ $app == tailscale && -f $D/tsdns.json ]]; then tsdns_off removing; fi
+    if [[ $app == adguard ]]; then dns_off; fi
     for unit in "${NEW_UNITS[@]}"; do
         if owned "$UNITS/$unit"; then
             if [[ $unit == "$WEB.service" ]]; then systemctl stop "$unit"
@@ -1221,7 +1142,6 @@ remove_app() {
 uninstall() {
     marked || die 'No managed installation found'
     rm -f "$D/enabled"
-    if [[ -f $D/tsdns.json ]]; then tsdns_off skip; fi
     dns_off
     remove_units
     if [[ $1 == purge ]]; then
@@ -1246,11 +1166,21 @@ fi
 case "${1:-}" in
     login|routes|ts-options|ts-info|ts-check|ts-pause|ts-resume|ts-policy) has_ts || die 'Tailscale is not installed' ;;
     dns-on|dns-off|lan-on|lan-preview|watch|clear) has_ag || die 'AdGuard is not installed' ;;
-    tsdns-on|tsdns-off|tsdns-status) has_ag && has_ts && [[ -f $C/tsdns.py ]] || die 'AdGuard and Tailscale are both required' ;;
 esac
 case "${1:-}" in
-    add|update|rollback|uninstall|purge|dns-on|dns-off|lan-on|tsdns-on|tsdns-off)
+    add|update|rollback|uninstall|purge|dns-on|dns-off|lan-on)
         [[ ! -e $D/site-dns ]] || die 'This gateway uses a custom DNS integration. Leaving it unchanged.' ;;
+esac
+# Repair and full removal can be run from a downloaded installer. A
+# pre-1.4.26 installation owns its old redirect and its recovery procedure.
+case "${1:-}" in
+    repair|uninstall|purge)
+        if [[ -f $D/tsdns.json ]]; then
+            marked && owned "$C/manage" && grep -q '^tsdns_off() {' "$C/manage" ||
+                die 'Check the previous manager before recovery'
+            verify_release "$C"
+            exec "$C/manage" "$@"
+        fi ;;
 esac
 case "${1:-}" in
     doctor) doctor ;;
@@ -1270,7 +1200,6 @@ case "${1:-}" in
         panel_status ;;
     startup)
         platform boot
-        if [[ ${2:-} == tailscale && -f $D/tsdns.json ]]; then ts_dns check-group; fi
         marked && [[ -f $D/enabled ]] || die 'Active installation required' ;;
     check-lan) check_addresses "$D" ;;
     lan-preview) platform; multi_dns preview "${@:2}" ;;
@@ -1308,7 +1237,7 @@ case "${1:-}" in
     edit-dns) lock; edit_dns "${@:2}" ;;
     remove-app) lock; remove_app "$2" "$3" ;;
     add) lock; add_application ;;
-    install|update) lock; deploy "$1" "${2:-}" ;;
+    install|update) lock; deploy "$1" "${2:-}" "${3:-}" ;;
     manager-check|manager-apply|manager-preview|manager-daily|updates-check|updates-apply|updates-daily)
         platform
         marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'No compatible active installation'
@@ -1386,20 +1315,16 @@ case "${1:-}" in
         lock; platform
         [[ $(state) == NeedsLogin ]] || die 'Node already linked or not ready. Check status.'
         [[ ${2:-ucg-fiber} =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die 'Invalid node name'
-        ts up --accept-dns=false --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false \
+        ts up --accept-routes=false --netfilter-mode=off --shields-up=true --ssh=false \
             --hostname="${2:-ucg-fiber}" --advertise-exit-node=false --advertise-routes= --timeout=15m
         ts set --auto-update=false ;;
-    tsdns-on) lock; platform; check_units; tsdns_on ;;
-    tsdns-off) lock; check_units; tsdns_off ;;
-    tsdns-status) tsdns_status ;;
     ts-info|ts-check)
         need python3
         python3 -IB "$C/ts_options.py" "$1" ;;
     routes|ts-options|ts-pause|ts-resume)
         lock; platform
         need python3
-        python3 -IB "$C/ts_options.py" "$@"
-        tsdns_after_change "$1" ;;
+        python3 -IB "$C/ts_options.py" "$@" ;;
     dns-on) lock; platform; lan_on "$2=$3" ;;
     dns-off) lock; dns_off ;;
     watch) watch ;;

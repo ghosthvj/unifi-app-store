@@ -28,8 +28,8 @@ FILES = """
 install.sh install-gateway.sh wizard.py selector.py router.py compat.py ucg.py panel_access.py profile_import.py
 gateway/open gateway/updates.py gateway/updates.service gateway/manage gateway/local.service
 gateway/__init__.py gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service
-gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py gateway/tsdns.py
-gateway/tsdns.service helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
+gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py
+helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
 """.split()
 
 
