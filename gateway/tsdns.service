@@ -1,8 +1,8 @@
 # ucg-fiber-tools v1
 [Unit]
 Description=AdGuard for Tailscale queries to the UniFi LAN gateway
-After=ucgf-tailscale.service ucgf-dns.service
-PartOf=ucgf-tailscale.service ucgf-dns.service
+After=ucgf-tailscale.service ucgf-adguard.service
+PartOf=ucgf-tailscale.service ucgf-adguard.service
 ConditionPathExists=/data/ucg-fiber/tsdns.json
 StartLimitIntervalSec=0
 [Service]
@@ -21,4 +21,4 @@ PrivateTmp=true
 ReadWritePaths=/run
 MemoryMax=70M
 [Install]
-WantedBy=ucgf-tailscale.service ucgf-dns.service
+WantedBy=ucgf-tailscale.service ucgf-adguard.service

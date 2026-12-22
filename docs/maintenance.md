@@ -31,12 +31,14 @@ Select the **Installed** app you want to manage. Use **Back** to return to the s
 - **Status and diagnostics** reports the installed versions, service state and available checks.
 - **Updates → Update apps and choose frequency** lets you check without installing, apply stable app updates now, enable automatic updates every 24 hours or switch to manual mode. App updates can restart services. Major version changes require review.
 - **AdGuard Home filters** update separately. Use the update control on the dashboard’s DNS blocklists page. Use the gateway menu to update the AdGuard binary.
-- **AdGuard Home → Remove DNS rules from port 53** restores UniFi DNS and keeps the dashboard running. From 1.4.22 the installed manager saves the last active networks or single device.
+- **AdGuard Home → Remove DNS rules from port 53** restores UniFi DNS for local devices and keeps the dashboard running. From 1.4.22 the installed manager saves the last active networks or single device.
 - **AdGuard Home → Enable DNS for configured networks** shows the saved selection. Review it before choosing **Enable**. If an older manager removed the rules and several networks are available, choose the networks again. Install the manager update before removing the rules to save your selection.
 
 ## Change DNS networks
 
-Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Choose **Continue**, check the selection and choose **Apply**. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
+Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Choose **Continue**, review which devices will use AdGuard or UniFi DNS and choose **Apply**. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN.
+
+From 1.4.25, changing or pausing local filtering keeps the optional [remote filter](tailscale.md#filter-dns-over-tailscale) and Tailscale running. If you enabled remote filtering on an older manager, run the current installer and choose **Updates → Update and keep selected apps and data** first. The update may briefly restart services.
 
 ## Remove an app
 

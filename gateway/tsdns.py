@@ -75,21 +75,27 @@ def read():
 
 
 def settings():
-    for name in ('address', 'lan.json', 'ports.conf', 'enabled'):
+    """Validate the installed listener, independently of local port 53 rules."""
+    for name in ('address', 'ports.conf', 'enabled'):
         p = D / name
-        require(p.is_file() and not p.is_symlink(), 'Enable DNS on the main network first.')
+        require(p.is_file() and not p.is_symlink(), 'Check the AdGuard Home installation.')
     require(not (D / 'scope').exists() and not (D / 'site-dns').exists(),
             'DNS settings require manual review.')
     ports = (D / 'ports.conf').read_text().split()
     require(len(ports) == 3, 'Incomplete port configuration.')
     record = config((D / 'address').read_text().strip(), int(ports[0]))
-    rows = json.loads((D / 'lan.json').read_text())
-    lan.validate(rows)
-    row = rows[0]
-    a, n = lan.parse_row(row)
-    require(str(a) == record['address'] and n == a.network and
-            row['zone'] != 'UBIOS_GUEST_LOCAL_USER' and row.get('target', str(a.ip)) == str(a.ip),
-            'DNS must cover the entire management LAN outside the guest zone.')
+    # Tailscale originates a local query. It never uses the LAN ingress
+    # redirect. Rebuild only the management row from the installation
+    # allowlist and current UniFi interfaces, even when LAN DNS is paused.
+    network = ip.IPv4Interface(record['address']).network
+    allow = D / 'allowed-dns'
+    if allow.exists() or allow.is_symlink():
+        require(allow.is_file() and not allow.is_symlink() and
+                str(network) in allow.read_text().split(),
+                'AdGuard must allow the management subnet for remote DNS.')
+    row, = lan.plan([record['address'] + '=' + str(network)])
+    require(row['zone'] != 'UBIOS_GUEST_LOCAL_USER',
+            'Remote DNS requires a non-guest management LAN.')
     return record, row
 
 
@@ -154,12 +160,9 @@ def check_route(record):
 def healthy(obj, row):
     gateway = str(ip.IPv4Interface(obj['address']).ip)
     lan.command('systemctl', 'is-active', '--quiet', 'ucgf-adguard.service')
-    lan.command('systemctl', 'is-active', '--quiet', 'ucgf-dns.service')
-    require([d for d, a in lan.available() if a == obj['address']] == [row['dev']],
-            'The LAN IP has changed.')
     for proto in PROTOS:
-        require(lan.exists(lan.actions(row, proto, obj['port'])[1]),
-                'Filtering on the management LAN has been removed.')
+        # Keep the UniFi policy check, without requiring a local redirect.
+        lan.privilege(row['zone'], proto)
         lan.probe(gateway, obj['port'], proto == 'tcp')
 
 

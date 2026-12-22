@@ -396,9 +396,15 @@ rule() {
         -m comment --comment ucgf-dns-v1 -j REDIRECT --to-ports "$DNS_PORT"
 }
 multi_dns() { python3 -IB "$C/lan.py" "$@"; }
+check_local_dns() {
+    # A local DNS change must not require another app to be online.
+    local APPS=adguard
+    local -a EXTRA_UNITS=() ACTIVE=()
+    check
+}
 lan_on() {
     need python3 iptables
-    check
+    check_local_dns
     multi_dns prepare "$@"
     trap 'dns_off' ERR
     systemctl --quiet enable --now "$LAN"
@@ -460,7 +466,6 @@ watch() {
     done
 }
 dns_off() {
-    if [[ -f $D/tsdns.json ]]; then tsdns_off; fi
     if [[ -f $D/scope || -f $D/lan.json ]]; then
         if owned "$UNITS/$LAN"; then
             systemctl --quiet disable --now "$LAN"
@@ -577,6 +582,12 @@ place_ts() {
         place "$tmp" "$UNITS/$TS" 644
         rm -f -- "$tmp"
         place "$C/tsdns.service" "$UNITS/$TSD" 644
+        # Retire only the old manager's exact .wants link on upgrade.
+        local old_want=$UNITS/$LAN.wants/$TSD
+        if [[ ! -L $UNITS/$LAN.wants && -L $old_want && $(readlink -f "$old_want") == "$UNITS/$TSD" ]] &&
+                ! grep -Fq "$LAN" "$C/tsdns.service"; then
+            rm -- "$old_want"
+        fi
     else
         place "$C/tailscale.service" "$UNITS/$TS" 644
     fi
@@ -1127,7 +1138,6 @@ edit_dns() {
     marked && has_ag && [[ ! -e $D/pending && ! -e $D/site-dns && -f $D/enabled &&
         -s $D/lan.json && ! -L $D/lan.json && ! -e $D/scope &&
         $(sha256sum "$D/lan.json" | cut -d' ' -f1) == "$digest" ]] || die 'DNS settings changed. Reopen the menu.'
-    [[ ! -f $D/tsdns.json ]] || die 'Remove the Tailscale DNS integration first, then re-enable it after checking the LAN.'
     verify_release "$C"
     multi_dns verify
     # EXIT can run after function locals have gone out of scope.
@@ -1162,7 +1172,9 @@ finish_removal() {
     [[ "+$APPS+" != *"+$app+"* && ( $APPS != both || ( $app != adguard && $app != tailscale ) ) ]] || die 'Unexpected remaining apps'
     addition_paths "$app"
     [[ ! -L $D/apps ]] || die 'Invalid app directory'
-    if [[ $app == adguard ]]; then dns_off
+    if [[ $app == adguard ]]; then
+        if [[ -f $D/tsdns.json ]]; then tsdns_off; fi
+        dns_off
     elif [[ $app == tailscale && -f $D/tsdns.json ]]; then tsdns_off removing; fi
     for unit in "${NEW_UNITS[@]}"; do
         if owned "$UNITS/$unit"; then
@@ -1209,6 +1221,7 @@ remove_app() {
 uninstall() {
     marked || die 'No managed installation found'
     rm -f "$D/enabled"
+    if [[ -f $D/tsdns.json ]]; then tsdns_off skip; fi
     dns_off
     remove_units
     if [[ $1 == purge ]]; then

@@ -38,6 +38,52 @@ class Native(unittest.TestCase):
             self.assertEqual(cmd.call_args.args[1],'edit-dns')
             self.assertEqual(cmd.call_args.args[2][1:],('172.30.0.17/28=172.30.0.16/28',))
 
+    def test_local_network_editor_with_remote_filter(self):
+        rows=[dict(addr=addr,src=src,dev=dev,zone='UBIOS_LAN_LOCAL_USER') for addr,src,dev in
+              [('10.24.0.1/23','10.24.0.0/23','br0'),('10.24.2.1/24','10.24.2.0/24','br2')]]
+        raw=json.dumps(rows).encode()
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)), \
+                patch.object(router.w,'maintenance_choice',return_value=('Change DNS networks','edit-dns','')):
+            base=Path(d)
+            (base/'current').mkdir()
+            (base/'current/manage').write_bytes((ucg.GATEWAY/'manage').read_bytes())
+            (base/'enabled').touch()
+            (base/'address').write_text(rows[0]['addr'])
+            (base/'extra-lans').write_text(rows[1]['addr'])
+            (base/'lan.json').write_bytes(raw)
+            (base/'tsdns.json').write_text('unchanged')
+            for failure,message in [(None,'Local DNS networks updated'),
+                                    (sp.CalledProcessError(1,['manage']),'Status and diagnostics'),
+                                    (ValueError('Selection changed'),'Selection changed')]:
+                with self.subTest(message=message),contextlib.redirect_stdout(io.StringIO()) as out, \
+                        patch('builtins.input',side_effect=['1','1']),patch.object(ucg,'execute',side_effect=failure) as cmd:
+                    run=Mock()
+                    result=router.maintenance(run,facts(),'10.24.0.1',False)
+                    self.assertEqual(result,'again')
+                    with patch.object(router.w,'continue_menu',return_value=True):
+                        self.assertTrue(router.w.return_to_catalog(result))
+                    cmd.assert_called_once_with([],'edit-dns',(hashlib.sha256(raw).hexdigest(),'10.24.0.1/23=10.24.0.0/23'))
+                    run.assert_not_called()
+                    self.assertIn('UniFi DNS',out.getvalue())
+                    self.assertIn(message,' '.join(out.getvalue().split()))
+                    self.assertNotIn('Tailscale',out.getvalue())
+                    self.assertEqual((base/'tsdns.json').read_text(),'unchanged')
+
+    def test_new_menu_warns_before_old_manager_can_touch_remote_filter(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(ucg,'execute') as cmd:
+            base=Path(d)
+            (base/'current').mkdir()
+            (base/'current/manage').write_text('edit-dns) lock;')
+            for file in ('enabled','tsdns.json','lan.json'):(base/file).touch()
+            for action in ('dns-off','edit-dns'):
+                with self.subTest(action=action),contextlib.redirect_stdout(io.StringIO()) as out, \
+                        patch.object(router.w,'maintenance_choice',return_value=('DNS',action,'')):
+                    run=Mock()
+                    self.assertEqual(router.maintenance(run,facts(),'10.24.0.1',False),'again')
+                    self.assertIn('Update and keep selected apps and data',out.getvalue())
+                    cmd.assert_not_called()
+                    run.assert_not_called()
+
     def test_resume_exact_dns_selection(self):
         primary=dict(addr='10.24.0.1/23',src='10.24.1.14/32',dev='br0',zone='UBIOS_LAN_LOCAL_USER')
         guest=dict(addr='172.30.0.17/28',src='172.30.0.16/28',dev='br4',zone='UBIOS_GUEST_LOCAL_USER')
@@ -89,6 +135,7 @@ class Native(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)),patch.object(router.w,'maintenance'):
             state=facts()
             state.panel_access=True
+            (Path(d)/'tsdns.json').touch()
             router.maintenance(Mock(),state,'10.24.0.1',False)
             self.assertEqual([x[1] for x in router.w.adguard_actions(state,False)],['dashboard','panel-access'])
             (Path(d)/'scope').touch()

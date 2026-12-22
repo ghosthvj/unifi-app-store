@@ -160,11 +160,14 @@ def edit_dns():
     current=[r['addr']+'='+r['src'] for r in rows]
     if not set(current)<=set(entries) or len({e.split('=')[0] for e in entries})!=len(entries):
         raise ValueError('Custom DNS sources detected. Check the original configuration.')
-    w.note('Choose which configured sources use AdGuard on port 53. Other networks keep UniFi DNS.')
+    w.heading('AdGuard Home','LOCAL DNS')
+    w.note('Choose which devices or networks use AdGuard on port 53.')
     chosen=w.selector.network_picker([v.split('=')[1] for v in entries],w.ink,
                                      initial=[entries.index(v) for v in current])
     if chosen is None:return
     scopes=[entries[i] for i in chosen]
+    w.next_page()
+    w.heading('AdGuard Home','LOCAL DNS')
     if set(current)==set(scopes):
         w.note('No DNS changes.')
         return
@@ -172,9 +175,13 @@ def edit_dns():
         if not scopes[0].startswith(str(primary)+'='):
             raise ValueError('This older shared listener requires the management network.')
         scopes.insert(0,'--shared-listener')
-    w.note('DNS may briefly use the native resolver. Dashboard access and DHCP stay unchanged.',tone='gold')
+    w.detail('AdGuard',', '.join(entries[i].split('=')[1] for i in chosen))
+    bypass=[v.split('=')[1] for i,v in enumerate(entries) if i not in chosen]
+    if bypass:w.detail('UniFi DNS',', '.join(bypass))
+    w.note('Local DNS may briefly use UniFi. Dashboard access and DHCP stay unchanged.',tone='gold')
     if w.actions('Apply',safe_default=True):
         ucg.execute([],'edit-dns',(hashlib.sha256(raw).hexdigest(),*scopes))
+        w.note('Local DNS networks updated.',tone='green')
 
 
 def maintenance(run,facts,host,installed):
@@ -182,7 +189,10 @@ def maintenance(run,facts,host,installed):
     manager=D/'current/manage'
     commands=manager.read_text() if manager.is_file() else ''
     facts.remove_one='remove-app) lock;' in commands and (D/'enabled').is_file()
-    facts.dns_rules=any((D/name).is_file() for name in ('scope','lan.json','tsdns.json'))
+    facts.dns_rules=any((D/name).is_file() for name in ('scope','lan.json'))
+    facts.remote_filter=(D/'tsdns.json').is_file()
+    # A downloaded menu still calls the installed manager for DNS changes.
+    facts.legacy_dns_pair=facts.remote_filter and 'check_local_dns()' not in commands
     facts.edit_dns=('edit-dns) lock;' in commands and (D/'lan.json').is_file() and (D/'enabled').is_file())
     if facts.edit_dns:dns_setup=edit_dns
     if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()

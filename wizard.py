@@ -1167,6 +1167,7 @@ def tailscale(run,facts,host,existing=False):
 
 def remote_dns(run):
     note('Filters queries to the gateway LAN IP on port 53. Approve its subnet first.')
+    note('This filter is independent of the local network selection in AdGuard Home.')
     note('Using an exit node? In Tailscale DNS, edit that IP and select “Use with exit node”.')
     note('This account-wide setting is separate. The installer leaves it unchanged.',tone='muted')
     choice_id=choice('Tailscale DNS with AdGuard',[
@@ -1338,6 +1339,28 @@ def addition_key(result,facts):
     return key
 
 
+def local_dns_action(act,run,facts,dns_setup):
+    if getattr(facts,'legacy_dns_pair',False):
+        note('Update the installed manager before changing local DNS.',tone='gold')
+        note('Choose Updates → Update and keep selected apps and data. Then reopen AdGuard Home.')
+        return
+    try:
+        if act in ('activate','edit-dns'):
+            return dns_setup()
+        heading('Restore UniFi DNS for local devices?')
+        note('Check that UniFi can resolve DNS before continuing.',tone='gold')
+        if not actions('Remove',safe_default=True):return
+        run('dns-off')
+        ensure_link(facts,run('doctor'))
+        note('Local devices using the gateway now use UniFi DNS.',tone='green')
+        note('AdGuard Home and the dashboard remain available.')
+    except sp.CalledProcessError as exc:
+        if exc.returncode==255:raise
+        note('Could not verify local DNS. Open Status and diagnostics.',tone='error')
+    except (ValueError,RuntimeError,OSError) as exc:
+        note(str(exc),tone='error')
+
+
 def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     label,act,word=maintenance_choice(facts,offline,bool(dns_setup))
     if act=='exit':return 'exit'
@@ -1365,8 +1388,8 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         LocalStep(service,service.settings(json.loads(data))).show()
         return
     if act=='panel-access':return change_panel(ssh,facts)
-    if act=='activate':return dns_setup()
-    if act=='edit-dns':return dns_setup()
+    if act in ('activate','edit-dns','dns-off'):
+        return local_dns_action(act,run,facts,dns_setup)
     if act=='tsdns':
         remote_dns(run)
         ensure_link(facts,run('doctor'))
@@ -1412,7 +1435,7 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         if key not in REGISTRY.members(facts.apps) or len(REGISTRY.members(facts.apps))<2:
             raise ValueError('App selection changed. Open the catalog again.')
         note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
-        if key in ('adguard','tailscale'):
+        if key in ('adguard','tailscale') and getattr(facts,'remote_filter',True):
             note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
         heading('Remove '+REGISTRY.labels[key]+'?')
         if actions('Delete',safe_default=True):
@@ -1431,17 +1454,12 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         note('Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
     if act=='uninstall':
         note('All managed services will stop. Their settings and keys stay on the gateway.',tone='gold')
-    if act in ('uninstall','dns-off','rollback') and REGISTRY.has(facts.apps,'adguard'):
+    if act in ('uninstall','rollback') and REGISTRY.has(facts.apps,'adguard'):
         note('Check that UniFi can resolve DNS before continuing.',tone='gold')
     if word:
         heading(label+'?')
         if not actions('Roll back' if act=='rollback' else word.title(),safe_default=act!='update'):return
     run(act)
-    if act=='dns-off':
-        ensure_link(facts,run('doctor'))
-        note('DNS rules removed. Clients using the gateway now use UniFi DNS.',tone='green')
-        note('AdGuard Home and the dashboard remain available.')
-        return
     if act not in ('status','uninstall'):
         run('status')
         ensure_link(facts,run('doctor'))

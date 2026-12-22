@@ -1,4 +1,5 @@
 """Exercise version selection in temporary directories without a gateway."""
+from itertools import product
 import os
 from pathlib import Path
 import subprocess as sp
@@ -11,21 +12,55 @@ import ucg
 
 
 class DNSRecoveryTests(unittest.TestCase):
+    def test_move_only_our_previous_remote_dns_dependency(self):
+        source=(ucg.GATEWAY/'manage').read_text()
+        script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""
+D=$1
+C=$D/current
+UNITS=$D/units
+ts_dns(){ [[ $1 == unit ]]; cat "$C/tailscale.service"; }
+place_ts
+place_ts
+"""
+        for target in ('ours','foreign','missing'):
+            with self.subTest(target=target),tempfile.TemporaryDirectory() as d:
+                root=Path(d).resolve()
+                (root/'tsdns.json').write_text('unchanged')
+                current=root/'current'
+                current.mkdir()
+                for name in ('tailscale.service','tsdns.service','tsdns.py'):
+                    (current/name).write_bytes((ucg.GATEWAY/name).read_bytes())
+                units=root/'units'
+                old=units/'ucgf-dns.service.wants'/'ucgf-tsdns.service'
+                old.parent.mkdir(parents=True)
+                foreign=root/'custom.service'
+                foreign.write_text('custom')
+                if target!='missing':
+                    old.symlink_to(units/old.name if target=='ours' else foreign)
+                result=sp.run(['bash','-c',script,'local',str(root)],capture_output=True,text=True,timeout=10)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(old.is_symlink(),target=='foreign')
+                self.assertEqual(foreign.read_text(),'custom')
+                self.assertEqual((root/'tsdns.json').read_text(),'unchanged')
+                self.assertEqual((units/old.name).read_bytes(),(current/'tsdns.service').read_bytes())
+
     def test_dns_off_keeps_only_the_last_active_selection(self):
         source=(ucg.GATEWAY/'manage').read_text()
         script=source.split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]+r"""
 D=$1
 owned(){ return 0; }
-systemctl(){ :; }
+systemctl(){ [[ ${!#} == "$LAN" ]] || exit 81; }
+tsdns_off(){ exit 82; }
 clear_rules(){ [[ -s $D/lan.json ]]; }
 need(){ :; }
-check(){ :; }
+check(){ [[ $APPS == adguard ]] || exit 83; }
 multi_dns(){ [[ $1 == prepare ]]; cp "$D/lan-paused.json" "$D/lan.json"; }
 wait_rules(){ return 0; }
 dns_off
 dns_off
 [[ ! -e $D/lan.json && $(cat "$D/lan-paused.json") == selection ]]
 lan_on
+[[ $APPS == both ]]
 [[ ! -e $D/lan-paused.json && $(cat "$D/lan.json") == selection ]]
 dns_off
 addition_paths adguard
@@ -34,9 +69,12 @@ addition_paths adguard
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'lan.json').write_text('selection')
             (Path(d)/'lan-paused.json').write_text('obsolete')
+            remote=Path(d)/'tsdns.json'
+            remote.write_text('remote configuration')
             result=sp.run(['bash','-c',script,'local',d],capture_output=True,text=True,timeout=10)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual((Path(d)/'lan-paused.json').read_text(),'selection')
+            self.assertEqual(remote.read_text(),'remote configuration')
 
     def test_edit_preserves_old_state_on_failure(self):
         import hashlib
@@ -56,14 +94,17 @@ multi_dns(){
     printf new > "$D/lan.json"
  fi
 }
-systemctl(){ echo "$*" >>"$D/log"; }
+systemctl(){ [[ ${!#} == "$LAN" ]] || exit 81; echo "$*" >>"$D/log"; }
+tsdns_off(){ exit 82; }
+ts_dns(){ exit 83; }
 clear_rules(){ :; }
 wait_rules(){ [[ $MODE != fail-after || $(cat "$D/lan.json") == old ]]; }
 edit_dns "$3" test
 """
-        for mode in ('stale','ok','fail-before','fail-after'):
-            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as d:
+        for mode,remote in product(('stale','ok','fail-before','fail-after'),(True,False)):
+            with self.subTest(mode=mode,remote=remote),tempfile.TemporaryDirectory() as d:
                 base=Path(d)
+                if remote:(base/'tsdns.json').write_text('remote configuration')
                 f=base/'lan.json'
                 f.write_text('old')
                 (base/'enabled').touch()
@@ -73,6 +114,8 @@ edit_dns "$3" test
                               capture_output=True,text=True,timeout=10)
                 self.assertEqual(result.returncode==0,mode=='ok',result.stderr)
                 self.assertEqual(f.read_text(),'new' if mode=='ok' else 'old')
+                if remote:self.assertEqual((base/'tsdns.json').read_text(),'remote configuration')
+                else:self.assertFalse((base/'tsdns.json').exists())
                 if mode.startswith('fail'):
                     self.assertIn('Previous DNS networks restored',result.stdout,result.stderr)
                 if mode=='stale':self.assertFalse((base/'log').exists())

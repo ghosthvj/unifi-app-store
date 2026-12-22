@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.25](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.25) · 2026-12-22
+
+**Independent local and remote DNS controls · Pre-release**
+
+- Change, pause or resume AdGuard Home filtering on local networks without disabling the optional remote DNS filter or restarting Tailscale.
+- Review which networks will use AdGuard or UniFi DNS before applying. Return to the menu if a local DNS change fails.
+- Keep checking the authorized management subnet, UniFi policy and AdGuard responses for remote queries, even when local filtering is paused.
+- If remote filtering is already enabled, run this installer and choose **Updates → Update and keep selected apps and data** first. The update may briefly restart services.
+
 ## [1.4.24](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.24) · 2026-12-22
 
 **Check remote DNS after Tailscale reconnects · Pre-release**

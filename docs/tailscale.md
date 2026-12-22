@@ -41,7 +41,9 @@ To stop sharing, withdraw routes and block incoming connections. **Pause** disco
 
 ## Filter DNS over Tailscale
 
-With both apps installed, **Tailscale → Tailscale DNS with AdGuard** can filter traffic sent to port 53 of the management IPv4 address. This requires an advertised non-guest management LAN covered by AdGuard, a supported local NAT chain, a free process group and the required kernel support. The manager checks those conditions. This option leaves the tailnet’s DNS selection unchanged.
+With both apps installed, **Tailscale → Tailscale DNS with AdGuard** can filter remote queries to the management IPv4 address on port 53. The gateway must advertise the non-guest management subnet and AdGuard must allow that whole subnet in its installation settings. The manager also checks the UniFi DNS policy, local NAT chain, process group and kernel support.
+
+From 1.4.25 this optional filter works even when local filtering is paused or the management LAN is unchecked. Changing the local network selection leaves the remote filter and the tailnet’s DNS settings unchanged.
 
 1. Choose **Check status**, then **Enable filtering over Tailscale**. Tailscale may restart briefly.
 2. In [Tailscale DNS](https://login.tailscale.com/admin/dns), check that clients use the gateway LAN IP. If clients should keep using it through an exit node, edit that nameserver and select **Use with exit node**. This affects the whole tailnet. Confirm that the address is reachable through every exit node you use. The installer never changes this setting.

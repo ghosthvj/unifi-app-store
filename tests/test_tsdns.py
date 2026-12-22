@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import wizard
 from gateway import tsdns as m
@@ -23,11 +23,14 @@ class RemoteDNS(unittest.TestCase):
         self.addCleanup(stack.close)
         self.d = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         stack.enter_context(patch.object(m, 'D', self.d))
+        stack.enter_context(patch.object(m.lan, 'D', self.d))
+        stack.enter_context(patch.object(m.lan, 'FILE', self.d/'lan.json'))
+        self.lans=stack.enter_context(patch.object(m.lan,'available',return_value=[['br5',BASE]]))
+        self.zone=stack.enter_context(patch.object(m.lan,'zone',return_value='UBIOS_LAN_LOCAL_USER'))
         stack.enter_context(patch.object(m, 'FILE', self.d/'tsdns.json'))
         self.out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.obj = m.config(BASE, 11053)
-        self.row = dict(dev='br5',addr=BASE,src='10.24.0.0/23',
-                        target='10.24.0.1',zone='UBIOS_LAN_LOCAL_USER')
+        self.row = dict(dev='br5',addr=BASE,src='10.24.0.0/23',zone='UBIOS_LAN_LOCAL_USER')
         (self.d/'address').write_text(BASE+'\n')
         (self.d/'ports.conf').write_text('11053 13000 13443')
         (self.d/'enabled').touch()
@@ -35,11 +38,55 @@ class RemoteDNS(unittest.TestCase):
 
     def test_select_whole_management_only(self):
         self.assertEqual(m.settings(), (self.obj,self.row))
-        for kw in [dict(zone='UBIOS_GUEST_LOCAL_USER'),dict(src='10.24.0.2/32'),
-                   dict(target='10.24.1.15'),dict(addr='10.24.0.2/23')]:
-            (self.d/'lan.json').write_text(json.dumps([dict(self.row,**kw)]))
-            with self.assertRaises(ValueError):
-                m.settings()
+        allow=self.d/'allowed-dns'
+        for src in ('10.24.0.2/32','10.24.0.0/24','10.24.2.0/23','0.0.0.0/0',''):
+            allow.write_text(src)
+            with self.assertRaises(ValueError):m.settings()
+        allow.write_text(self.row['src'])
+        self.zone.return_value='UBIOS_GUEST_LOCAL_USER'
+        with self.assertRaises(ValueError):m.settings()
+        self.zone.return_value=self.row['zone']
+        for lans in ([],[['br5','10.24.0.2/23']],[['br0',BASE],['br5',BASE]]):
+            self.lans.return_value=lans
+            with self.assertRaises(ValueError):m.settings()
+
+    def test_remote_filter_survives_local_change_pause_and_resume(self):
+        extra=dict(dev='br9',addr='10.24.2.1/24',src='10.24.2.0/24',zone='UBIOS_LAN_LOCAL_USER')
+        (self.d/'extra-lans').write_text(extra['addr'])
+        (self.d/'allowed-dns').write_text(self.row['src']+'\n'+extra['src'])
+        self.lans.return_value.append(['br9',extra['addr']])
+        m.FILE.write_text(json.dumps(self.obj))
+        with patch.object(m,'daemon_pid',return_value=42),patch.object(m,'identity') as identity, \
+                patch.object(m.ts_options,'info',return_value=current(incoming=True,subnets=[self.row['src']])), \
+                patch.object(m.lan,'command') as cmd,patch.object(m.lan,'privilege') as policy, \
+                patch.object(m.lan,'probe') as probe,patch.object(m,'ensure') as ensure:
+            for rows in ([self.row,extra],[self.row],[extra],[],[self.row,extra]):
+                with self.subTest(rows=rows):
+                    if rows:m.lan.FILE.write_text(json.dumps(rows))
+                    else:m.lan.FILE.unlink()
+                    m.reconcile(m.read(),True,False)
+                    identity.assert_called_with(42)
+                    cmd.assert_called_with('systemctl','is-active','--quiet','ucgf-adguard.service')
+                    self.assertNotIn('ucgf-dns.service',str(cmd.call_args_list))
+                    self.assertEqual(policy.call_args_list[-2:],[call(self.row['zone'],p) for p in m.PROTOS])
+                    self.assertEqual(probe.call_args_list[-2:],[call('10.24.0.1',11053,tcp) for tcp in (False,True)])
+                    ensure.assert_called_with(self.obj,True)
+            self.assertEqual(ensure.call_count,5)
+
+    def test_remote_filter_still_checks_unifi_and_adguard(self):
+        with patch.object(m.lan,'command'),patch.object(m.lan,'privilege',side_effect=ValueError('denied')), \
+                patch.object(m.lan,'probe') as probe:
+            with self.assertRaisesRegex(ValueError,'denied'):m.healthy(self.obj,self.row)
+            probe.assert_not_called()
+        with patch.object(m.lan,'command'),patch.object(m.lan,'privilege'), \
+                patch.object(m.lan,'probe',side_effect=OSError('unreachable')):
+            with self.assertRaisesRegex(OSError,'unreachable'):m.healthy(self.obj,self.row)
+
+    def test_remote_service_does_not_follow_local_dns_service(self):
+        unit=Path(m.__file__).with_name('tsdns.service').read_text()
+        self.assertNotIn('ucgf-dns.service',unit)
+        for setting in ('After','PartOf','WantedBy'):
+            self.assertIn(setting+'=ucgf-tailscale.service ucgf-adguard.service',unit)
 
     def test_validate_incomplete_config_and_modes(self):
         for f in ('site-dns','scope'):
