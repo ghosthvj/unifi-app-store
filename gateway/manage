@@ -1051,7 +1051,16 @@ deploy() {
         mkdir "$rel/local"
         for key in "${EXTRAS[@]}"; do cp -p "local/$key.py" "local/$key.service" "$rel/local/"; done
     fi
-    if has_ag; then cp -p AdGuardHome ucg-helper adguard.service dns.service panel.service panel.socket lan.py "$rel/"; fi
+    if has_ag; then
+        cp -p AdGuardHome adguard.service dns.service panel.service panel.socket lan.py "$rel/"
+        if [[ $menu_only == yes ]]; then
+            # The live dashboard must still match /proc/<pid>/exe after the switch.
+            cmp -s "$C/ucg-helper" ucg-helper || die 'Dashboard helper changed during update'
+            ln "$C/ucg-helper" "$rel/ucg-helper"
+        else
+            cp -p ucg-helper "$rel/"
+        fi
+    fi
     if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
     if has_ag && has_ts; then cp -p tsdns.service tsdns.py "$rel/"; fi
     verify_release "$rel"

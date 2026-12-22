@@ -17,7 +17,7 @@ class SafeRelease(unittest.TestCase):
         self.new=Path(tmp.name)/'target'
         self.names=['architecture','components','manage','versions','updates.service','on-boot','open',
             'tailscale','tailscaled','tailscale.service','ts_options.py','AdGuardHome','ucg-helper',
-            'adguard.service','dns.service','panel.socket','panel.service','lan.py','updates.py','ui/router.py']
+            'adguard.service','dns.service','panel.socket','panel.service','lan.py','updates.py','ui/router.py','ui/install.sh']
         for d,tag in [(self.old,'1.4.0'),(self.new,'1.4.1')]:
             (d/'ui').mkdir(parents=True)
             for name in self.names:(d/name).write_text(name)
@@ -27,7 +27,7 @@ class SafeRelease(unittest.TestCase):
         (self.new/name).write_text(value)
         up.refresh_manifest(self.new,self.names)
     def test_only_ui_and_check_programs(self):
-        for name in ('ui/router.py','manage','updates.py','ts_options.py','open'):
+        for name in ('ui/router.py','ui/install.sh','manage','updates.py','ts_options.py','open'):
             self.replace(name,'checked change')
             self.assertTrue(up.menu_only(self.old,self.new),name)
     def test_service_changes_need_restart(self):

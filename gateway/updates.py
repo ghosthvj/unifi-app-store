@@ -149,6 +149,19 @@ def refresh_manifest(base,names):
     with tmp.open('x') as out:out.write(body)
     tmp.replace(base/'SHA256SUMS')
 
+def stage_app_file(installed, name, target):
+    """Keep the live HTTPS executable identifiable through a release switch."""
+    src=installed/name
+    dst=target/name
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    if name=='ucg-helper':
+        # wait_ready() checks /proc/<pid>/exe against this exact file.
+        # Both release directories are under /data. Never replace a live
+        # helper with a copy or write to the linked executable in place.
+        os.link(src,dst,follow_symlinks=False)
+    else:
+        shutil.copy2(src,dst)
+
 def without_app(installed, app, target):
     """Stage a verified release for the remaining apps, without copying user data."""
     files=inventory(installed)
@@ -169,8 +182,7 @@ def without_app(installed, app, target):
     require(set(versions(new))==expected and old!=new,'Version mismatch')
     for name in retained:
         if name in ('versions','components'):continue
-        (target/name).parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(installed/name,target/name)
+        stage_app_file(installed,name,target)
     (target/'components').write_text(keep+'\n')
     (target/'versions').write_text(new+'\n')
     refresh_manifest(target,retained)
@@ -208,9 +220,11 @@ def extend(installed, incoming, target):
         if name in ('versions','components'):continue
         if name in before and name in extra:
             require(sha(installed/name)==sha(incoming/name),'Manager files differ. Update the manager first.')
-        dst = target/name
-        dst.parent.mkdir(exist_ok=True,parents=True)
-        shutil.copy2((installed if name in before else incoming)/name,dst)
+        if name in before:
+            stage_app_file(installed,name,target)
+        else:
+            (target/name).parent.mkdir(exist_ok=True,parents=True)
+            shutil.copy2(incoming/name,target/name)
     (target/'components').write_text(combined+'\n')
     (target/'versions').write_text(' · '.join(first + second[2:])+'\n')
     refresh_manifest(target,names)
@@ -242,7 +256,7 @@ def menu_only(installed,target):
         return False
     if candidate >= (1,4,2) and set(versions(after))=={'adguard','tailscale'} and not optional<=new:
         return False
-    management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
+    management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
                 'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
     required={'architecture','components','manage','versions','updates.service','on-boot','open'}
     for app in versions(before):

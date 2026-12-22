@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.23](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.23) · 2026-12-22
+
+**Keep the AdGuard dashboard running when adding Tailscale · Pre-release**
+
+- Fix a false HTTPS startup failure when adding or removing another app while AdGuard Home is running.
+- Keep checking that the live dashboard process matches the verified executable across app changes and compatible manager updates.
+- If an earlier attempt rolled back, run the new installer, choose **Updates → Update and keep selected apps and data**, then select **Tailscale** again. Keep AdGuard Home installed.
+
 ## [1.4.22](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.22) · 2026-12-22
 
 **Remember AdGuard DNS networks · Pre-release**

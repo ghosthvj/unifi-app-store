@@ -215,6 +215,25 @@ sha256sum(){ command shasum -a 256 -c SHA256SUMS >/dev/null; }
 
     def test_adguard_then_tailscale(self):
         self.success('adguard')
+        self.assertTrue((self.old/'ucg-helper').samefile(self.current/'ucg-helper'))
+
+    def test_running_dashboard_survives_add_and_remove(self):
+        self.prepare('adguard')
+        with (self.current/'ucg-helper').open('rb') as live:
+            for operation in ('success','remove-tailscale'):
+                result=self.execute(operation)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertTrue(os.path.samestat(os.fstat(live.fileno()),(self.current/'ucg-helper').stat()))
+                updates.inventory(self.current)
+
+    def test_cannot_preserve_dashboard_leaves_first_app_untouched(self):
+        self.prepare('adguard')
+        target=self.root/'next'
+        target.mkdir()
+        with patch.object(updates.os,'link',side_effect=OSError('link failed')):
+            with self.assertRaisesRegex(OSError,'link failed'):
+                updates.extend(self.current,self.incoming,target)
+        self.assert_restored()
 
     def test_tailscale_then_adguard(self):
         self.success('tailscale')
