@@ -6,7 +6,7 @@ on:
     tags: ['v*']
   pull_request:
   release:
-    types: [published, edited]
+    types: [published, edited, released]
   workflow_dispatch:
 
 permissions:
@@ -80,7 +80,9 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           python3 -IB ci/verificar.py source --tag "$tag"
       - name: Rechazo de versiones, notas o adjuntos incorrectos
-        run: python3 -IB -m unittest discover -s ci -v
+        run: |
+          python3 -IB -m unittest discover -s ci -v
+          node --test canal/test.mjs
       - name: Generar el ZIP y repetir las pruebas desde la copia extraída
         run: |
           python3 -IB tools/crear_paquete.py
