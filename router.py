@@ -154,10 +154,10 @@ def maintenance(run,facts,host,installed):
     if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()
             and not (D/'scope').exists() and not (D/'lan.json').exists()):
         dns_setup=lambda:reenable(facts,run)
-    if w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)=='add':return 'add'
-    if (D/'enabled').is_file() and (D/'current/open').is_file():
-        if w.REGISTRY.has(facts.apps,'adguard'):panel_details()
-        w.note('To reopen the menu, run '+str(OFFLINE),tone='accent')
+    result=w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
+    if result in ('exit','add'):return result
+    if (D/'current/open').is_file():return 'again'
+
 
 @ucg.interactive(brief=True)
 def wizard(installed=False,add=False):
@@ -176,7 +176,9 @@ def wizard(installed=False,add=False):
     adding=facts.existing
     if adding:
         host=local_host(facts)
-        if not add and maintenance(run,facts,host,installed)!='add':return
+        if not add:
+            result=maintenance(run,facts,host,installed)
+            if result!='add':return result
         if installed:
             w.note('Downloading the matching installer from GitHub. You will review the app before installation.')
             return sp.run(['bash',str(D/'current/ui/install.sh'),'--add'],check=True)
@@ -222,6 +224,7 @@ def wizard(installed=False,add=False):
             else:w.ts_summary(info)
         print()
         w.note('Installation complete on the gateway.',tone='green')
+        return 'again'
     finally:
         ucg.generated_password=None
         if (D/'enabled').is_file():
@@ -233,6 +236,17 @@ def installed_paths():
     # persistent parent and follow the current link for the final diagnosis.
     os.chdir(D)
     ucg.GATEWAY=D/'current'
+
+def session(installed,add):
+    while True:
+        release=(D/'current').resolve()
+        result=wizard(installed,add)
+        if result!='again' or not w.continue_menu():return
+        add=False
+        if installed and release!=(D/'current').resolve():
+            return 'reload'
+        w.next_page()
+
 
 def main():
     parser=argparse.ArgumentParser(description='UniFi App Store on the gateway')
@@ -247,11 +261,14 @@ def main():
     warnings.simplefilter('error',getpass.GetPassWarning)
     for sig in (signal.SIGHUP,signal.SIGTERM):
         signal.signal(sig,lambda *args:(_ for _ in ()).throw(KeyboardInterrupt()))
-    w.brand('ON THE GATEWAY',args.installed)
-    with tempfile.TemporaryDirectory(prefix='.unifi-app-',dir='/data') as tmp:
-        tempfile.tempdir=tmp
-        ucg.CACHE=Path(tmp)/'downloads'
-        wizard(args.installed,args.add)
+    with w.screen():
+        w.brand('ON THE GATEWAY',args.installed)
+        with tempfile.TemporaryDirectory(prefix='.unifi-app-',dir='/data') as tmp:
+            tempfile.tempdir=tmp
+            ucg.CACHE=Path(tmp)/'downloads'
+            result=session(args.installed,args.add)
+    if result=='reload':
+        os.execv('/bin/bash',['bash',str(OFFLINE)])
 
 if __name__=='__main__':
     try:main()

@@ -90,13 +90,24 @@ class Selection:
             self.focus = min(self.focus,max(0,len(self.matches())-1))
 
 
+def visual_terminal():
+    return (os.name == 'posix' and sys.stdin.isatty() and sys.stdout.isatty()
+            and os.environ.get('TERM','').startswith(
+                ('xterm','screen','tmux','linux','rxvt','vt100','ansi','alacritty','foot')))
+
+
+reserved_rows = 0
+
+
+def viewport():
+    cols, lines = shutil.get_terminal_size((80,24))
+    return os.terminal_size((cols,max(1,lines-reserved_rows)))
+
+
 @contextmanager
 def keyboard():
     """Keep ISIG, restore the original TTY even on Ctrl+C, EOF or exceptions."""
-    term = os.environ.get('TERM','')
-    if (os.name!='posix' or not sys.stdin.isatty() or not sys.stdout.isatty()
-            or not term.startswith(
-                ('xterm','screen','tmux','linux','rxvt','vt100','ansi','alacritty','foot'))):
+    if not visual_terminal():
         yield None
         return
     try:
@@ -304,7 +315,7 @@ def menu_picker(labels, default, sections, ink):
         error = False
         digits = len(str(len(labels)))
         while True:
-            dims = shutil.get_terminal_size((80, 24))
+            dims = viewport()
             width = max(1, dims.columns - 1)
             if width < 24 or dims.lines < 5:
                 return None
@@ -358,7 +369,7 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
     last = None
     with keyboard() as fd:
         while True:
-            dimensions = shutil.get_terminal_size((80,24))
+            dimensions = viewport()
             rows,size = draw(picker,ink,fd is not None,*dimensions,message)
             message = ''
             # Redraw only the checklist region. No alternate screen, no hidden cursor.
@@ -412,7 +423,7 @@ def network_picker(labels, ink, *, initial=None):
     previous = None
     with keyboard() as fd:
         while True:
-            width, height = shutil.get_terminal_size((80, 24))
+            width, height = viewport()
             size = max(1, height - 7)
             start = max(0, focus - 1) // size * size
             rows = []

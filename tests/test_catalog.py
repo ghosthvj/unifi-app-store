@@ -212,6 +212,27 @@ class Catalog(unittest.TestCase):
             os.close(slave)
             os.close(master)
 
+    def test_header_and_scroll_region_restored_on_interrupt(self):
+        env = dict(TERM='xterm-256color', LINES='24', COLUMNS='80')
+        with patch.dict(os.environ,env,clear=True),patch.object(selector,'visual_terminal',return_value=True),redirect_stdout(Terminal()) as out:
+            with self.assertRaises(KeyboardInterrupt),w.screen():
+                w.brand('PREVIEW',preview=True)
+                self.assertEqual(selector.viewport().lines,20)
+                w.next_page()
+                raise KeyboardInterrupt
+            self.assertEqual(selector.viewport().lines,24)
+            self.assertIn('UniFi App Store',out.getvalue())
+            self.assertIn('\033[5;24r',out.getvalue())
+            self.assertTrue(out.getvalue().endswith('\0337\033[r\0338'))
+
+    def test_status_pages_keep_last_result(self):
+        with patch.object(selector,'reserved_rows',4),patch.object(selector,'viewport',return_value=(80,12)), \
+                patch.object(w,'ask',return_value='') as more,redirect_stdout(io.StringIO()) as out, \
+                patch.object(ucg,'execute',side_effect=lambda *a,status_view:status_view('\n'.join('Row '+str(i) for i in range(24)))):
+            w.wizard_status([])
+            self.assertEqual(more.call_count,2)
+            self.assertIn('Row 23',out.getvalue())
+
     def test_numbered_menus_with_arrows(self):
         import termios
         labels = ['Option '+str(n) for n in range(1,15)]
@@ -380,12 +401,14 @@ class Catalog(unittest.TestCase):
     def test_menu_preview_never_dispatches_even_on_destructive_option(self):
         with patch.object(w,'maintenance') as dispatch,patch.object(ucg,'execute') as execute, \
                 patch.object(w,'session') as ssh,patch.object(ucg,'main') as cli:
-            for index in range(1,11):
-                with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=[str(index)]):
+            for path,label in [(['1'],'Status and diagnostics'),(['2','1'],'AdGuard dashboard access'),
+                               (['3','1'],'Update apps and choose frequency'),(['4','3'],'Uninstall and keep data'),
+                               (['4','5'],'Delete all installed apps and their data'),(['4','6','5'],'Exit')]:
+                with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=path):
                     w.main(['--demo-menu'])
                     self.assertIn('No changes were made',view.getvalue())
-                    self.assertIn('AdGuard dashboard access',view.getvalue())
-                    if index==4:self.assertIn('Option · Uninstall and keep data',view.getvalue())
+                    self.assertIn('Option · '+label,view.getvalue())
+                    self.assertNotIn('Delete',view.getvalue().split('Choose')[0].split('Advanced')[0])
             for action in (dispatch,execute,ssh,cli):action.assert_not_called()
 
     def test_warnings_do_not_look_like_success(self):

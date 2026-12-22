@@ -18,20 +18,22 @@ The manager downloads the matching installer, asks about the new app only and wa
 
 ## Manage installed apps
 
-Menu numbers depend on the installed apps and active features. Choose by label.
+Choose **Status and diagnostics**, **App settings**, **Updates**, **Advanced** or **Exit**. The menu shows only available actions. Use **Back** to leave a submenu. Press Enter after a report to return to the main menu. On compatible terminals the logo stays above the scrolling area.
 
 ![Installed menu with both apps](screenshots/menu.png)
 
 - **Status and diagnostics** reports the installed versions, service state and available checks.
-- **Update apps and choose frequency** lets you check without installing, apply stable app updates now, enable automatic updates every 24 hours or switch to manual mode. App updates can restart services. Major version changes require review.
+- **Updates → Update apps and choose frequency** lets you check without installing, apply stable app updates now, enable automatic updates every 24 hours or switch to manual mode. App updates can restart services. Major version changes require review.
 - **AdGuard Home filters** update separately. Use the update control on the dashboard’s DNS blocklists page. Use the gateway menu to update the AdGuard binary.
-- **Remove DNS rules from port 53** restores the native DNS path for local clients. Re-enable the saved scope with **Enable DNS for configured networks** after verifying it.
+- **App settings → Remove DNS rules from port 53** restores the native DNS path for local clients. Re-enable the saved scope with **App settings → Enable DNS for configured networks** after verifying it.
 
 ## Change DNS networks
 
-Open **Change AdGuard DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Press Enter, check the selection and type `APPLY`. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
+Open **App settings → Change AdGuard DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Press Enter, check the selection and type `APPLY`. This changes port 53 only. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN. Disable Tailscale DNS integration before editing the selection.
 
 ## Remove an app
+
+Open **Advanced**. Back up your settings first.
 
 - **Uninstall and keep data** stops the managed services. Use **Repair** to restore them.
 - **Delete one app and its data** appears when multiple apps are installed. Select one app and type `DELETE`. This removes its active data and disables rollback. Other apps and separate backups remain.
@@ -39,7 +41,7 @@ Open **Change AdGuard DNS networks** on the gateway. Use Space to toggle sources
 
 ## Change dashboard access
 
-Select **AdGuard dashboard access**. Enter `all` to include eligible LANs that UniFi allows, including guest networks. To restrict access, enter a network number, an IPv4 address or `?` to show detected devices. Combine entries with commas, for example `1,E3`. Press Enter to keep existing access. Review the proposed sources before confirming.
+Select **App settings → AdGuard dashboard access**. Enter `all` to include eligible LANs that UniFi allows, including guest networks. To restrict access, enter a network number, an IPv4 address or `?` to show detected devices. Combine entries with commas, for example `1,E3`. Press Enter to keep existing access. Review the proposed sources before confirming.
 
 ![Dashboard access selection using example networks and detected devices](screenshots/access.png)
 
@@ -47,7 +49,7 @@ A whole network includes future clients. Access follows IP addresses, so use DHC
 
 ## Update the manager
 
-Open **Manager updates** in the gateway menu. Manager updates are manual by default.
+Open **Updates → Manager updates** in the gateway menu. Manager updates are manual by default.
 
 ![Manager updates](screenshots/manager-updates.png)
 
@@ -60,6 +62,6 @@ Open **Manager updates** in the gateway menu. Manager updates are manual by defa
 
 No stable release yet? Keep your current version or choose a preview for testing. A major version change needs manual review. A manual rollback pauses automatic manager updates. The app schedule is independent.
 
-**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Update and keep selected apps and data**. Confirm with `UPDATE`. Then use the installed menu.
+**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Updates → Update and keep selected apps and data**. Confirm with `UPDATE`. Then use the installed menu.
 
 Manager updates use the existing apps and settings. Services can restart briefly. Check DNS, the dashboard, Tailscale and Site Manager afterward. UniFi firmware stays unchanged.

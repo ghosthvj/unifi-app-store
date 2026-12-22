@@ -77,6 +77,19 @@ class Native(unittest.TestCase):
           patch.object(ucg,'execute',return_value=before),patch.object(ucg,'main') as cli,patch('builtins.input',side_effect=['2','','no']):
             router.wizard()
             self.assertEqual([x.args[0][-1] for x in cli.call_args_list],['plan'])
+    def test_status_returns_to_main_menu_then_exit(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)), \
+                patch.object(ucg,'execute',return_value=facts()) as query, \
+                patch.object(router.w,'wizard_status') as status, \
+                patch.object(router.w,'continue_menu',return_value=True) as resume, \
+                patch.object(router.w,'choice',side_effect=lambda title,labels: 1 if not status.called else labels.index('Exit')+1):
+            (Path(d)/'current').mkdir()
+            (Path(d)/'current/open').touch()
+            router.session(False,False)
+            resume.assert_called_once()
+            status.assert_called_once()
+            self.assertEqual(query.call_count,2)
+
     def test_no_implicit_update(self):
         before=facts();before.updates=True
         go=Mock()
@@ -88,12 +101,18 @@ class Native(unittest.TestCase):
                 go = Mock()
                 output = io.StringIO()
 
+                def pick(title,labels):
+                    group,action={'UPDATE':('Updates','Update and keep'), 'ROLLBACK':('Advanced','Roll back'),
+                                  'REPAIR':('Advanced','Repair')}[word]
+                    prefix=group if title=='Main menu' else action
+                    return next(i for i,label in enumerate(labels,1) if label.startswith(prefix))
+
                 def cancel(prompt):
                     self.assertIn('To confirm, type ' + word, prompt)
                     self.assertIn('Services may restart', output.getvalue())
                     return 'no'
 
-                with contextlib.redirect_stdout(output), patch.object(router.w, 'choice', return_value=int(key)), \
+                with contextlib.redirect_stdout(output), patch.object(router.w, 'choice', side_effect=pick), \
                      patch('builtins.input', side_effect=cancel):
                     router.w.maintenance([], go, facts(), '10.24.0.1')
                 go.assert_not_called()

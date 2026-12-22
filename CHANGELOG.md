@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.16](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.16) · 2026-12-22
+
+**Simpler menus · Pre-release**
+
+- Group app settings, updates and advanced actions. Show an install shortcut only when another app is available.
+- Return to the main menu after diagnostics and routine actions. Review long reports one page at a time.
+- Keep the logo above scrolling output on supported interactive terminals. Restore normal scrolling on exit.
+
 ## [1.4.15](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.15) · 2026-12-22
 
 **Keyboard navigation · Pre-release**

@@ -107,6 +107,7 @@ class Access(unittest.TestCase):
     def test_menu(self):
         ssh=["ssh","test"]
         def pick(question,labels,**kw):
+            if question=="Main menu":return labels.index("App settings")+1
             return labels.index("AdGuard dashboard access")+1
         for offline in (False,True):
             with patch.object(w,"choice",side_effect=pick), patch.object(w.sp,"check_output",return_value=RAW), \

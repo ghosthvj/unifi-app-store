@@ -4,6 +4,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
+import io
+from contextlib import redirect_stdout
 import panel_access
 import http.client
 import ipaddress as ip
@@ -100,6 +102,34 @@ def detail(label, value, tone='title'):
         print(ink(prefix,'muted')+ink(value,tone))
 
 
+@contextmanager
+def screen():
+    """Keep the first four lines above the scrolling area and restore the shell."""
+    size = shutil.get_terminal_size((80,24))
+    pinned = selector.visual_terminal() and size.lines >= 15 and size.columns >= 44
+    if not pinned or selector.reserved_rows:
+        yield
+        return
+    try:
+        selector.reserved_rows = 4
+        print(f'\033[2J\033[5;{size.lines}r\033[H',end='',flush=True)
+        yield
+    finally:
+        selector.reserved_rows = 0
+        print('\0337\033[r\0338',end='',flush=True)
+
+
+def next_page():
+    if selector.reserved_rows:
+        print('\033[5;1H\033[J',end='',flush=True)
+
+
+def continue_menu():
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    return ask('Press Enter for the main menu or type q to exit').lower() not in ('q','quit')
+
+
 def brand(where, installed=False, *, preview=False):
     print()
     version = 'UniFi App Store · '+ucg.VERSION
@@ -110,8 +140,9 @@ def brand(where, installed=False, *, preview=False):
         print(logo+'  '+ink(version)+' '*(width()-9-len(version)-len(right))+ink(right,'accent'))
         print(ink('  ▀▄▄▄▀','accent')+'  '+ink(platform,'muted'))
     else:
-        pair('  '+version,right,'title')
-        note('OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION,tone='muted')
+        if selector.reserved_rows:pair('  █   █  '+version,'','title')
+        else:pair('  '+version,right,'title')
+        note(('▀▄▄▄▀  ' if selector.reserved_rows else '')+'OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION,tone='muted')
     print(ink('  '+'─'*(width()-2),'rule'))
     if preview:
         note('Local preview. No gateway connection or changes.',tone='muted')
@@ -602,7 +633,23 @@ def display_status(output, *, preparing=False):
 
 def wizard_status(ssh, *, preparing=False):
     print(ink('  Checking installed services…','accent'),flush=True)
-    ucg.execute(ssh,'status',status_view=lambda output:display_status(output,preparing=preparing))
+    def render(output):
+        if preparing or not selector.reserved_rows:
+            return display_status(output,preparing=preparing)
+        with redirect_stdout(io.StringIO()) as capture:
+            display_status(output)
+        next_page()
+        used=0
+        for line in capture.getvalue().splitlines():
+            cols,lines=selector.viewport()
+            count=1+(max(1,len(line))-1)//max(1,cols)
+            if used and used+count>lines-3:
+                if ask('Enter for more or q to stop').lower()=='q':break
+                next_page()
+                used=0
+            print(line)
+            used+=count
+    ucg.execute(ssh,'status',status_view=render)
 
 
 def ts_proposal(facts,host,info,new):
@@ -934,7 +981,7 @@ def choose_addition(facts):
 
 def maintenance_choice(facts,offline,can_activate):
     """Return one menu selection. Rendering it never invokes a service."""
-    print()
+    next_page()
     note('Existing installation of '+REGISTRY.label(facts.apps)+'.',tone='green')
     menu=[('Status and diagnostics','status',''),('Repair after a reboot or update','repair','REPAIR')]
     if not facts.custom:
@@ -962,18 +1009,36 @@ def maintenance_choice(facts,offline,can_activate):
             menu.append(('Delete one app and its data','remove-app',''))
         menu.append(('Delete all installed apps and their data','purge','DELETE'))
     menu.append(('Exit','exit',''))
-    sections = {1:'MANAGER'}
-    for idx,(_,action,_) in enumerate(menu,1):
-        if action in ('dns-off','ts','activate','apps','tsdns','panel-access'):
-            sections[idx]='APPS AND NETWORK'
-            break
-    return menu[choice('What would you like to do?',[m[0] for m in menu],sections=sections)-1]
+    primary = [entry for entry in menu if entry[1] in ('status','add')]
+    groups = [
+        ('App settings', ('panel-access','edit-dns','activate','ts','tsdns','dns-off')),
+        ('Updates', ('apps','manager','update')),
+        ('Advanced', ('repair','rollback','uninstall','remove-app','purge')),
+    ]
+    submenus = {}
+    for title, actions in groups:
+        items = [entry for action in actions for entry in menu if entry[1] == action]
+        if items:
+            submenus[title] = items
+            primary.append((title,'submenu',''))
+    primary.append(menu[-1])
+    while True:
+        picked = primary[choice('Main menu',[item[0] for item in primary])-1]
+        if picked[1] != 'submenu':
+            return picked
+        next_page()
+        items = submenus[picked[0]]
+        index = choice(picked[0],[item[0] for item in items]+['Back'])
+        if index <= len(items):
+            return items[index-1]
+        next_page()
 
 
 def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     label,act,word=maintenance_choice(facts,offline,bool(dns_setup))
-    if act=='exit':return
+    if act=='exit':return 'exit'
     if act=='add':return 'add'
+    next_page()
     if act=='panel-access':return change_panel(ssh,facts)
     if act=='activate':return dns_setup()
     if act=='edit-dns':return dns_setup()
@@ -1049,7 +1114,8 @@ def wizard(host,port,apps,ssh):
     adding=facts.existing
     if adding:
         apps=facts.apps
-        if maintenance(ssh,run,facts,host)!='add':return
+        result=maintenance(ssh,run,facts,host)
+        if result!='add':return 'exit' if result=='exit' else 'again'
         apps=choose_addition(facts)
         if not apps:return
         note('Keeping '+REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
@@ -1135,10 +1201,12 @@ def main(argv=None):
     host,port=endpoint(ask('Gateway IP (optional SSH port, e.g. 192.168.1.1:2222)',suggest()))
     note('An existing installation opens the maintenance menu.')
     with session(host,port) as ssh:
-        wizard(host,port,None,ssh)
+        while wizard(host,port,None,ssh)=='again' and continue_menu():
+            next_page()
 
 if __name__=='__main__':
-    try: main()
+    try:
+        with screen():main()
     except (KeyboardInterrupt,EOFError):
         sys.exit('\nOperation interrupted. If you already confirmed, run the wizard again to check status.')
     except sp.CalledProcessError as e:
