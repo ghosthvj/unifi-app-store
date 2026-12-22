@@ -282,6 +282,8 @@ if __name__ == '__main__':
             serve(*args)
         elif action == 'check':
             prepare(args[0], int(args[1]))
+        elif action == 'validate':
+            validate_live(*read_config()[:2])
         elif action == 'ready':
             wait_ready()
         elif action == 'set':

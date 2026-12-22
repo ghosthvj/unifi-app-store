@@ -217,6 +217,7 @@ def wizard(installed=False,add=False,new=None):
         apps=w.REGISTRY.encode((new,)) if new is not None else w.catalog()
         if apps is None:return
     facts=ucg.execute([],'doctor',(apps,),data=ucg.manager_source())
+    w.show_platform(facts)
     if exists!=facts.existing:raise ValueError('Local state changed. Run diagnostics again.')
     if facts.existing:apps=facts.apps
     def run(*args):

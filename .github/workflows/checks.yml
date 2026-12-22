@@ -52,6 +52,9 @@ jobs:
       - name: Third app · permissions, restart and recovery
         if: "!cancelled() && matrix.python != '3.9'"
         run: python3 -IB ci/local.py
+      - name: Firmware changes · offline service and timer recovery
+        if: "!cancelled() && matrix.python != '3.9'"
+        run: python3 -IB ci/boot.py
 
   mac:
     name: macOS · wizard and menu

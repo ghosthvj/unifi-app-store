@@ -41,8 +41,8 @@ class Compatibility(unittest.TestCase):
             compat.check_binary(binary.read_bytes()[:64], arch, 'helper')
 
     def test_incomplete_or_ambiguous_info(self):
-        for output in (REPORT + REPORT, "", REPORT.replace("arm64", "mips"), REPORT.replace("6.0.19", "6.0.190"),
-                       REPORT.replace("11.1.61", "11.1.610"), REPORT.replace("UCG_BUSY", "OTHER"),
+        for output in (REPORT + REPORT, "", REPORT.replace("arm64", "mips"), REPORT.replace("6.0.19", "6.0.bad"),
+                       REPORT.replace("11.1.61", "unknown"), REPORT.replace("UCG_BUSY", "OTHER"),
                        REPORT.replace("UCG_NETWORK", "MISSING"), REPORT.replace("br0", "../not-a-device")):
             with self.assertRaises(ValueError):
                 compat.Facts.parse(output)

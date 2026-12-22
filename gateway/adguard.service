@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=AdGuard Home (UCG Fiber)
 After=network.target ubnt-dpkg-restore.service
 # @PANEL_WANTS@

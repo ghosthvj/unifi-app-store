@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=Scoped LAN DNS for UCG Fiber
 After=network.target ucgf-adguard.service
 StartLimitIntervalSec=0

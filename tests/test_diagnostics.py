@@ -27,6 +27,7 @@ dpkg-query() {
     if [[ $3 == "$PKG" ]]; then echo "$STATUS $NET";
     elif [[ $3 == unifi ]]; then echo "deinstall ok config-files 10.1.0"; else return 1; fi
 }
+systemctl() { echo "systemd ${SYSTEMD:-252}"; }
 findmnt() { echo "$MOUNT_OPTS"; }
 '''
         fake = dict(CHIP="aarch64", MODEL="UniFi Cloud Gateway Fiber", FW="6.0.19",
@@ -55,8 +56,8 @@ findmnt() { echo "$MOUNT_OPTS"; }
 
     def test_reject_incompatible(self):
         for override in (dict(CHIP="mips"),dict(MODEL="UniFi Switch 8"),dict(PKG="absent"),
-                         dict(FW="6.0.190"),dict(FW="6.0.18"),dict(FW=""),dict(NET="11.1.610"),
-                         dict(NET="11.1.60"),dict(NET="11.1.61-rc1"),dict(STATUS="deinstall ok config-files"),
+                         dict(FW="6.0.x"),dict(SYSTEMD="242"),dict(FW=""),dict(NET="11.1..61"),
+                         dict(NET=""),dict(NET="11.1.61-rc1"),dict(STATUS="deinstall ok config-files"),
                          dict(MOUNT_OPTS="ro"),dict(MOUNT_OPTS="rw,noexec,nosuid")):
             with self.subTest(**override):
                 self.assertNotEqual(self.probe(**override)[0],0)

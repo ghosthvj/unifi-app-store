@@ -570,11 +570,87 @@ def dhcp_records(networks):
     return found
 
 
+def config_binding():
+    """Only reuse a snapshot for the same binary and saved listener settings."""
+    h=hashlib.sha256()
+    pins=(D/'current/SHA256SUMS').read_text().splitlines()
+    pin=[line for line in pins if line.endswith('  AdGuardHome')]
+    require(len(pin)==1,'Unknown AdGuard binary')
+    h.update(pin[0].encode())
+    for name in ('ports.conf','address','extra-lans','allowed-dns','panel.conf'):
+        path=D/name
+        require(not path.is_symlink(),'Unexpected configuration link')
+        h.update(name.encode()+b'\0')
+        h.update(path.read_bytes() if path.exists() else b'absent')
+    return h.hexdigest()
+
+
+def config_valid(path):
+    result=sp.run([str(D/'current/AdGuardHome'),'--check-config','-c',str(path),'-w',str(D/'agh')],
+                  stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=15)
+    return result.returncode==0
+
+
+def write_private(path,data):
+    staging=path.with_name('.save-'+os.urandom(8).hex())
+    try:
+        with staging.open('xb') as f:
+            os.fchmod(f.fileno(),0o600)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(staging,path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def config_snapshot(save):
+    """Restore only provable truncation with the complete original account block."""
+    path=D/'agh/AdGuardHome.yaml'
+    snapshot=D/'validated-adguard.json'
+    require(not path.parent.is_symlink() and path.is_file() and not path.is_symlink()
+            and 0<path.stat().st_size<=16*1024**2,'Check AdGuard settings manually')
+    require(not snapshot.is_symlink(),'Unexpected recovery file')
+    raw=path.read_bytes()
+    binding=config_binding()
+    if save:
+        # Called after a successful DNS and HTTP check. Avoid flash writes
+        # and spawning a second binary when the snapshot has not changed.
+        data=json.dumps(dict(config=raw.decode(),binding=binding,
+                             digest=hashlib.sha256(raw).hexdigest()),ensure_ascii=False).encode()
+        if snapshot.exists() and snapshot.read_bytes()==data:return
+        require(config_valid(path) and path.read_bytes()==raw,'Settings changed or invalid')
+        write_private(snapshot,data)
+        return
+    if config_valid(path):return
+    require(snapshot.is_file(),'No validated AdGuard backup')
+    obj=json.loads(snapshot.read_bytes())
+    require(isinstance(obj,dict) and obj.get('binding')==binding and isinstance(obj.get('config'),str),
+            'Gateway settings differ from backup')
+    old=obj['config'].encode()
+    require(hashlib.sha256(old).hexdigest()==obj.get('digest') and len(raw)<len(old)
+            and old.startswith(raw) and b'\nusers:\n' in raw and b'\nauth_attempts:' in raw,
+            'No safe automatic restore. Review the saved configuration.')
+    candidate=D/('.validated-'+os.urandom(8).hex()+'.yaml')
+    try:
+        write_private(candidate,old)
+        require(config_valid(candidate) and candidate.read_bytes()==old and path.read_bytes()==raw,
+                'Cannot validate saved configuration')
+        write_private(D/'agh/AdGuardHome.incomplete',raw)
+        os.replace(candidate,path)
+        print('Recovered truncated AdGuard settings from the validated copy')
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
 def main(action,*args):
     if action=='dhcp-dns':
         print(json.dumps(dhcp_records(args)))
         return
     os.umask(0o077)
+    if action in ('save-config','restore-config'):
+        config_snapshot(action=='save-config')
+        return
     if action=='quiet-probe':
         migrate_probe(D/'agh/AdGuardHome.yaml')
         return

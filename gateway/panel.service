@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=AdGuard HTTPS on trusted LAN
 After=ucgf-adguard.service
 BindsTo=ucgf-panel.socket

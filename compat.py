@@ -7,6 +7,7 @@ import re
 
 TS = "1.106.6"
 AGH = "v1.0.3"
+# Reference versions for display and the 1.4 updater protocol, never a runtime gate.
 OS_VERSION = "6.0.19"
 NETWORK_VERSION = "11.1.61"
 PRIVATE = tuple(map(ipaddress.ip_network, ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]))
@@ -331,6 +332,9 @@ class Facts:
     manager_updates: bool = False
     manager_auto: bool = False
     saved_only: bool = False
+    os_version: str = ''
+    network_version: str = ''
+    compatibility: str = 'Compatible'
 
     @classmethod
     def parse(cls, output):
@@ -340,8 +344,14 @@ class Facts:
         arch = values("ARCH")
         if len(arch) != 1 or arch[0] not in PLATFORMS:
             raise ValueError("Cannot determine the gateway architecture")
-        if values("OS") != [OS_VERSION] or values("NETWORK") != [NETWORK_VERSION]:
-            raise ValueError("Could not verify both UniFi versions")
+        def software(name):
+            parts=values(name)
+            if len(parts)!=1 or not re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,5}){2}',parts[0]):
+                raise ValueError("Could not verify both UniFi versions")
+            return parts[0]
+        os_version,network_version=software('OS'),software('NETWORK')
+        verified=(values('MODEL') in (['UCGFIBER'],['CLOUDGATEWAYFIBER']) and arch==['arm64']
+                  and (os_version,network_version)==(OS_VERSION,NETWORK_VERSION))
         if values("EXISTS") not in (["0"], ["1"]) or len(values("BUSY")) != 1:
             raise ValueError("Incomplete diagnostics")
         interfaces = {}
@@ -379,7 +389,8 @@ class Facts:
                    values("PYTHON") in ([],["1"]),values("UPDATES")==["1"],
                    values("LEGACY_FILTER")==["1"],values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")),
                    values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"],
-                   values("SAVED_ONLY")==["1"])
+                   values("SAVED_ONLY")==["1"],os_version,network_version,
+                   'Verified' if verified else 'Compatible')
 
     def resolve(self, value, host):
         if value == "auto":

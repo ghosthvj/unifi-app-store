@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=UniFi App Store - @APP@
 After=local-fs.target ubnt-dpkg-restore.service
 StartLimitIntervalSec=60
@@ -10,7 +11,7 @@ Type=exec
 DynamicUser=yes
 LoadCredential=app.py:/data/ucg-fiber/current/local/@APP@.py
 LoadCredential=config.json:/data/ucg-fiber/apps/@APP@.json
-ExecCondition=+/data/ucg-fiber/current/manage startup local
+ExecCondition=+/data/ucg-fiber/current/manage startup local @APP@
 ExecStartPre=/usr/bin/python3 -IB %d/app.py --check %d/config.json
 ExecStart=/usr/bin/python3 -IB %d/app.py %d/config.json
 ExecStartPost=/usr/bin/sleep 1

@@ -1,7 +1,187 @@
 #!/bin/bash
 # ucg-fiber-tools v1
-set -eu
-# Optional UniFi Common recovery. Do not block unrelated on_boot.d scripts.
-if [[ -x /data/ucg-fiber/current/manage && -f /data/ucg-fiber/enabled ]]; then
-    systemd-run --no-block --unit=ucgf-recover /data/ucg-fiber/current/manage repair
+# offline-recovery-v1
+# A second entry point only when UniFi Common was already installed.
+# The normal path is the independent recovery service and timer.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    if [[ -x /data/ucg-fiber/current/manage && -f /data/ucg-fiber/enabled ]]; then
+        systemd-run --no-block --collect --unit=ucgf-boot-check \
+            -p After=ubnt-dpkg-restore.service /data/ucg-fiber/current/manage recover
+    fi
+    exit 0
 fi
+
+# Sourced by the verified manager, holding its exclusive installation lock.
+# Repair only missing definitions. Never overwrite an unexpected file or mask.
+ensure_definition() {
+    local src=$1 name=$2
+    check_unit_files "$name"
+    if [[ -e $UNITS/$name ]]; then
+        cmp -s "$src" "$UNITS/$name" || die "Review changed unit · $name"
+    else
+        place "$src" "$UNITS/$name" 644
+        log "Restored $name"
+        systemctl daemon-reload
+    fi
+}
+
+ensure_running() {
+    local unit=$1
+    if ! systemctl is-enabled --quiet "$unit"; then systemctl --quiet enable "$unit"; fi
+    if ! systemctl is-active --quiet "$unit"; then
+        systemctl start "$unit"
+        systemctl is-active --quiet "$unit" || die "Startup check failed · $unit"
+    fi
+}
+
+recover_timer() {
+    local dir
+    dir=$(mktemp -d "$D/unit.XXXXXXXX")
+    trap 'rm -f -- "$dir/$REC.service" "$dir/$REC.timer"; rmdir "$dir"' EXIT
+    recovery_definitions "$dir"
+    ensure_definition "$dir/$REC.service" "$REC.service"
+    ensure_definition "$dir/$REC.timer" "$REC.timer"
+    if ! systemctl is-enabled --quiet "$REC.service"; then systemctl --quiet enable "$REC.service"; fi
+    ensure_running "$REC.timer"
+    rm -- "$dir/$REC.service" "$dir/$REC.timer"
+    rmdir "$dir"
+    trap - EXIT
+}
+
+recover_adguard() {
+    read_ports "$D/ports.conf"
+    verify_files AdGuardHome adguard.service lan.py
+    check_addresses "$D"
+    # Retain exactly the rendered unit for the selected release and ports.
+    cmp -s <(render_adguard) "$D/adguard.service" || die 'Check saved AdGuard unit'
+    ensure_definition "$D/adguard.service" "$AG"
+    if ! systemctl is-active --quiet "$AG"; then
+        check_ports
+        multi_dns restore-config
+    fi
+    ensure_running "$AG"
+    local i
+    for i in {1..12}; do
+        if dns_check udp && dns_check tcp && [[ $(curl -q -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HTTP_PORT/control/status") == 401 ]]; then
+            multi_dns save-config
+            return
+        fi
+        sleep 1
+    done
+    die 'AdGuard is not ready. Check the native DNS path.'
+}
+
+recover_dashboard() {
+    read_ports "$D/ports.conf"
+    verify_files panel.socket panel.service ucg-helper ui/panel_access.py ui/compat.py
+    systemctl is-active --quiet "$AG"
+    check_addresses "$D"
+    [[ -s $D/tls/cert.pem && -s $D/tls/key.pem ]] || die 'Dashboard certificate missing'
+    # Render from the verified templates without generating new keys or
+    # deriving a wider access policy from a changed network.
+    local dir
+    dir=$(mktemp -d "$D/unit.XXXXXXXX")
+    trap 'rm -f -- "$dir/panel.service" "$dir/panel.socket"; rmdir "$dir"' EXIT
+    panel_setup "$dir"
+    ensure_definition "$dir/panel.socket" "$WEB.socket"
+    ensure_definition "$dir/panel.service" "$WEB.service"
+    rm -- "$dir/panel.service" "$dir/panel.socket"
+    rmdir "$dir"
+    trap - EXIT
+    python3 -EsB "$C/ui/panel_access.py" validate
+    ensure_running "$WEB.socket"
+    if ! systemctl is-active --quiet "$WEB.service"; then systemctl start "$WEB.service"; fi
+    panel_status
+}
+
+recover_filter() {
+    read_ports "$D/ports.conf"
+    verify_files lan.py dns.service
+    ensure_definition "$C/dns.service" "$LAN"
+    # Absence means the operator selected native DNS, even if a paused
+    # selection is available. Never infer new networks here.
+    [[ -f $D/lan.json || -f $D/scope ]] || return 0
+    [[ ! -e $D/scope ]] || die 'Review legacy DNS networks'
+    systemctl is-active --quiet "$AG"
+    need iptables
+    ensure_running "$LAN"
+    # The watcher checks the native chain and interfaces on every pass.
+    # It owns cleanup as well as retry when the firewall changes.
+    wait_rules
+}
+
+recover_tailscale() {
+    verify_files tailscale tailscaled tailscale.service ts_options.py
+    check_ts_conflict
+    [[ -d $D/ts && ! -L $D/ts && -s $D/ts/tailscaled.state && ! -L $D/ts/tailscaled.state ]] ||
+        die 'Missing Tailscale state. Review the saved identity.'
+    ensure_definition "$C/tailscale.service" "$TS"
+    ensure_running "$TS"
+    # No login, re-enrollment, DNS change or resume on behalf of the user.
+    python3 -IB "$C/ts_options.py" validate
+}
+
+recover_local() {
+    local key=$1
+    verify_files "local/$key.py" "local/$key.service"
+    [[ -s $D/apps/$key.json && ! -L $D/apps/$key.json ]] || die 'Missing app settings'
+    ensure_definition "$C/local/$key.service" "ucgf-app-$key.service"
+    ensure_running "ucgf-app-$key.service"
+}
+
+recover_updates() {
+    verify_files updates.py updates.service ui/compat.py
+    ensure_definition "$C/updates.service" "$UPD"
+    ensure_running "$UPD"
+}
+
+# Do not call a function via "if function" or "function || ...": that
+# disables errexit throughout nested Bash functions. Isolate each app.
+recover_one() {
+    local label=$1 rc
+    shift
+    set +e
+    ( set -e; "$@" )
+    rc=$?
+    set -e
+    if (( rc )); then
+        log "Recovery needs attention · $label"
+        failed+=("$label")
+    fi
+}
+
+recover() {
+    local key summary report=/run/ucgf-recovery.status
+    local -a failed=()
+    [[ ! -e $D/site-dns && ! -e $D/tsdns.json ]] || die 'Manual review required for custom DNS'
+    if [[ -e $D/pending || -L $D/pending ]]; then
+        [[ -d $D/pending && ! -L $D/pending ]] || die 'Invalid interrupted operation'
+        check_units
+        verify_release "$C"
+        if has_ag; then read_ports "$D/ports.conf"; fi
+        if [[ -s $D/pending/previous && ! -L $D/pending/previous ]]; then
+            log 'Recovering interrupted update'
+            restore_previous "$D/pending"
+            return
+        fi
+        if [[ -f $D/pending/addition ]]; then undo_addition
+        elif [[ -f $D/pending/removal ]]; then finish_removal
+        else die 'Unrecognized operation. Use Repair.'; fi
+    fi
+    recover_one 'startup timer' recover_timer
+    if has_ts; then recover_one Tailscale recover_tailscale; fi
+    if has_ag; then
+        recover_one AdGuard recover_adguard
+        recover_one DNS recover_filter
+        if [[ -f $D/panel.conf ]]; then recover_one HTTPS recover_dashboard; fi
+    fi
+    for key in "${EXTRAS[@]}"; do recover_one "$key" recover_local "$key"; done
+    if [[ -f $D/autoupdate || -f $D/manager-auto ]]; then recover_one updates recover_updates; fi
+    summary="Offline recovery · services checked"
+    if (( ${#failed[@]} )); then summary="Check recovery · ${failed[*]}"; fi
+    log "$summary"
+    printf '· %s\n' "$summary" > "$report.tmp"
+    mv -fT "$report.tmp" "$report"
+    connectivity
+    (( ${#failed[@]} == 0 ))
+}

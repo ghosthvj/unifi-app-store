@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=Tailscale userspace (UCG Fiber)
 After=network.target ubnt-dpkg-restore.service
 StartLimitIntervalSec=0

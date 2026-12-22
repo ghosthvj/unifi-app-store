@@ -1,5 +1,6 @@
 # ucg-fiber-tools v1
 [Unit]
+RequiresMountsFor=/data/ucg-fiber
 Description=UniFi App Store daily updates
 After=network-online.target ubnt-dpkg-restore.service
 ConditionPathExists=/data/ucg-fiber/enabled

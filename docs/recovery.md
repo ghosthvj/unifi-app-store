@@ -10,6 +10,16 @@ UniFi keeps its resolver on port 53. When filtering is enabled, the supervisor r
 
 Fallback takes time. Queries can fail during the transition and may be unfiltered afterward. UniFi needs its own working upstream. A blocked upstream or a broken external resolver can still cause failures even when a local health check passes. To force the native path, use **AdGuard Home → Remove DNS rules from port 53** and verify a normal lookup from a client.
 
+## After a restart or firmware upgrade
+
+The gateway starts selected apps from `/data/ucg-fiber`. The independent `ucgf-recovery.service` checks the installation on boot. A timer retries after 90 seconds of uptime and every five minutes. Local repair uses the saved files even without internet. Internet access is still needed for external DNS, Tailscale connectivity and software downloads.
+
+Recovery checks the installed software, local file hashes and service definitions. It recreates missing managed units, respects paused DNS and checks each app separately. A conflicting unit, changed LAN, missing identity or unsafe configuration needs review. The manager keeps a private validated AdGuard snapshot and can repair a truncated, invalid file when its surviving prefix includes the same accounts and the listener settings still match. It keeps the incomplete file for inspection.
+
+**Check Status and diagnostics** after an upgrade. Test a normal lookup and the blocking check from a selected client, then open the HTTPS dashboard and Site Manager. Check the Tailscale account separately if installed.
+
+**If every startup entry is erased**, the gateway cannot launch recovery by itself. Use the local menu below. If the persistent data is lost, restore an external backup. Keep backups private.
+
 ## Restore an installation
 
 Open `/data/ucg-fiber/current/open` locally. If unavailable, repeat the [quick start](../README.md#quick-start) from a compatible release.
@@ -22,7 +32,7 @@ Open `/data/ucg-fiber/current/open` locally. If unavailable, repeat the [quick s
 | Dashboard unavailable | Check its current IP, port, authorized sources and certificate. Confirm the client IP still matches its reservation. |
 | DNS is healthy again | Verify the upstream and the `dns-healthcheck.test` rule. Choose **AdGuard Home → Enable DNS for configured networks**, review the sources and select **Enable**. |
 | After a reboot | Check services, DNS, dashboard access, Tailscale and Site Manager. Use Repair if startup units are missing on a supported version. |
-| After a firmware change | Recheck the OS and Network versions. Firmware can remove startup units. Stop on incompatible versions and restore native DNS until support is available. |
+| After a firmware change | Review the detected capabilities. Keep native DNS if the gateway cannot safely apply the original filtering policy. |
 
 ## Roll back or uninstall
 

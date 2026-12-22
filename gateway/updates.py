@@ -20,7 +20,7 @@ D=Path('/data/ucg-fiber')
 C=D/'current'
 RETIRED_FILES={'tsdns.py','tsdns.service'}
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
-from compat import PLATFORMS,check_binary,REGISTRY,OS_VERSION,NETWORK_VERSION
+from compat import PLATFORMS,check_binary,REGISTRY
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
@@ -244,7 +244,7 @@ def menu_only(installed,target):
     a,b=(re.match(prefix,v) for v in (before,after))
     if not a or not b:return False
     previous,candidate=version(a[1]),version(b[1])
-    if previous[:2]!=(1,4) or candidate[:2]!=(1,4) or candidate<previous:return False
+    if previous[:2] not in ((1,4),(1,5)) or candidate[:2]!=previous[:2] or candidate<previous:return False
     if old!=new or new & RETIRED_FILES:return False
     management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
                 'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
@@ -434,10 +434,8 @@ def stage_manager(current,archive,number,target):
 
         require(f'VERSION = "{number}"' in read('ucg.py').decode().splitlines() and
                 'version='+number in read('install.sh').decode().splitlines(),'Manager version mismatch')
-        compatibility=read('compat.py').decode().splitlines()
-        require(f'OS_VERSION = "{OS_VERSION}"' in compatibility and
-                f'NETWORK_VERSION = "{NETWORK_VERSION}"' in compatibility,
-                'This release needs different UniFi software. Use the compatibility guide.')
+        # The candidate manager checks the actual gateway before deployment.
+        read('compat.py')
         for name in files:
             dest=target/name
             dest.parent.mkdir(parents=True,exist_ok=True)

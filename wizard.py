@@ -171,7 +171,7 @@ def brand(where, installed=False, *, preview=False):
     print()
     version = 'UniFi App Store · '+ucg.VERSION
     right = 'LOCAL MENU' if installed else where
-    platform = 'UniFi OS '+OS_VERSION+'   /   Network '+NETWORK_VERSION
+    platform = ('UniFi OS '+OS_VERSION+'   /   Network '+NETWORK_VERSION if preview else 'Gateway compatibility check')
     if width() >= 9 + max(len(platform),len(version)+len(right)+2):
         logo = ink('  █   █','accent')
         print(logo+'  '+ink(version)+' '*(width()-9-len(version)-len(right))+ink(right,'accent'))
@@ -179,7 +179,7 @@ def brand(where, installed=False, *, preview=False):
     else:
         if selector.reserved_rows:pair('  █   █  '+version,'','title')
         else:pair('  '+version,right,'title')
-        note(('▀▄▄▄▀  ' if selector.reserved_rows else '')+'OS '+OS_VERSION+'  /  Network '+NETWORK_VERSION,tone='muted')
+        note(('▀▄▄▄▀  ' if selector.reserved_rows else '')+platform,tone='muted')
     print(ink('  '+'─'*(width()-2),'rule'))
     if preview:
         note('Local preview. No gateway connection or changes.',tone='muted')
@@ -187,6 +187,15 @@ def brand(where, installed=False, *, preview=False):
         note('Use the arrows to move and Enter to select.',tone='muted')
     else:
         note('Back up UniFi first. Console changes may affect your warranty.',tone='gold')
+
+
+def show_platform(facts):
+    if not getattr(facts,'os_version',''):return
+    label=f'UniFi OS {facts.os_version}  /  Network {facts.network_version}  ·  {facts.compatibility}'
+    if selector.reserved_rows:
+        print('\0337\033[3;10H\033[K'+ink(selector.fit(label,width()-9),'muted')+'\0338',end='',flush=True)
+    else:
+        note(label,tone='muted')
 
 
 def option(i, label, active=False, digits=1):
@@ -1541,6 +1550,7 @@ def wizard(host,port,apps,ssh):
         if args==('status',):return wizard_status(ssh)
         return ucg.main(['--host',host,'--ssh-port',port,'--apps',apps or 'adguard',*args],connection=ssh)
     facts=run('doctor')
+    show_platform(facts)
     adding=facts.existing
     if adding:
         apps=facts.apps

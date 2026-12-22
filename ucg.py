@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.29"
+VERSION = "1.5.0"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -466,7 +466,7 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
                 continue
             elif (line in ("· Existing installation. Use status, update or repair.",
                            "· Additional recovery available with UniFi Common",
-                           "· After a firmware update, check status before restoring services")
+                           "· Offline recovery · checks installed services after startup")
                   or re.fullmatch(r"· .+ · Linux \w+ · UniFi OS [0-9.]+ · Network [0-9.]+",line)):
                 report(('platform',line),line,force=failed)
             elif re.fullmatch(r"· Available space · \d+ MiB in /data and \d+ MiB RAM",line):
@@ -476,8 +476,9 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
             else:
                 print(line)
         if proc.returncode:
-            raise ValueError("Diagnostics stopped. No files uploaded")
+            raise ValueError("Unsupported or incomplete gateway checks. No files uploaded")
         facts = Facts.parse(output)
+        report('compatibility','Gateway ·',facts.compatibility)
         if facts.link:
             report('site',"Site Manager · TCP 8883 connection", "detected" if facts.link[0]=='yes' else "unconfirmed",
                   "· HTTPS", "OK" if facts.link[1]=='yes' else "unconfirmed")
@@ -517,7 +518,7 @@ sha256sum --quiet -c SHA256SUMS
 
 
 def main(argv=None, connection=None):
-    p = argparse.ArgumentParser(description="Tailscale and AdGuard Home for gateways running UniFi OS 6.0.19 and Network 11.1.61")
+    p = argparse.ArgumentParser(description="Tailscale and AdGuard Home for supported UniFi gateways with local Network")
     p.add_argument("--host", default="192.168.1.1", help="private LAN IP of the gateway (default 192.168.1.1)")
     p.add_argument("--ssh-port", type=int, default=22, help="console SSH port")
     p.add_argument("--identity", type=Path, help="local private key for SSH")

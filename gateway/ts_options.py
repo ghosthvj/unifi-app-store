@@ -207,7 +207,12 @@ def change(action,*args):
 
 if __name__=='__main__':
     try:
-        if sys.argv[1:]==['report']:report()
+        if sys.argv[1:]==['validate']:
+            current=info()
+            require(current['protected'],'Check node protections')
+            connected(checked_networks(current['subnets']))
+            print('Tailscale · '+current['state'])
+        elif sys.argv[1:]==['report']:report()
         else:change(*sys.argv[1:])
     except (ValueError,OSError,sp.SubprocessError,KeyError,TypeError,AttributeError) as exc:
         sys.exit('Tailscale · '+(str(exc) if isinstance(exc,ValueError) and not isinstance(exc,json.JSONDecodeError)

@@ -15,6 +15,7 @@ SIG='# ucg-fiber-tools v1'
 TEST=0
 WEB=ucgf-panel
 UPD=ucgf-updates.service
+REC=ucgf-recovery
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "· $*"; }
 need() { local i; for i; do command -v "$i" >/dev/null || die "Missing $i"; done; }
@@ -121,8 +122,8 @@ check_addresses() {
 platform() {
     [[ $EUID = 0 && $(uname -s) = Linux ]] || die 'Root access on a Linux gateway required'
     need bash ss curl systemctl systemd-run timeout od sha256sum tar awk ip flock grep sed df dd tr install cmp findmnt dpkg-query ubnt-device-info
-    [[ -d /data && -d /run/systemd/system ]] || die 'Missing /data or systemd'
-    local model version net='' pkg info prefix arch options
+    [[ -d /data && -d /run/systemd/system ]] || die 'Unsupported · missing /data or systemd'
+    local model version version_id net='' pkg info prefix arch options
     arch=$(uname -m)
     case "$arch" in
         aarch64|arm64) ARCH=arm64 ;;
@@ -136,27 +137,47 @@ platform() {
     prefix=${prefix#UNIFI}
     case "$prefix" in
         CLOUDGATEWAY*|DREAMMACHINE*|DREAMROUTER*|DREAMWALL*|ENTERPRISEFORTRESSGATEWAY*|FORTRESSGATEWAY*|GATEWAY*|EXPRESS|EXPRESS7|UCG*|UDM*|UDR*|UDW*|UXG*|UX|UX7|EFG) ;;
-        *) die "Unrecognized UniFi gateway model ($model)" ;;
+        *) die "Unsupported · unrecognized UniFi gateway model ($model)" ;;
     esac
-    [[ $version =~ ^6\.0\.19([.-][0-9]+)?$ ]] || die "UniFi OS $version. This installer requires 6.0.19"
+    # Report the installed versions. Compatibility is determined by capabilities.
+    local release='^([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})([.-][0-9]{1,12})*$'
+    [[ $version =~ $release ]] || die 'Unsupported · cannot identify UniFi OS'
+    UOS=${BASH_REMATCH[1]}
+    MODEL_ID=$prefix
     for pkg in unifi-native unifi unifi-network; do
         info=$(dpkg-query -W -f='${Status} ${Version}\n' "$pkg" 2>/dev/null || true)
         [[ $info == "install ok installed "* || $info == "hold ok installed "* ]] || continue
         info=${info#* installed }
-        if [[ ! $info =~ ^([0-9]+:)?11\.1\.61([.-][0-9]+)*$ ]]; then
-            die "Network $info in $pkg. Version 11.1.61 required"
-        fi
-        net=11.1.61
+        if [[ $info =~ ^[0-9]+: ]]; then info=${info#*:}; fi
+        [[ $info =~ $release ]] || die "Unsupported · cannot identify Network in $pkg"
+        version_id=${BASH_REMATCH[1]}
+        [[ -z $net || $net == "$version_id" ]] || die 'Unsupported · conflicting Network packages'
+        net=$version_id
     done
-    [[ -n $net ]] || die 'Could not verify local UniFi Network installation'
+    [[ -n $net ]] || die 'Unsupported · cannot verify a local Network installation'
+    NETWORK=$net
+    need python3 stat readlink mktemp
+    python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9) or sys.byteorder!="little")' ||
+        die 'Unsupported · little-endian Linux with Python 3.9 or later required'
+    local systemd_version
+    systemd_version=$(systemctl --version | awk 'NR==1 {print $2}')
+    [[ $systemd_version =~ ^[0-9]+$ && $systemd_version -ge 243 ]] ||
+        die 'Unsupported · systemd with ExecCondition support required'
     options=$(findmnt -no OPTIONS -T /data)
-    [[ ${1:-} == boot || ( -w /data && ,$options, != *,noexec,* && ,$options, != *,ro,* ) ]] || die '/data must allow writes and execution'
-    log "$model · Linux $ARCH · UniFi OS $version · Network $net"
+    # Sandboxed startup checks can see read-only mounts under ProtectSystem.
+    [[ -n $options && ,$options, != *,noexec,* && ( ${1:-} == boot || ( -w /data && ,$options, != *,ro,* ) ) ]] || die '/data must allow writes and execution'
+    log "$model · Linux $ARCH · UniFi OS $UOS · Network $NETWORK"
 }
 check_units() {
-    local name fragment overrides path
     if [[ -e $D || -L $D ]]; then marked || die "Existing $D belongs to another installation"; fi
-    for name in "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD" "${EXTRA_UNITS[@]}"; do
+    check_unit_files "$AG" "$TS" "$LAN" "$WEB.service" "$WEB.socket" "$UPD" "$REC.service" "$REC.timer" "${EXTRA_UNITS[@]}"
+    if [[ -e $HOOK || -L $HOOK ]]; then
+        if ! marked || ! owned "$HOOK"; then die "Unmanaged file · $HOOK"; fi
+    fi
+}
+check_unit_files() {
+    local name fragment overrides path
+    for name in "$@"; do
         path=$UNITS/$name
         if [[ -e $path || -L $path ]]; then
             if ! marked || ! owned "$path"; then die "Unmanaged file · $path"; fi
@@ -166,13 +187,22 @@ check_units() {
         [[ -z $fragment || $fragment == "$path" ]] || die "Another unit named $name exists at $fragment"
         [[ -z $overrides ]] || die "External overrides detected for $name"
     done
-    if [[ -e $HOOK || -L $HOOK ]]; then
-        if ! marked || ! owned "$HOOK"; then die "Unmanaged file · $HOOK"; fi
+}
+check_ts_conflict() {
+    local own pid
+    if systemctl is-active --quiet tailscaled.service || [[ -S /run/tailscale/tailscaled.sock ]]; then
+        die 'Another Tailscale installation detected on this gateway'
+    fi
+    own=$(systemctl show -p MainPID --value "$TS" 2>/dev/null || true)
+    if command -v pgrep >/dev/null; then
+        while read -r pid; do
+            [[ -z $pid || $pid == "$own" ]] || die 'Another tailscaled process is running'
+        done < <(pgrep -x tailscaled || true)
     fi
 }
 preflight() {
     platform
-    local free ram own pid systemd_version
+    local free ram systemd_version
     if (( ${#EXTRAS[@]} )); then
         systemd_version=$(systemctl --version | awk 'NR==1 {print $2}')
         [[ $systemd_version =~ ^[0-9]+$ && $systemd_version -ge 247 ]] || die 'Local apps require systemd 247 or later'
@@ -188,20 +218,12 @@ preflight() {
     fi
     check_units
     if has_ts; then
-    if systemctl is-active --quiet tailscaled.service || [[ -S /run/tailscale/tailscaled.sock ]]; then
-        die 'Another Tailscale installation detected on this gateway'
-    fi
-    own=$(systemctl show -p MainPID --value "$TS" 2>/dev/null || true)
-    if command -v pgrep >/dev/null; then
-        while read -r pid; do
-            [[ -z $pid || $pid == "$own" ]] || die 'Another tailscaled process is running'
-        done < <(pgrep -x tailscaled || true)
-    fi
+        check_ts_conflict
     fi
     if [[ -d /data/on_boot.d ]] && systemctl is-enabled --quiet udm-boot.service 2>/dev/null; then
         log 'Additional recovery available with UniFi Common'
     else
-        log 'After a firmware update, check status before restoring services'
+        log 'Offline recovery · checks installed services after startup'
     fi
 }
 doctor() {
@@ -234,7 +256,7 @@ doctor() {
     connectivity
     if marked; then log 'Existing installation. Use status, update or repair.'; fi
     used=$(busy)
-    printf 'UCG_ARCH=%s\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\nUCG_EXISTS=%s\nUCG_BUSY=%s\n' "$ARCH" "$exists" "$used"
+    printf 'UCG_ARCH=%s\nUCG_MODEL=%s\nUCG_OS=%s\nUCG_NETWORK=%s\nUCG_EXISTS=%s\nUCG_BUSY=%s\n' "$ARCH" "$MODEL_ID" "$UOS" "$NETWORK" "$exists" "$used"
     panel_networks
     if has_ag || [[ $exists == 1 ]]; then
         ip -4 neigh show 2>/dev/null | awk '$2=="dev" && $4=="lladdr" && $NF~/^(REACHABLE|STALE|DELAY|PROBE|PERMANENT)$/ {print "UCG_PANEL_CLIENT="$3" "$1}' || true
@@ -351,6 +373,10 @@ connectivity() {
 show() {
     marked || die 'Not installed'
     cat "$C/versions"
+    if systemctl is-enabled --quiet "$REC.service" && systemctl is-active --quiet "$REC.timer"; then
+        log 'Offline recovery · enabled'
+    else log 'Check offline recovery · use Repair'; fi
+    if [[ -f /run/ucgf-recovery.status ]]; then cat /run/ucgf-recovery.status; fi
     if has_ag; then
     if [[ -f $D/panel.conf ]]; then panel_status; fi
     log "DNS $DNS_PORT · internal HTTP $HTTP_PORT"
@@ -537,7 +563,7 @@ panel_status() {
     openssl x509 -in "$D/tls/cert.pem" -noout -checkend 2592000 >/dev/null || log 'HTTPS certificate expires in less than 30 days'
 }
 panel_setup() {
-    local addr allowed dev gateway ext device
+    local addr allowed dev gateway ext device output=${1:-$D/tls}
     need openssl
     read -r addr allowed <"$D/panel.conf"
     gateway=${addr%/*}
@@ -555,11 +581,11 @@ panel_setup() {
     fi
     for ext in service socket; do
         sed -e "s|@DEVICEUNIT@|${device//\\/\\\\}|g" -e "s|@HTTP@|$HTTP_PORT|g" -e "s|@HTTPS@|$PANEL_PORT|g" -e "s|@ADDR@|$gateway|g" -e "s|@DEV@|$dev|g" -e "s|@SOURCE@|$allowed|g" \
-            "$C/panel.$ext" > "$D/tls/panel.$ext"
+            "$C/panel.$ext" > "$output/panel.$ext"
         if [[ $ext == service && $TEST = 1 ]]; then
             sed -i -e '/^ExecStartPre=.*panel_access.py/d' -e "s|^ExecStart=.*panel_access.py serve .*|ExecStart=$C/ucg-helper panel $gateway:$PANEL_PORT $allowed $D/tls/cert.pem $D/tls/key.pem|" "$D/tls/panel.$ext"
         fi
-        place "$D/tls/panel.$ext" "$UNITS/$WEB.$ext" 644
+        if [[ -z ${1:-} ]]; then place "$output/panel.$ext" "$UNITS/$WEB.$ext" 644; fi
     done
 }
 place() {
@@ -587,6 +613,137 @@ render_adguard() {
     sed -e "s|127.0.0.1:13000|127.0.0.1:$HTTP_PORT|g" \
         -e "s|# @PANEL_WANTS@|$panel_wants|" "$C/adguard.service"
 }
+# The unit files are regular copies in /etc so systemd can read them before
+# the gateway mounts /data. The timer is independent of online app updates.
+recovery_definitions() {
+    cat > "$1/$REC.service" <<UNIT
+$SIG
+[Unit]
+Description=UniFi App Store offline recovery
+RequiresMountsFor=$D
+After=network.target ubnt-dpkg-restore.service $AG $TS
+ConditionPathExists=$D/enabled
+
+[Service]
+Type=exec
+ExecStart=$C/manage recover
+UMask=0077
+Nice=10
+RuntimeMaxSec=240
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat > "$1/$REC.timer" <<UNIT
+$SIG
+[Unit]
+Description=Retry UniFi App Store recovery after late mounts and upgrades
+
+[Timer]
+OnBootSec=90s
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=15s
+Unit=$REC.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+}
+
+remove_recovery() {
+    local unit
+    for unit in "$REC.timer" "$REC.service"; do
+        if owned "$UNITS/$unit"; then
+            # A rollback may be running inside the recovery service itself.
+            if [[ $unit == "$REC.timer" ]]; then systemctl --quiet disable --now "$unit"
+            else systemctl --quiet disable "$unit"; fi
+            rm -- "$UNITS/$unit"
+        fi
+    done
+}
+
+install_recovery() {
+    local dir unit
+    if ! grep -Fxq '# offline-recovery-v1' "$C/on-boot"; then
+        if owned "$HOOK"; then place "$C/on-boot" "$HOOK" 700; fi
+        remove_recovery
+        return
+    fi
+    dir=$(mktemp -d "$D/unit.XXXXXXXX")
+    recovery_definitions "$dir"
+    for unit in "$REC.service" "$REC.timer"; do
+        place "$dir/$unit" "$UNITS/$unit" 644
+        rm -- "$dir/$unit"
+    done
+    rmdir "$dir"
+    if [[ -d /data/on_boot.d && ! -L /data/on_boot.d ]] && systemctl is-enabled --quiet udm-boot.service 2>/dev/null; then
+        place "$C/on-boot" "$HOOK" 700
+    fi
+}
+
+enable_recovery() {
+    if owned "$UNITS/$REC.service" && owned "$UNITS/$REC.timer"; then
+        systemctl --quiet enable "$REC.service"
+        systemctl --quiet enable --now "$REC.timer"
+    fi
+}
+
+# Check only the relevant payload so a damaged app cannot disable its peers.
+verify_files() {
+    local file pin
+    [[ -f $C/SHA256SUMS && ! -L $C/SHA256SUMS ]] || die 'Missing local checksums'
+    for file in "$@"; do
+        [[ -f $C/$file && ! -L $C/$file ]] || die "Missing local file · $file"
+        pin=$(awk -v path="$file" '$2==path {print $1}' "$C/SHA256SUMS")
+        [[ $pin =~ ^[0-9a-f]{64}$ ]] && (cd "$C"; printf '%s  %s\n' "$pin" "$file" | sha256sum --quiet -c -) ||
+            die "Local file changed · $file"
+    done
+}
+
+boot_base() {
+    marked && [[ -f $D/enabled && ! -L $D/enabled && -L $C ]] || die 'No active installation'
+    local release
+    release=$(readlink "$C")
+    [[ $release =~ ^rel\.[a-zA-Z0-9]+$ && ! -L $D/$release && $(stat -c '%u:%a' "$D") == 0:700 ]] ||
+        die 'Invalid installation directory'
+    platform boot
+    verify_files manage components architecture
+    [[ $(cat "$C/architecture") == "$ARCH" ]] || die 'The gateway architecture has changed'
+}
+
+startup_check() {
+    boot_base
+    case "$1" in
+        adguard)
+            has_ag || die 'AdGuard is not selected'
+            verify_files AdGuardHome adguard.service
+            [[ -s $D/agh/AdGuardHome.yaml && ! -L $D/agh/AdGuardHome.yaml ]] || die 'Check AdGuard settings first'
+            "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh" >/dev/null 2>&1 ||
+                die 'AdGuard configuration failed validation'
+            ;;
+        dns)
+            has_ag || die 'No DNS application'
+            need iptables
+            verify_files lan.py dns.service
+            if [[ -f $D/scope ]]; then die 'Review legacy DNS networks before enabling redirection'; fi
+            ;;
+        tailscale)
+            has_ts || die 'Tailscale is not selected'
+            verify_files tailscale tailscaled tailscale.service ts_options.py
+            check_ts_conflict
+            ;;
+        updates)
+            verify_files updates.py updates.service ui/compat.py
+            ;;
+        local)
+            [[ " ${EXTRAS[*]} " == *" $2 "* ]] || die 'Local app is not selected'
+            verify_files "local/$2.py" "local/$2.service"
+            ;;
+        *) die 'Unknown startup target' ;;
+    esac
+}
+
 restore_units() {
     marked || die 'Not installed'
     selected_units
@@ -604,9 +761,7 @@ restore_units() {
         if [[ -e $D/panel.conf ]]; then panel_setup; fi
         if [[ $TEST = 0 ]]; then place "$C/dns.service" "$UNITS/$LAN" 644; fi
     fi
-    if [[ $TEST = 0 && -d /data/on_boot.d && ! -L /data/on_boot.d ]] && systemctl is-enabled --quiet udm-boot.service 2>/dev/null; then
-        place "$C/on-boot" "$HOOK" 700
-    fi
+    if [[ $TEST = 0 ]]; then install_recovery; fi
     systemctl daemon-reload
     if [[ $TEST = 1 ]]; then
         systemctl start "$AG" "$TS"
@@ -614,6 +769,7 @@ restore_units() {
         panel_status
         return
     fi
+    enable_recovery
     systemctl --quiet enable --now "${ACTIVE[@]}"
     if has_ag && [[ -f $D/panel.conf ]]; then
         # Older releases enabled this socket via multi-user.target. A bridge
@@ -648,6 +804,7 @@ remove_units() {
             rm -f "$UNITS/$name"
         fi
     done
+    if [[ $TEST = 0 ]]; then remove_recovery; rm -f /run/ucgf-recovery.status; fi
     if [[ $TEST = 0 ]] && owned "$HOOK"; then rm -f "$HOOK"; fi
     systemctl daemon-reload
 }
@@ -859,7 +1016,10 @@ add_application() {
     if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
     # APPS still describes only the addition. Leave the first app running.
     restore_units
-    if has_ag; then wait_lists; fi
+    if has_ag; then
+        wait_lists
+        multi_dns save-config || log 'Check the AdGuard recovery snapshot'
+    fi
     load_apps "$C"
     if has_ag; then read_ports "$D/ports.conf"; fi
     check
@@ -1055,6 +1215,9 @@ deploy() {
         rmdir "$snapshot"
     fi
     trap - EXIT
+    if [[ $TEST = 0 ]] && has_ag; then
+        multi_dns save-config || log 'Check the AdGuard recovery snapshot'
+    fi
     log 'Installation verified'
     # Keep one working fallback. Only delete releases created by this tool.
     for rel in "$D"/rel.*; do
@@ -1117,7 +1280,7 @@ finish_removal() {
     if has_ag; then read_ports "$D/ports.conf"; fi
     check
     rm -f -- "$D/previous"
-    if [[ $app == adguard ]]; then rm -f -- "$D/before.yaml"; fi
+    if [[ $app == adguard ]]; then rm -f -- "$D/before.yaml" "$D/validated-adguard.json"; fi
     for path in "${NEW_FILES[@]}"; do
         if [[ -e $D/$path || -L $D/$path ]]; then rm -r -- "${D:?}/${path:?}"; fi
     done
@@ -1162,12 +1325,13 @@ uninstall() {
 case "${1:-}" in
     trial|exercise|install|add|update|trial-worker) load_apps "$PWD" ;;
     doctor) APPS=${2:-both}; parse_apps ;;
+    recover|startup) if marked; then load_apps "$C"; fi ;;
     ts-policy|isolated-net|isolated-check) load_apps "${0%/*}" ;;
     *) if marked; then load_apps "$C"; if has_ag; then read_ports "$D/ports.conf"; fi; fi ;;
 esac
 if [[ -f $D/pending/addition || -f $D/pending/removal ]]; then
     case "${1:-}" in
-        repair|status|doctor|connectivity|lan-records|panel-inventory|startup|check-lan|watch|clear|ts-policy|updates-watch) ;;
+        recover|repair|status|doctor|connectivity|lan-records|panel-inventory|startup|check-lan|watch|clear|ts-policy|updates-watch) ;;
         *) die 'App change interrupted. Choose Repair first.' ;;
     esac
 fi
@@ -1196,7 +1360,7 @@ case "${1:-}" in
     lan-records) lan_records ;;
     panel-inventory)
         platform boot
-        printf 'UCG_ARCH=%s\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\nUCG_EXISTS=1\nUCG_BUSY=\n' "$ARCH"
+        printf 'UCG_ARCH=%s\nUCG_MODEL=%s\nUCG_OS=%s\nUCG_NETWORK=%s\nUCG_EXISTS=1\nUCG_BUSY=\n' "$ARCH" "$MODEL_ID" "$UOS" "$NETWORK"
         panel_networks ;;
     panel-set)
         lock; platform; check_units
@@ -1206,9 +1370,14 @@ case "${1:-}" in
         systemctl is-active --quiet "$AG" && systemctl is-active --quiet "$WEB.socket" || die "The dashboard requires AdGuard to be running"
         python3 -EsB "$C/ui/panel_access.py" set "${2:-}" "${3:-}"
         panel_status ;;
-    startup)
-        platform boot
-        marked && [[ -f $D/enabled ]] || die 'Active installation required' ;;
+    startup) startup_check "${@:2}" ;;
+    recover)
+        exec 9>/run/ucg-fiber.lock
+        flock -n 9 || exit 0
+        boot_base
+        verify_files on-boot
+        source "$C/on-boot"
+        recover ;;
     check-lan) check_addresses "$D" ;;
     lan-preview) platform; multi_dns preview "${@:2}" ;;
     lan-on) lock; platform; lan_on "${@:2}" ;;

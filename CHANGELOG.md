@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0) · 2026-12-22
+
+**Offline recovery and gateway compatibility · Pre-release**
+
+- Detect local UniFi capabilities and display the actual OS and Network versions. The reference combination is marked Verified. Other builds must pass capability checks.
+- Check installed apps after boot and recover missing services from local files. Keep the timer independent of downloads and optional UniFi Common support.
+- Validate stored settings, respect paused DNS and repair interrupted updates. Leave ambiguous changes for manual review.
+- Exercise recovery and uninstall on Linux ARM64 and x86-64. If a firmware upgrade removes every startup entry, use the local Repair option.
+
 ## [1.4.29](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.29) · 2026-12-22
 
 **Gateway-independent DNS health check · Pre-release**
