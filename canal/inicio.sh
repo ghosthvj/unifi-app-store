@@ -25,7 +25,32 @@ trap 'cd /; rm -r -- "$d"' EXIT
 trap 'exit 1' HUP TERM INT
 cd "$d"
 echo "Descargando UniFi App Store $version…"
-@AUTH@curl -q @CONFIG@--user-agent "UniFi-App-Store/$version (+https://unifi.jonatancastro.com/)" --proto '=https' --max-time 150 --retry 2 --max-filesize 25165824 -fsS "$url" -o app.zip
+python3 -IB - "$url" <<'DOWNLOAD'
+import os, sys, urllib.request, urllib.error
+
+class Direct(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+headers = {'User-Agent': 'UniFi-App-Store/1.0 (+https://unifi.jonatancastro.com/)'}
+@AUTH@
+request = urllib.request.Request(sys.argv[1], headers=headers)
+try:
+    with urllib.request.build_opener(Direct).open(request, timeout=60) as response, open('app.zip','xb') as dst:
+        if response.status != 200 or response.headers.get_content_type() != 'application/zip':
+            sys.exit('El servidor no devolvió el instalador.')
+        while True:
+            chunk = response.read(262144)
+            if not chunk:
+                break
+            if dst.tell() + len(chunk) > 25 * 1024**2:
+                sys.exit('El archivo supera el tamaño admitido.')
+            dst.write(chunk)
+except urllib.error.HTTPError as error:
+    sys.exit('Descarga interrumpida. HTTP '+str(error.code))
+except (OSError,urllib.error.URLError):
+    sys.exit('No se pudo completar la descarga por HTTPS. Inténtalo más tarde.')
+DOWNLOAD
 unset UNIFI_ENSAYO
 echo "$digest  app.zip" | sha256sum -c --quiet
 python3 -IB -m zipfile -e app.zip .

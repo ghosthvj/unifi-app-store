@@ -165,36 +165,21 @@ def unavailable(path):
 
 
 def public_command(current):
-    # Reproduce la primera petición de la consola desde un equipo externo.
-    p = sp.run(['curl','-q','--max-time','20','-sS','-D','/dev/stderr',ORIGIN+'/'],
-               capture_output=True,timeout=22)
-    print('Descarga del comando público con curl',p.returncode,flush=True)
-    diagnostics(p.stderr)
-    ok = p.returncode==0 and (b'--comprobar' in p.stdout if current else
-            b'No se ha instalado nada' in p.stdout)
-    if not ok:
-        print('Estado del enlace',re.findall(rb'error code: (\d+)',p.stdout[:200]))
+    # El publicador usa el mismo cliente HTTPS que el descargador.
+    body = call('/')
+    ok = b'--comprobar' in body if current else b'No se ha instalado nada' in body
+    print('Estado del enlace desde GitHub', 'correcto' if ok else 'inesperado',flush=True)
     return ok
-
-
-def diagnostics(headers):
-    for line in headers.splitlines():
-        if line.lower().startswith((b'http/',b'cf-ray:',b'cf-mitigated:',b'server:',b'content-type:')):
-            print('Descarga',line[:120].decode(errors='ignore'))
 
 
 def exercise(script,token=''):
     require(b'--comprobar' in script and b'sha256sum' in script,'No se recibió el lanzador')
     # No se heredan las credenciales de GitHub ni las del proceso que publica.
     env = dict(PATH='/usr/bin:/bin',LANG='C.UTF-8',NO_COLOR='1',TERM='dumb',UNIFI_ENSAYO=token)
-    # Solo se registran cabeceras públicas de la respuesta en caso de error.
-    # No se registra el cuerpo, el comando ni las cabeceras de la solicitud.
-    script = script.replace(b'curl -q ', b'curl -q --dump-header /dev/stderr ',1)
     proc = sp.run(['bash','-s','--','--comprobar'],input=script,capture_output=True,env=env,timeout=185)
     text = proc.stdout.decode('utf-8',errors='replace')
     if proc.returncode:
-        diagnostics(proc.stderr)
-        print('Código del lanzador',proc.returncode, 'HTTP',re.findall(rb'error: (\d{3})',proc.stderr))
+        print('Código del lanzador',proc.returncode, 'HTTP',re.findall(rb'HTTP (\d{3})',proc.stderr))
     require(proc.returncode==0 and all(s in text for s in ('AdGuard Home','Tailscale','Aplicación 1 de 2',
             'Aplicación 2 de 2','En el router empezarían','No se han hecho cambios')), 'Falló el recorrido del instalador')
     print('Descarga, SHA-256, archivos internos y asistente de ambas aplicaciones correctos',flush=True)

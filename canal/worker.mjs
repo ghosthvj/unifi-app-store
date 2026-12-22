@@ -46,8 +46,7 @@ export async function allowed(req, path) {
 function script(r, path, test) {
   return BOOT.replace('@VERSION@',r.version).replace('@DIGEST@',r.sha)
     .replace('@URL@',ORIGIN+path+'/app.zip')
-    .replace('@AUTH@',test ? 'printf "Authorization: Bearer %s\\n" "$UNIFI_ENSAYO" | ' : '')
-    .replace('@CONFIG@',test ? '--header @- ' : '')
+    .replace('@AUTH@',test ? "headers['Authorization'] = 'Bearer ' + os.environ['UNIFI_ENSAYO']" : '')
 }
 
 function page(r) {

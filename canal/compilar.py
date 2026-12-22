@@ -8,7 +8,7 @@ def build():
     shell = (here/'inicio.sh').read_text(encoding='utf-8')
     marker = '/*INICIO*/null'
     assert worker.count(marker) == 1
-    for name in ['AUTH','CONFIG','VERSION','DIGEST','URL']:
+    for name in ['AUTH','VERSION','DIGEST','URL']:
         assert shell.count('@'+name+'@') == 1
     return worker.replace(marker,json.dumps(shell,ensure_ascii=False))
 
