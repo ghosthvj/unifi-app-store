@@ -1150,7 +1150,7 @@ def remote_dns(run):
 def available_apps(facts, registry=None):
     """Offer one compatible addition, independent of the installed profile."""
     registry = registry or REGISTRY
-    if facts.custom or not facts.gateway_python or not facts.can_add:
+    if facts.saved_only or facts.custom or not facts.gateway_python or not facts.can_add:
         return []
     installed = registry.members(facts.apps)
     choices = []
@@ -1209,6 +1209,10 @@ def app_actions(key,facts,can_activate):
     installed=REGISTRY.members(facts.apps)
     if key not in installed:
         raise ValueError('App is no longer installed.')
+    if facts.saved_only:
+        items=[('Restore saved apps and settings','repair','REPAIR')]
+        if not facts.custom:items.append(('Delete all saved apps and data','purge','DELETE'))
+        return items
     if key in REGISTRY.local:
         items=[('View settings','local-info',key)]
     else:
@@ -1224,6 +1228,7 @@ def app_actions(key,facts,can_activate):
 
 
 def store_actions(facts,offline):
+    if facts.saved_only:return {':exit':('Exit',None)}
     updates=[]
     advanced=[('Repair after a reboot or update','repair','REPAIR')]
     if not facts.custom:
@@ -1248,7 +1253,8 @@ def maintenance_choice(facts,offline,can_activate):
     """Choose one app or one shared store action. Rendering is read-only."""
     installed=REGISTRY.members(facts.apps)
     available=available_apps(facts)
-    states={key:('Installed' if key in installed else 'Available' if key in available else 'Unavailable')
+    present='Saved data' if facts.saved_only else 'Installed'
+    states={key:(present if key in installed else 'Available' if key in available else 'Unavailable')
             for key in REGISTRY.keys}
     tools=store_actions(facts,offline)
     focus=None
@@ -1266,6 +1272,10 @@ def maintenance_choice(facts,offline,can_activate):
             title=REGISTRY.labels[focus]
             items=app_actions(focus,facts,can_activate)
         next_page()
+        if facts.saved_only:
+            heading('Saved data','SERVICES REMOVED')
+            note('Restore or delete the entire saved installation. This affects all listed apps.',tone='gold')
+            title=REGISTRY.label(facts.apps)
         if focus==':updates' and offline and not facts.manager_updates:
             note('Use the new installer to update the manager.',tone='muted')
         sections={}
@@ -1375,8 +1385,12 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
             run('purge','--confirm','DELETE')
             note('Removed the manager, apps and local data.',tone='green')
         return
-    if act in ('uninstall','dns-off','rollback'):
-        note('Check client backup DNS first. Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
+    if act=='rollback':
+        note('Rolling back also restores AdGuard settings from the previous backup.',tone='gold')
+    if act=='uninstall':
+        note('All managed services will stop. Their settings and keys stay on the gateway.',tone='gold')
+    if act in ('uninstall','dns-off','rollback') and REGISTRY.has(facts.apps,'adguard'):
+        note('Check that UniFi can resolve DNS before continuing.',tone='gold')
     if word and ask(f'{label}. To confirm, type {word}')!=word:return
     run(act)
     if act not in ('status','uninstall'):

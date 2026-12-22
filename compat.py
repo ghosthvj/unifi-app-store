@@ -330,6 +330,7 @@ class Facts:
     can_add: bool = False
     manager_updates: bool = False
     manager_auto: bool = False
+    saved_only: bool = False
 
     @classmethod
     def parse(cls, output):
@@ -377,7 +378,8 @@ class Facts:
                    apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
                    values("PYTHON") in ([],["1"]),values("UPDATES")==["1"],
                    values("TSDNS")==["1"] and set(BUNDLES["both"]).issubset(selected),values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")),
-                   values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"])
+                   values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"],
+                   values("SAVED_ONLY")==["1"])
 
     def resolve(self, value, host):
         if value == "auto":

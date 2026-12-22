@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.19](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.19) · 2026-12-22
+
+**AdGuard setup and saved installations · Pre-release**
+
+- Keep one network picker on screen after an empty or invalid selection. Use the same focus highlight as the app catalog.
+- Return to the catalog after canceling gateway setup. Settings stay unchanged until you confirm installation.
+- Show **Saved data** after uninstalling services while keeping their settings. Offer recovery and removal for the whole saved installation.
+
 ## [1.4.18](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.18) · 2026-12-22
 
 **One catalog and settings for each app · Pre-release**

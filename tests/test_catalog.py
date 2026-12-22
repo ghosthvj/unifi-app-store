@@ -1,5 +1,5 @@
 """Catalog, keyboard, color and plain terminal tests."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import replace
 import io
 import json
@@ -271,6 +271,17 @@ class Catalog(unittest.TestCase):
             finally:
                 os.close(slave)
                 os.close(master)
+
+    def test_invalid_network_selection_replaces_the_existing_list(self):
+        for keys,warning in [(b' \n','Select at least one network.'),(b'1,1\n','without duplicates.')]:
+            with patch.object(selector,'keyboard',return_value=nullcontext(1)), \
+                 patch.object(selector,'read_command',side_effect=(['SPACE',''] if keys.startswith(b' ') else ['1,1'])+['all']), \
+                 patch.object(selector,'viewport',return_value=os.terminal_size((120,26))),redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(selector.network_picker(['Main','IoT','Guest'],w.ink),[0,1,2])
+            result=out.getvalue()
+            self.assertIn(warning,result)
+            self.assertEqual(result.count('All networks ('),result.count('\033[J')+1)
+            self.assertNotIn('Networks > \n',result.rstrip())
 
     def test_arrow_keys_end_to_end_and_next_input(self):
         import termios

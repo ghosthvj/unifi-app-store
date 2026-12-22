@@ -198,12 +198,12 @@ def wizard(installed=False,add=False):
     else:
         host=local_host(facts)
     plan=w.configure(apps,facts,host)
-    if plan is None:return
+    if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
     if not plan.summary(updates=not adding):
         print('Canceled before installation.')
-        return
+        return 'again'
     w.stage(1,'Download, verify and test in isolation')
     if w.REGISTRY.has(apps,'tailscale'):
         print('The netfilter=off message is expected. UniFi manages the firewall.',flush=True)

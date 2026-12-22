@@ -41,7 +41,7 @@ Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggl
 
 Back up your settings first. Select the app, choose **Delete** and check its name before typing `DELETE`. This removes that app’s active data and disables rollback. Other apps and separate backups remain. Removing the last app also removes the manager. Remove old Tailscale devices separately in Machines.
 
-**Advanced → Uninstall and keep data** stops all managed services. Use **Repair** to restore them. **Advanced → Delete all installed apps and their data** removes the manager and all its apps after `DELETE`.
+**Advanced → Uninstall and keep data** stops all managed services. These apps show **Saved data**. Choose one and select **Restore saved apps and settings** to restore the full installation. **Advanced → Delete all installed apps and their data** removes the manager and all its apps after `DELETE`.
 
 ## Change dashboard access
 

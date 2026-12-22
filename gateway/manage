@@ -211,6 +211,9 @@ doctor() {
     SSH_CONNECTION=${SSH_CONNECTION:-}
     if [[ $exists == 1 ]]; then preflight installed; else preflight; fi
     printf 'UCG_APPS=%s\n' "$APPS"
+    if [[ $exists == 1 && ! -e $D/enabled && ! -e $D/pending ]]; then
+        printf 'UCG_SAVED_ONLY=1\n'
+    fi
     if command -v python3 >/dev/null && python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))'; then
         printf 'UCG_PYTHON=1\n'
         if [[ -f $C/ts_options.py ]]; then printf 'UCG_TS_OPTIONS=1\n'; fi

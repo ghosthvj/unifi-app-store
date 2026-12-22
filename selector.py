@@ -257,7 +257,7 @@ def storefront(picker, ink, keys, columns, height, message):
         if active:
             rows.append(ink(left,'focus')+ink(right,'picked' if state=='Installed' else 'focus'))
         else:
-            color = {'Installed':'green','Unavailable':'gold'}.get(state,'muted')
+            color = {'Installed':'green','Unavailable':'muted','Saved data':'gold'}.get(state,'muted')
             rows.append(ink(lead,'muted')+ink(label,'plain' if tool else 'title')+ink(right.rstrip(),color))
         if details and not tool:
             card = picker.apps[key]
@@ -502,19 +502,26 @@ def network_picker(labels, ink, *, initial=None):
     with keyboard() as fd:
         while True:
             width, height = viewport()
-            size = max(1, height - 7)
+            width = max(22, min(84, width - 2))
+            roomy = width >= 53 and height >= 17
+            size = max(1, height - (11 if roomy else 9))
             start = max(0, focus - 1) // size * size
-            rows = []
+            rows = [''] if roomy else []
+            title = 'All networks' if initial is None else 'All configured networks'
             for i in [0, *range(start + 1, min(start + size, len(labels)) + 1)]:
                 active = chosen == all_ids if i == 0 else i - 1 in chosen
                 mark = '[x]' if active else '[-]' if i == 0 and chosen else '[ ]'
-                label = f'All networks ({len(chosen)}/{len(labels)})' if i == 0 else f'{i:2}  {labels[i-1]}'
-                line = (' > ' if i == focus else '   ') + mark + '  ' + label
-                rows.append(ink(fit(line, max(10, width - 2)), 'accent' if i == focus else 'green' if active else 'muted'))
-            hint = 'Up/Down: move   Space: toggle   Enter: continue' if fd is not None else 'Enter: keep   Or enter numbers, e.g. 1,3'
-            rows += [ink('  '+hint,'muted'),ink('  a: advanced   q: cancel' if initial is None else '  q: cancel','muted')]
+                label = f'{title} ({len(chosen)}/{len(labels)})' if i == 0 else f'{i:2}  {labels[i-1]}'
+                focused = fd is not None and i == focus
+                line = fit(('  › ' if focused else '    ') + mark + '  ' + label, width)
+                rows.append(ink(line.ljust(width) if focused else line,
+                                'focus' if focused else 'green' if active else 'muted'))
+            if roomy:rows.append('')
+            hint = '↑ ↓ Move   Space Toggle   Enter Continue' if fd is not None else 'Enter Keep   Or type numbers, e.g. 1,3'
+            rows += [ink(fit('  '+hint,width),'muted'),
+                     ink(fit('  a Advanced   q Cancel' if initial is None else '  q Cancel',width),'muted')]
             if message:
-                rows.append(ink('  '+message,'gold'))
+                rows.append(ink(fit('  '+message,width),'gold'))
             if previous and previous == (width, height) and count + 1 < height:
                 print(f'\r\033[{count}A\033[J',end='')
             print('\n'.join(rows))
@@ -535,10 +542,11 @@ def network_picker(labels, ink, *, initial=None):
                 else:
                     chosen = set() if chosen == all_ids else all_ids.copy()
                 continue
-            if fd is not None: print()
-            previous = None
-            if command in ('q','quit'): return None
-            if command == 'a' and initial is None: return 'advanced'
+            # Keep the cursor on the prompt when validation fails. The next
+            # redraw then replaces the entire previous list, including errors.
+            if command in ('q','quit') or (command == 'a' and initial is None):
+                if fd is not None:print()
+                return 'advanced' if command == 'a' else None
             if command == 'all':
                 chosen = all_ids.copy()
             elif command:
@@ -548,5 +556,6 @@ def network_picker(labels, ink, *, initial=None):
                     continue
                 chosen = {int(s)-1 for s in parts}
             if 1 <= len(chosen) <= 16:
+                if fd is not None:print()
                 return sorted(chosen)
-            message = 'Select 1 to 16 networks.'
+            message = 'Select at least one network.' if not chosen else 'Select up to 16 networks.'

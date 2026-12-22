@@ -90,6 +90,20 @@ class Native(unittest.TestCase):
             status.assert_called_once()
             self.assertEqual(query.call_count,2)
 
+    def test_saved_installation_is_not_shown_as_active(self):
+        state=ucg.Facts.parse('UCG_ARCH=arm64\nUCG_OS=6.0.19\nUCG_NETWORK=11.1.61\n'
+                              'UCG_EXISTS=1\nUCG_APPS=both\nUCG_BUSY=53\nUCG_SAVED_ONLY=1\n')
+        self.assertTrue(state.saved_only)
+        for key in ('adguard','tailscale'):
+            self.assertEqual([x[1] for x in router.w.app_actions(key,state,False)],['repair','purge'])
+        with patch('builtins.input',side_effect=['1','3','q']),contextlib.redirect_stdout(io.StringIO()) as result:
+            self.assertEqual(router.w.maintenance_choice(state,True,False)[1],'exit')
+        text=result.getvalue()
+        self.assertIn('Saved data',text)
+        self.assertNotIn('Installed',text)
+        self.assertNotIn('Change dashboard access',text)
+        self.assertIn('Restore saved apps and settings',text)
+
     def test_no_implicit_update(self):
         before=facts();before.updates=True
         go=Mock()
