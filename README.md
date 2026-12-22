@@ -1,6 +1,6 @@
 # UniFi App Store
 
-Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.9 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.9).
+Instala **AdGuard Home**, **Tailscale** o ambos en tu router UniFi. [Versión 1.4.10 en pruebas](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.10).
 
 ## Cómo empezar
 
@@ -18,13 +18,13 @@ Cuando aparezca **Comando temporal copiado**, pasa al router. No compartas ni gr
 
 ### 2. Pégalo en el router
 
-Desde la red local, abre **UniFi Network → Dispositivos → tu router → Ajustes → Debug**. Pega con **⌘V** y pulsa **Intro**. También puedes usar SSH local.
+Desde la red local, abre **UniFi Network → Dispositivos → tu router → Ajustes → Debug**. Funciona con UniFi OS activo y sin habilitar SSH. Acepta el aviso si estás de acuerdo. Pega con **⌘V**, revisa la línea y pulsa **Intro**. [Ubiquiti desaconseja pegar comandos largos en Debug](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH). Si la línea se corta, cancela con **Ctrl+C** y usa SSH local.
 
 ### 3. Elige qué instalar
 
 Usa **↑ ↓** para moverte, **Espacio** para marcar y **Intro** para continuar.
 
-Si eliges las dos, verás **AdGuard Home · Aplicación 1 de 2** y después **Tailscale · Aplicación 2 de 2**. Pulsa **Intro** en cada pregunta para usar estas opciones.
+Configura una aplicación cada vez, en el orden del catálogo. Si eliges las dos, verás **AdGuard Home · Aplicación 1 de 2** y después **Tailscale · Aplicación 2 de 2**. Pulsa **Intro** en cada pregunta para usar estas opciones.
 
 - **AdGuard Home** filtra solo las consultas de tu equipo al router. Solo ese equipo abre el panel. Si te pide la IP local, escribe la de tu ordenador. Para filtrar toda esta red, elige **2** desde el principio. Ampliar el filtrado requiere reinstalar.
 - **Tailscale** te pedirá vincular el router al terminar, sin compartir redes. Elige **1** para dejarlo pendiente.
@@ -39,7 +39,7 @@ Para personalizar una aplicación, elige **3 · Opciones avanzadas** en su panta
 
 Antes de [cambiar el DNS de la red](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#9-prueba-antes-de-cambiar-dhcp), comprueba que puedes navegar y abrir [Site Manager](https://unifi.ui.com/).
 
-¿Quieres practicar? Descomprime el ZIP de la versión y ejecuta `sh instalar.sh --demo-asistente` en esa carpeta. Usa datos de ejemplo y termina sin instalar nada.
+¿Quieres practicar? Descomprime el ZIP de la versión y ejecuta `sh instalar.sh --demo-asistente` en esa carpeta. Usa datos de ejemplo y termina sin instalar nada. Para ensayar con una tercera aplicación, ejecuta `sh instalar.sh --demo-asistente 3`.
 
 ## Opciones del menú
 
@@ -51,4 +51,4 @@ Si ya está instalado, vuelve al menú desde **Debug o SSH en el router**.
 
 [Menú y actualizaciones](https://github.com/jcastro/unifi-app-store/blob/main/docs/mantenimiento.md#1-vuelve-al-menú-instalado) · [Configurar Tailscale](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) · [Recuperar o desinstalar](https://github.com/jcastro/unifi-app-store/blob/main/docs/recuperacion.md)
 
-[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.9/install.sh)
+[Guía con capturas](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Linux y otras formas de instalación](https://github.com/jcastro/unifi-app-store/blob/main/docs/instalacion.md#1-abre-la-consola-y-pega-la-línea) · [Añadir una aplicación](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo) · [Historial](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md) · [Pruebas](PRUEBAS.md) · [Código del instalador](https://github.com/jcastro/unifi-app-store/blob/v1.4.10/install.sh)

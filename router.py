@@ -125,12 +125,12 @@ def reenable(facts,run):
 
 def maintenance(run,facts,host,installed):
     dns_setup=None
-    if (facts.apps!='tailscale' and (D/'address').is_file() and (D/'current/lan.py').is_file()
+    if (w.REGISTRY.has(facts.apps,'adguard') and (D/'address').is_file() and (D/'current/lan.py').is_file()
             and not (D/'scope').exists() and not (D/'lan.json').exists()):
         dns_setup=lambda:reenable(facts,run)
     w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
     if (D/'enabled').is_file() and (D/'current/abrir').is_file():
-        if facts.apps!='tailscale':panel_details()
+        if w.REGISTRY.has(facts.apps,'adguard'):panel_details()
         w.note('Para volver al menú ejecuta '+str(OFFLINE),tone='accent')
 
 @ucg.interactive(brief=True)
@@ -141,13 +141,15 @@ def wizard(installed=False):
     if not exists:
         apps=w.catalog()
         if apps is None:return
-    facts=ucg.execute([],'doctor',(apps,),data=(ucg.GATEWAY/'manage').read_bytes())
+    facts=ucg.execute([],'doctor',(apps,),data=ucg.manager_source())
     if exists!=facts.existing:raise ValueError('El estado local ha cambiado. Repite el diagnóstico.')
     if facts.existing:apps=facts.apps
-    if exists or apps=='tailscale':
+    first_heading=False
+    if exists or not w.REGISTRY.has(apps,'adguard'):
         host=local_host(facts)
     else:
         if not facts.peer:
+            first_heading=True
             w.app_heading(apps,'adguard')
             w.note('Puedes consultarla en los ajustes de red de tu ordenador.',tone='muted')
         host=select_admin(facts)
@@ -155,7 +157,7 @@ def wizard(installed=False):
         if args==('status',):return w.wizard_status([])
         return ucg.main(['--host',host,'--apps',apps,*args],connection=[])
     if facts.existing:return maintenance(run,facts,host,installed)
-    plan=w.configure(apps,facts,host)
+    plan=w.configure(apps,facts,host,first_heading=first_heading)
     if plan is None:return
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
@@ -163,10 +165,10 @@ def wizard(installed=False):
         print('Cancelado antes de instalar.')
         return
     w.stage(1,'Descarga, verificación y prueba aislada')
-    if apps!='adguard':
+    if w.REGISTRY.has(apps,'tailscale'):
         print('El aviso «netfilter=off» es normal. UniFi gestiona el cortafuegos.',flush=True)
-    run('trial')
-    password=secrets.token_urlsafe(21) if apps!='tailscale' else None
+    run('trial',*plan.local_options)
+    password=secrets.token_urlsafe(21) if w.REGISTRY.has(apps,'adguard') else None
     installed_here=False
     try:
         w.stage(2,'Instalación y comprobación de los servicios')
@@ -177,11 +179,11 @@ def wizard(installed=False):
         w.wizard_status([],preparing=True)
         w.ensure_link(facts,run('doctor'))
         w.stage(3,'Actualizaciones y opciones de red')
-        run('updates-on')
+        if w.vendor_updates(apps):run('updates-on')
         if scopes:
             w.heading('AdGuard Home','COMPROBACIÓN DEL DNS')
             apply_dns(scopes,facts,run)
-        if apps!='adguard':
+        if w.REGISTRY.has(apps,'tailscale'):
             plan.link(run,facts)
             w.ensure_link(facts,run('doctor'))
             try:info=run('ts-info')

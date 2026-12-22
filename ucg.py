@@ -20,7 +20,7 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
-from compat import (AGH, TS, checked_profiles, INSTALL_PROFILES, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
+from compat import (AGH, TS, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
                     choose_ports, lan, port, source, validate_lans)
 import panel_access
 from profile_import import load_profile, merge, enabled_ids
@@ -28,9 +28,8 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.9"
+VERSION = "1.4.10"
 generated_password = None
-COMPONENTS = tuple(checked_profiles())
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
     (1, "AdGuard DNS filter"),
@@ -82,15 +81,14 @@ def report(key, *parts, force=False):
 
 
 def selected_sources(arch, apps):
-    if apps not in COMPONENTS:
-        raise ValueError("Selección de servicios incorrecta")
+    selected_apps = REGISTRY.members(apps)
     owners = {'AdGuardHome':'adguard', 'tailscale':'tailscale', 'tailscaled':'tailscale'}
     selected = {}
     for key, artifact in sources_for(arch).items():
         app = {owners.get(binary) for binary in artifact[2]}
         if None in app or len(app) != 1:
             raise ValueError('Paquete de aplicación sin identificar')
-        if app.pop() in INSTALL_PROFILES[apps]:
+        if app.pop() in selected_apps:
             selected[key] = artifact
     return selected
 
@@ -274,11 +272,37 @@ class CheckedBinary:
         return data
 
 
+def manager_source():
+    """Only compiled-in app IDs enter the manager, never answers or commands."""
+    source = (GATEWAY / "manage").read_bytes()
+    marker = b"LOCAL_KEYS=()"
+    if marker not in source:
+        # The installed, hash-checked copy already contains the allowlist.
+        return source
+    return source.replace(marker, b"LOCAL_KEYS=(" + ' '.join(REGISTRY.local).encode('ascii') + b")", 1)
+
+
+def app_profile(value):
+    REGISTRY.members(value)
+    return value
+
+
+def local_payload(apps, answers):
+    for key, values in REGISTRY.settings(apps, answers).items():
+        service = REGISTRY.local[key]
+        body = service.source(ROOT)
+        template = (GATEWAY / 'local.service').read_bytes()
+        unit = template.replace(b'@APP@',key.encode('ascii'))
+        yield key, service.card.version, body, unit, json.dumps(values,sort_keys=True).encode()+b'\n'
+
+
 def package(destination, initial=None, address=None, panel=None, lists=None, *,
-            arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False):
+            arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False):
     """Build only from checked regular members, never unpack upstream paths."""
-    if apps == 'tailscale' and any([initial,address,panel,lists,extra,origins,expected]):
-        raise ValueError("El paquete de Tailscale no admite configuración de AdGuard")
+    selected = REGISTRY.members(apps)
+    payload = list(local_payload(apps, {} if settings is None else settings))
+    if 'adguard' not in selected and any([initial,address,panel,lists,extra,origins,expected]):
+        raise ValueError("El paquete no incluye AdGuard")
     fetch(arch, apps)
     hashes = []
     with tarfile.open(destination, "w:gz", compresslevel=2) as out:
@@ -313,7 +337,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     raise ValueError(f"Faltan ejecutables en {file}")
         files = ["manage", "on-boot", "updates.py", "updates.service"]
         versions = [f"UniFi Gateway {VERSION}", arch]
-        if apps != 'tailscale':
+        if 'adguard' in selected:
             files += ["adguard.service","dns.service","panel.service","panel.socket","lan.py"]
             versions.append(f"AdGuard Home {AGH}")
             helper = (ROOT / "helper" / f"ucg-{arch}").read_bytes()
@@ -321,13 +345,19 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                 raise ValueError("Huella del auxiliar HTTPS incorrecta")
             check_binary(helper, arch, "ucg-helper")
             add("ucg-helper", helper, 0o700)
-        if apps != 'adguard':
+        if 'tailscale' in selected:
             files += ["tailscale.service","ts_options.py"]
             versions.append(f"Tailscale {TS}")
-        if apps == 'both':
+        if REGISTRY.has(apps, 'adguard', 'tailscale'):
             files += ["tsdns.py", "tsdns.service"]
+        for key, version, body, unit, config_json in payload:
+            versions.append(f"Local {key} {version}")
+            add(f"local/{key}.py", body)
+            add(f"local/{key}.service", unit)
+            if not update:
+                add(f"init-{key}.json", config_json, track=False)
         for file in files:
-            add(file, (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
+            add(file, manager_source() if file=="manage" else (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
         add('abrir',(GATEWAY/'abrir').read_bytes(),0o700)
         for file in ('router.py','instalar.py','selector.py','panel_access.py','compat.py','profile_import.py','ucg.py',
                      'gateway/manage','gateway/__init__.py','gateway/lan.py'):
@@ -399,7 +429,7 @@ def execute(ssh, action, args=(), data=None, *, status_view=None):
         # A fresh installer must be able to repair an interrupted older
         # release with the recovery logic that came in the verified ZIP.
         cmd = ["bash", "-s", "--", action]
-        data = (GATEWAY / "manage").read_bytes()
+        data = manager_source()
     if action == "doctor":
         proc = sp.run(transport(ssh,cmd), input=data, stdout=sp.PIPE)
         output = proc.stdout.decode(errors="replace")
@@ -462,7 +492,7 @@ def main(argv=None, connection=None):
     p.add_argument("--host", default="192.168.1.1", help="IP LAN privada del UCG (por defecto 192.168.1.1)")
     p.add_argument("--ssh-port", type=int, default=22, help="puerto SSH de la consola")
     p.add_argument("--identity", type=Path, help="clave privada local para SSH")
-    p.add_argument("--apps", choices=COMPONENTS, default="both", help="both, adguard o tailscale")
+    p.add_argument("--apps", type=app_profile, default="both", help="both o selección por ID del catálogo")
     actions = p.add_subparsers(dest="action", required=True, title="Operaciones")
     for action, description in (
 
@@ -488,6 +518,7 @@ def main(argv=None, connection=None):
     ):
         sub=actions.add_parser(action, help=description)
         if action=='trial':
+            sub.add_argument('--app-settings', type=json.loads, default={})
             sub.add_argument('--repeat',action='store_true',help='ensayo aislado aun con una instalación activa')
     fetcher = actions.add_parser("fetch", help="descargar y verificar binarios sin acceder al gateway")
     fetcher.add_argument("--arch", choices=PLATFORMS.keys(), default="arm64")
@@ -497,6 +528,7 @@ def main(argv=None, connection=None):
     for act, help_text in (("install", "instalar los servicios elegidos"),
                            ("plan", "comprobar la configuración antes de instalar, sin cambios")):
         inst = actions.add_parser(act, help=help_text)
+        inst.add_argument("--app-settings", type=json.loads, default={})
         inst.add_argument("--lan", type=lambda v: v if v == "auto" else lan(v), help="IP/prefijo LAN o auto")
         inst.add_argument("--extra-lan", type=lan, action="append", default=[], help="otra IP/prefijo LAN para DNS")
         inst.add_argument("--dns-from", action="append", default=[], help="limitar el DNS a esta IP o subred, repetible")
@@ -538,10 +570,11 @@ def main(argv=None, connection=None):
     opts = p.parse_args(argv)
     action = opts.action
     apps = opts.apps
-    if apps == "tailscale" and action in ("plan","install") and any(
+    settings = REGISTRY.settings(apps,getattr(opts,"app_settings",{}))
+    if not REGISTRY.has(apps,"adguard") and action in ("plan","install") and any(
             vars(opts).get(x) for x in ("lan","extra_lan","dns_from","zone","upstream","four_lists",
                                          "import_adguard","panel_from","local_dns","dns_port","panel_port","web_port")):
-        raise ValueError("Has elegido solo Tailscale. Retira las opciones de AdGuard")
+        raise ValueError("Retira las opciones de AdGuard si no lo has seleccionado")
     if action=="exercise" and apps!="both":
         raise ValueError("El ensayo de carga avanzado utiliza ambos servicios")
     if action == "fetch":
@@ -585,13 +618,14 @@ def main(argv=None, connection=None):
             raise ValueError("Para configurar más LAN o clientes hace falta activar el DNS de la LAN")
         requested = tuple(getattr(opts, key, None) for key in ("dns_port", "web_port", "panel_port"))
         choose_ports(requested, set(), bool(allow))
-        facts = execute(ssh, "doctor", (apps,), data=(GATEWAY / "manage").read_bytes())
+        facts = execute(ssh, "doctor", (apps,), data=manager_source())
         if action == "doctor":
             return facts
         if action == "update":
             if facts.custom:
                 raise ValueError("Se conservan las reglas personalizadas de esta instalación")
             apps=facts.apps
+            settings=REGISTRY.settings(apps,{})
         if facts.existing and (action in ("install", "exercise") or (action=="trial" and not opts.repeat)):
             raise ValueError("Ya existe una instalación. Consulta status o utiliza repair o update")
         if action == "update" and not facts.existing:
@@ -614,8 +648,14 @@ def main(argv=None, connection=None):
         ports = (1053, 13000, 13443)
         first = None
         expected=[]
-        if apps=="tailscale":
-            report("ts-default","Solo Tailscale · sin aceptar DNS ni rutas, con cortafuegos de Tailscale desactivado y acceso entrante bloqueado.")
+        if settings and not facts.gateway_python:
+            raise ValueError("Los servicios locales necesitan Python 3.9 o posterior")
+        if action == "plan":
+            for key, version, *_ in local_payload(apps,settings):
+                report(("service",key),f"{REGISTRY.labels[key]} · {version} · sin acceso a la red")
+        if not REGISTRY.has(apps, "adguard"):
+            if REGISTRY.has(apps, "tailscale"):
+                report("ts-default","Tailscale · sin aceptar DNS ni rutas, con cortafuegos de Tailscale desactivado y acceso entrante bloqueado.")
             if action=="plan":
                 report("planned","Simulación completada sin cambios.")
                 return facts
@@ -634,7 +674,7 @@ def main(argv=None, connection=None):
             report('listeners',f"DNS UDP y TCP · {', '.join(listeners)} · puerto {ports[0]}")
             access = opts.dns_from or [str(a.network) for a in ([address] if address else []) + extra]
             report('clients',"Clientes DNS · " + (", ".join(access) if access else "solo el router"))
-            report('filters',f"Listas activas · {len(expected)}" + (" · Tailscale sin vincular" if apps=="both" else ""))
+            report('filters',f"Listas activas · {len(expected)}" + (" · Tailscale sin vincular" if REGISTRY.has(apps,"tailscale") else ""))
             if profile:
                 print("Solo se importarán listas, reescrituras y filtros personalizados.")
                 print(f"Reescrituras · {len(profile['filtering']['rewrites'])} · Reglas personales · {len(profile['user_rules'])}")
@@ -659,9 +699,10 @@ def main(argv=None, connection=None):
             package(filename, first, address, panel=panel, lists=getattr(opts, "lists", None),
                     arch=facts.arch, ports=ports, extra=extra, origins=getattr(opts, "dns_from", ()),
                     expected=expected if action == "install" else (), apps=apps,
-                    seed=action=="install" and apps!="tailscale" and not opts.import_adguard)
+                    settings=settings, update=action=="update",
+                    seed=action=="install" and REGISTRY.has(apps,"adguard") and not opts.import_adguard)
             upload(ssh, action, filename)
-        if action == "install" and apps != "tailscale":
+        if action == "install" and REGISTRY.has(apps,"adguard"):
             try:
                 meta = CACHE / f"ports-{host}"
                 meta.write_text(f"{ports[1]} {ports[2] if panel else 0}\n")

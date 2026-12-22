@@ -4,7 +4,20 @@
 
 Cada número abre la versión de GitHub con su ZIP y su archivo de verificación. La fecha corresponde al código de esa versión. La serie 1.4 está en pruebas con UniFi OS 6.0.19 y Network 11.1.61 local.
 
-El gestor se actualiza ejecutando el instalador de la versión elegida. La comprobación automática de cada 24 horas cubre las aplicaciones instaladas. Para volver atrás, consulta [qué se restaura y qué se conserva](docs/recuperacion.md).
+El gestor se actualiza ejecutando el instalador de la versión elegida. La comprobación automática de cada 24 horas cubre AdGuard Home y Tailscale cuando están instalados. Para volver atrás, consulta [qué se restaura y qué se conserva](docs/recuperacion.md).
+
+## [1.4.10](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.10) · 2026-12-22
+
+**Catálogo ampliable y configuración por aplicación**
+
+- Marca las aplicaciones en cualquier orden. El asistente sigue el catálogo, indica qué aplicación estás configurando y reúne los ajustes en un único resumen antes de instalar.
+- Ejecuta `sh instalar.sh --demo-asistente 3` para practicar con AdGuard Home, Tailscale y Resumen local. La tercera aplicación solo aparece en la demostración. Las instalaciones existentes conservan su selección.
+- Las fichas admiten preguntas básicas, opciones avanzadas, requisitos e incompatibilidades. Los servicios locales de Python sin red comparten el proceso de instalación, aislamiento y recuperación. [Cómo añadir una aplicación](https://github.com/jcastro/unifi-app-store/blob/v1.4.10/AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo).
+- La [guía de seguridad](https://github.com/jcastro/unifi-app-store/blob/v1.4.10/docs/seguridad.md) explica cómo entrar en Debug, qué archivos cambia el gestor y qué accesos conviene revisar.
+
+Pasaron **265 pruebas automáticas y 15 recorridos en Linux aislado**. Diez usaron el ZIP de la versión, incluida la actualización desde 1.4.9 sin reiniciar AdGuard ni Tailscale en esa prueba. También se verificaron la vuelta atrás, el acceso al panel, DNS y la vinculación a un servidor de pruebas. Los otros cinco usaron un paquete de laboratorio con la tercera aplicación. Se comprobó que una actualización incompatible se rechaza antes de parar ese servicio.
+
+La última versión probada en un UCG Fiber físico es la 1.4.9. La 1.4.10 queda en pruebas de laboratorio.
 
 ## [1.4.9](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.9) · 2026-12-22
 

@@ -22,10 +22,9 @@ import textwrap
 import ucg
 from gateway.lan import probe, validate as validate_dns
 
-from compat import OS_VERSION, NETWORK_VERSION, INSTALL_PROFILES, checked_profiles
+from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE
 import selector
 
-LABELS = checked_profiles()
 # Dark and light 256-colour palettes, then the terminal's own basic colours.
 # Keep the default foreground for ordinary text and never change the TTY theme.
 _STYLES = {
@@ -78,11 +77,11 @@ def heading(title, tag=''):
     pair('  '+title,tag,'accent')
 
 
-def app_heading(profile, key, *, advanced=False):
+def app_heading(profile, key, *, advanced=False, registry=REGISTRY):
     """Use the installed profile order, never the number of cards in the catalog."""
-    apps=INSTALL_PROFILES[profile]
+    apps=registry.members(profile)
     position=apps.index(key)+1
-    title=LABELS[key]+(' · Avanzado' if advanced else '')
+    title=registry.labels[key]+(' · Avanzado' if advanced else '')
     heading(title, f'Aplicación {position} de {len(apps)}')
 
 
@@ -142,8 +141,8 @@ def stage(number, label):
         print('  '+lead+ink(line,'title'),flush=True)
 
 
-def catalog():
-    return selector.catalog(ink)
+def catalog(registry=REGISTRY):
+    return selector.catalog(ink,registry.cards,registry=registry)
 
 
 def preview_catalog(large=False):
@@ -355,7 +354,7 @@ def change_panel(ssh,facts):
     note('Acceso del panel actualizado.',tone='green')
 
 
-def adguard_settings(facts,host,*,profile=None):
+def adguard_settings(facts,host,*,profile=None,registry=REGISTRY):
     available=networks(facts,host)
     a=available[0]
     peer=facts.peer
@@ -381,7 +380,7 @@ def adguard_settings(facts,host,*,profile=None):
             # Use exactly the same validation as the advanced panel selector.
             panel_access.encode(facts,a,src)
             return dns_settings(a,peer,src,answer,[a],peer)
-        app_heading(profile,'adguard',advanced=True)
+        app_heading(profile,'adguard',advanced=True,registry=registry)
     heading('Redes disponibles','AdGuard Home')
     note('Estas redes se usarán solo para elegir el ámbito del DNS.')
     print()
@@ -629,7 +628,7 @@ def apply_ts_proposal(run,facts,wanted,new):
     run('ts-options',*options)
     if selected or exit_node:
         print('Comprueba las aprobaciones en https://login.tailscale.com/admin/machines y prueba desde fuera de tu LAN.')
-    if selected and facts.apps=='both':
+    if selected and REGISTRY.has(facts.apps,'adguard','tailscale'):
         print('Si usas la IP del gateway como DNS remoto, revisa «DNS de Tailscale con AdGuard» en mantenimiento.')
 
 
@@ -648,91 +647,173 @@ def initial_node():
     return dict(state='NeedsLogin',hostname='unifi-gateway',incoming=False,subnets=[],exit_node=False,protected=True)
 
 
+def vendor_updates(apps,registry=None):
+    return bool({'adguard','tailscale'}.intersection((registry or REGISTRY).members(apps)))
+
+
 @dataclass
-class Setup:
-    """Answers for a fresh installation. Collecting answers never logs in or installs."""
-    apps: str
-    options: list[str] = field(default_factory=list)
-    scopes: list[str] = field(default_factory=list)
+class AdGuardStep:
+    options: list[str]
+    scopes: list[str]
+
+    @classmethod
+    def collect(cls,apps,facts,host,registry):
+        if not facts.gateway_python:
+            raise ValueError('El panel requiere Python 3.9 o posterior en el gateway')
+        return cls(*adguard_settings(facts,host,profile=apps,registry=registry))
+
+    def show(self):
+        origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
+        panel=self.options[self.options.index('--panel-from')+1]
+        detail('Filtrar DNS',', '.join(origins) or 'Solo en el router')
+        detail('Acceso al panel',', '.join(n.removesuffix('/32') for n in panel.split(',')))
+        if self.scopes:
+            note('Se filtrarán las consultas al puerto 53 del router para esos equipos.',tone='muted')
+        note('Guarda la contraseña de admin al terminar. Solo aparece una vez.',tone='gold')
+
+
+@dataclass
+class TailscaleStep:
     link_name: str = ''
     advanced: dict | None = None
 
-    def summary(self, *, updates=True, preview=False):
-        heading('Revisa tu selección', 'VISTA PREVIA' if preview else 'ANTES DE INSTALAR')
-        for app in INSTALL_PROFILES[self.apps]:
-            note(LABELS[app],tone='title')
-            if app=='adguard':
-                origins=[s.split('=')[1].removesuffix('/32') for s in self.scopes]
-                panel=self.options[self.options.index('--panel-from')+1]
-                detail('Filtrar DNS',', '.join(origins) or 'Solo en el router')
-                detail('Acceso al panel',', '.join(n.removesuffix('/32') for n in panel.split(',')))
-                if self.scopes:
-                    note('Se filtrarán las consultas al puerto 53 del router para esos equipos.',tone='muted')
-                note('Guarda la contraseña de admin al terminar. Solo aparece una vez.',tone='gold')
-            elif app=='tailscale':
-                if not self.link_name:
-                    note('Quedará instalado, sin vincular.')
-                else:
-                    detail('Vincular al terminar',self.link_name)
-                    if self.advanced:
-                        detail('Entradas','sí' if self.advanced['incoming'] else 'no')
-                        detail('Redes',', '.join(self.advanced['subnets']) or 'ninguna')
-                        detail('Salida a Internet','sí' if self.advanced['exit_node'] else 'no')
-                    else:
-                        note('Sin conexiones entrantes, redes compartidas ni nodo de salida.',tone='muted')
-        print()
-        note('Se mantienen la WAN, el DNS del router y DHCP.')
-        if updates:note('Actualizaciones estables automáticas cada 24 h.',tone='muted')
-        if preview:note('Demostración sin cambios. No se descargará ni instalará nada.',tone='gold')
-        return ask('Escribe INSTALAR para continuar')=='INSTALAR'
+    @classmethod
+    def collect(cls,apps,facts,host,registry):
+        initial=initial_node()
+        note('Pulsa Intro y aprueba el enlace de '+initial['hostname']+' al terminar.',tone='muted')
+        labels=['Dejar sin vincular','Vincular al terminar · sin compartir redes']
+        if facts.gateway_python:labels.append('Opciones avanzadas · nombre, redes y nodo de salida')
+        mode=choice('¿Quieres conectar tu cuenta?',labels,default=2)
+        if mode==1:return cls()
+        if mode==2:return cls(initial['hostname'])
+        app_heading(apps,'tailscale',advanced=True,registry=registry)
+        proposal=ts_proposal(facts,host,initial,True)
+        if proposal is not None:return cls(proposal['hostname'],proposal)
 
-    def link(self, run, facts):
-        if not self.link_name:return
-        app_heading(self.apps,'tailscale')
+    def show(self):
+        if not self.link_name:
+            note('Quedará instalado, sin vincular.')
+            return
+        detail('Vincular al terminar',self.link_name)
+        if self.advanced:
+            detail('Entradas','sí' if self.advanced['incoming'] else 'no')
+            detail('Redes',', '.join(self.advanced['subnets']) or 'ninguna')
+            detail('Salida a Internet','sí' if self.advanced['exit_node'] else 'no')
+        else:
+            note('Sin conexiones entrantes, redes compartidas ni nodo de salida.',tone='muted')
+
+    def link(self,run,facts):
         if self.advanced:
             apply_ts_proposal(run,facts,self.advanced,True)
         else:
             ts_login(run,self.link_name)
 
 
-def configure(apps,facts,host):
-    """The router, the SSH client and the local preview share the same questions."""
-    plan=Setup(apps)
-    for app in INSTALL_PROFILES[apps]:
-        app_heading(apps,app)
-        if app=='adguard':
-            if not facts.gateway_python:
-                raise ValueError('El panel requiere Python 3.9 o posterior en el gateway')
-            plan.options,plan.scopes=adguard_settings(facts,host,profile=apps)
-        elif app=='tailscale':
-            initial=initial_node()
-            note('Pulsa Intro y aprueba el enlace de '+initial['hostname']+' al terminar.',tone='muted')
-            labels=['Dejar sin vincular','Vincular al terminar · sin compartir redes']
-            if facts.gateway_python:labels.append('Opciones avanzadas · nombre, redes y nodo de salida')
-            mode=choice('¿Quieres conectar tu cuenta?',labels,default=2)
-            if mode==2:plan.link_name=initial['hostname']
-            if mode==3:
-                app_heading(apps,app,advanced=True)
-                plan.advanced=ts_proposal(facts,host,initial,True)
-                if plan.advanced is None:
-                    note('Se ha cancelado la instalación. No se ha aplicado ningún cambio.')
-                    return None
-                plan.link_name=plan.advanced['hostname']
+@dataclass
+class LocalStep:
+    service: LocalService
+    answers: dict
+
+    @classmethod
+    def collect(cls,service,apps,facts,registry):
+        if not facts.gateway_python:
+            raise ValueError('Esta aplicación requiere Python 3.9 o posterior en el gateway.')
+        answers=service.settings({})
+        note(service.card.description,tone='muted')
+        for advanced in (False,True):
+            questions=[q for q in service.questions if q.advanced==advanced]
+            if not questions:continue
+            if advanced:
+                if choice('Configuración',['Usar los valores recomendados','Opciones avanzadas'])==1:break
+                app_heading(apps,service.card.key,advanced=True,registry=registry)
+            for q in questions:
+                ids,labels=zip(*q.choices)
+                answers[q.key]=ids[choice(q.title,labels,ids.index(q.default)+1)-1]
+        return cls(service,service.settings(answers))
+
+    def show(self):
+        for q in self.service.questions:
+            detail(q.title,dict(q.choices)[self.answers[q.key]])
+        note('Servicio local sin acceso a la red. Se actualiza con el gestor.',tone='muted')
+
+
+# Network integrations have their own dialogs. Local services share the form above.
+STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep}
+
+
+@dataclass
+class Setup:
+    """One result per selected application. Collecting answers never logs in or installs."""
+    apps: str
+    registry: Registry
+    steps: dict = field(default_factory=dict)
+
+    @property
+    def local_options(self):
+        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local}
+        return ['--app-settings',json.dumps(settings,separators=(',',':'))] if settings else []
+
+    @property
+    def options(self):
+        return (self.steps['adguard'].options if 'adguard' in self.steps else []) + self.local_options
+
+    @property
+    def scopes(self):
+        return self.steps['adguard'].scopes if 'adguard' in self.steps else []
+
+    @property
+    def link_name(self):
+        return self.steps['tailscale'].link_name if 'tailscale' in self.steps else ''
+
+    @property
+    def advanced(self):
+        return self.steps['tailscale'].advanced if 'tailscale' in self.steps else None
+
+    def summary(self, *, updates=True, preview=False):
+        heading('Revisa tu selección', 'VISTA PREVIA' if preview else 'ANTES DE INSTALAR')
+        for key,step in self.steps.items():
+            note(self.registry.labels[key],tone='title')
+            step.show()
+        print()
+        note('Se mantienen la WAN, el DNS del router y DHCP.')
+        if updates and vendor_updates(self.apps,self.registry):
+            note('Actualizaciones estables automáticas cada 24 h.',tone='muted')
+        if preview:note('Demostración sin cambios. No se descargará ni instalará nada.',tone='gold')
+        return ask('Escribe INSTALAR para continuar')=='INSTALAR'
+
+    def link(self, run, facts):
+        if not self.link_name:return
+        app_heading(self.apps,'tailscale',registry=self.registry)
+        self.steps['tailscale'].link(run,facts)
+
+
+def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False):
+    """The router, the SSH client and the local preview share the same sequence."""
+    plan=Setup(apps,registry)
+    for position,key in enumerate(registry.members(apps)):
+        if position or not first_heading:app_heading(apps,key,registry=registry)
+        if key in registry.local:
+            step=LocalStep.collect(registry.local[key],apps,facts,registry)
         else:
-            raise ValueError('Falta el asistente de '+LABELS[app]+'.')
+            step=STEPS[key].collect(apps,facts,host,registry)
+        if step is None:
+            note('Se ha cancelado la instalación. No se ha aplicado ningún cambio.')
+            return None
+        plan.steps[key]=step
     return plan
 
 
-def preview_setup():
+def preview_setup(three=False):
     brand('VISTA PREVIA',preview=True)
-    apps=catalog()
+    registry=Registry((SAMPLE_SERVICE,)) if three else REGISTRY
+    apps=catalog(registry)
     if apps is None:return
     demo=ucg.Facts('arm64',{'10.73.0.1/24':['br0'],'10.73.10.1/24':['br10']},set(),False,
                    apps=apps,peer='10.73.0.2',
                    zones={'br0':'UBIOS_LAN_LOCAL_USER','br10':'UBIOS_CUSTOM1_LOCAL_USER'},
                    neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
     note('Redes y equipos de ejemplo. Intro acepta la opción entre corchetes.',tone='muted')
-    plan=configure(apps,demo,'10.73.0.1')
+    plan=configure(apps,demo,'10.73.0.1',registry=registry)
     if plan and plan.summary(preview=True):
         note('En el router empezarían la descarga y las comprobaciones.')
         if plan.link_name:note('Tailscale te pediría aprobar un enlace privado.')
@@ -793,20 +874,20 @@ def remote_dns(run):
 def maintenance_choice(facts,offline,can_activate):
     """Return one menu selection. Rendering it never invokes a service."""
     print()
-    note('Hay una instalación de '+LABELS[facts.apps]+'.',tone='green')
+    note('Hay una instalación de '+REGISTRY.label(facts.apps)+'.',tone='green')
     menu=[('Estado y diagnóstico','status',''),('Reparar después de un reinicio o actualización','repair','REPARAR')]
     if not facts.custom:
         if not offline:menu.append(('Actualizar conservando selección y datos','update','ACTUALIZAR'))
         menu.extend([('Volver a la versión anterior','rollback','VOLVER'),
                      ('Desinstalar y conservar datos','uninstall','DESINSTALAR')])
-        if facts.apps!='tailscale':menu.append(('Retirar las reglas DNS del puerto 53','dns-off','RETIRAR'))
-    if facts.apps!='adguard':menu.append(('Configuración de Tailscale','ts',''))
-    if not facts.custom and can_activate:menu.append(('Activar el DNS de las redes ya configuradas','activate',''))
-    if not facts.custom and facts.updates:menu.append(('Actualizar aplicaciones y elegir frecuencia','apps',''))
-    if not facts.custom and facts.apps=='both' and facts.tsdns:
+        if REGISTRY.has(facts.apps,'adguard'):menu.append(('Retirar las reglas DNS del puerto 53','dns-off','RETIRAR'))
+    if REGISTRY.has(facts.apps,'tailscale'):menu.append(('Configuración de Tailscale','ts',''))
+    if not facts.custom and can_activate and REGISTRY.has(facts.apps,'adguard'):menu.append(('Activar el DNS de las redes ya configuradas','activate',''))
+    if not facts.custom and facts.updates and vendor_updates(facts.apps):menu.append(('Actualizar aplicaciones y elegir frecuencia','apps',''))
+    if not facts.custom and REGISTRY.has(facts.apps,'adguard','tailscale') and facts.tsdns:
         menu.append(('DNS de Tailscale con AdGuard','tsdns',''))
     if offline:note('Para actualizar el gestor usa el instalador de la versión nueva.',tone='muted')
-    if facts.apps!='tailscale' and facts.panel_access:
+    if REGISTRY.has(facts.apps,'adguard') and facts.panel_access:
         menu.append(('Acceso al panel de AdGuard','panel-access',''))
     menu.append(('Salir','exit',''))
     sections = {1:'GESTOR'}
@@ -866,9 +947,9 @@ def wizard(host,port,apps,ssh):
         print('Cancelado antes de instalar.')
         return
     stage(1,'Descarga, verificación y prueba aislada')
-    run('trial')
+    run('trial',*plan.local_options)
     stage(2,'Instalación y comprobación de los servicios')
-    password=secrets.token_urlsafe(21) if apps!='tailscale' else None
+    password=secrets.token_urlsafe(21) if REGISTRY.has(apps,'adguard') else None
     try:
         ucg.generated_password=password
         run('install',*opts)
@@ -881,12 +962,12 @@ def wizard(host,port,apps,ssh):
     wizard_status(ssh,preparing=True)
     ensure_link(facts,run('doctor'))
     stage(3,'Actualizaciones y opciones de red')
-    if facts.gateway_python:run('updates-on')
-    if apps!='tailscale':
+    if facts.gateway_python and vendor_updates(apps):run('updates-on')
+    if REGISTRY.has(apps,'adguard'):
         heading('AdGuard Home','COMPROBACIÓN DEL PANEL')
         verify_https(ssh,host)
         if scopes:enable_dns(ssh,host,scopes,facts,lambda:run('doctor'))
-    if apps!='adguard':
+    if REGISTRY.has(apps,'tailscale'):
         plan.link(run,facts)
         ensure_link(facts,run('doctor'))
     note('Instalación verificada. Puedes volver a ejecutar este mismo asistente para mantenimiento.',tone='green')
@@ -894,8 +975,8 @@ def wizard(host,port,apps,ssh):
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args:
-        if args == ['--demo-asistente']:
-            return preview_setup()
+        if args in (['--demo-asistente'],['--demo-asistente','3']):
+            return preview_setup(len(args)>1)
         if args == ['--demo-menu']:
             brand('VISTA PREVIA',preview=True)
             demo=ucg.Facts('arm64',{},set(),True,updates=True,tsdns=True,panel_access=True)
@@ -915,7 +996,7 @@ def main(argv=None):
         if args in (['--demo'],['--demo','20']):
             return preview_catalog(len(args)>1)
         if args in (['--help'],['-h']):
-            print('Uso · instalar.sh [--demo [20] | --demo-asistente | --demo-panel | --demo-menu]')
+            print('Uso · instalar.sh [--demo [20] | --demo-asistente [3] | --demo-panel | --demo-menu]')
             print('Con --demo-asistente recorres la configuración completa sin instalar.')
             print('Con --demo-menu puedes elegir una opción de mantenimiento sin ejecutarla.')
             print('Con --demo-panel eliges equipos y redes ficticias para la web de AdGuard.')

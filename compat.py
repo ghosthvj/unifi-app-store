@@ -24,7 +24,7 @@ class App:
 
 # The wizard starts with no selection. Profile names are stable CLI aliases.
 # Adding a checkbox must never silently expand an installed profile.
-APPLICATIONS = (
+BUILTINS = (
     App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Filtra anuncios y gestiona los nombres de tu red.'),
     App('tailscale', 'Tailscale', 'VPN', TS, 'Entra en tu red desde fuera con tu cuenta de Tailscale.'),
 )
@@ -32,7 +32,7 @@ BUNDLES = {'both': ('adguard', 'tailscale')}
 DEFAULT_PROFILE = 'both'
 
 
-def profiles(catalog=APPLICATIONS, bundles=BUNDLES):
+def profiles(catalog=BUILTINS, bundles=BUNDLES):
     """Build the public profile labels, keeping old CLI aliases stable."""
     entries = {item.key: item for item in catalog}
     if not entries or len(entries) != len(catalog) or set(bundles) & set(entries):
@@ -72,13 +72,124 @@ def profiles(catalog=APPLICATIONS, bundles=BUNDLES):
     return output
 
 
-# Every deployable selection has to be implemented on the gateway too.
-# A new card or a new group must not inherit another application's installer.
-INSTALL_PROFILES = {
-    'both': ('adguard', 'tailscale'),
-    'adguard': ('adguard',),
-    'tailscale': ('tailscale',),
-}
+@dataclass(frozen=True)
+class Question:
+    """A non-secret choice. The stable value, never the translated label, is stored."""
+    key: str
+    title: str
+    choices: tuple[tuple[str, str], ...]
+    default: str
+    advanced: bool = False
+
+    def __post_init__(self):
+        if (not re.fullmatch('[a-z][a-z0-9_]{0,39}', self.key)
+                or not self.choices or len(self.choices) > 20
+                or len(dict(self.choices)) != len(self.choices)
+                or self.default not in dict(self.choices)
+                or not all(re.fullmatch('[a-z0-9_-]{1,40}', k) for k, _ in self.choices)
+                or not all(t.isprintable() and t.strip() == t and t
+                           for t in (self.title, *(v for _, v in self.choices)))):
+            raise ValueError('Pregunta de aplicación no válida.')
+
+
+@dataclass(frozen=True)
+class LocalService:
+    """Only trusted, bundled Python services with the shared restricted unit."""
+    card: App
+    questions: tuple[Question, ...] = ()
+    requires: tuple[str, ...] = ()
+    conflicts: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if (not re.fullmatch(r'[a-z][a-z0-9_-]{0,40}', self.card.key)
+                or not re.fullmatch(r'(?:0|[1-9][0-9]{0,3})(?:[.](?:0|[1-9][0-9]{0,3})){2}', self.card.version)
+                or len(self.questions) > 20
+                or len({q.key for q in self.questions}) != len(self.questions)):
+            raise ValueError('Versión o preguntas no válidas para '+self.card.key+'.')
+
+    def source(self, root):
+        path = root / 'apps' / (self.card.key+'.py')
+        if (not path.is_file() or path.resolve() != path or path.stat().st_size > 256*1024):
+            raise ValueError('Archivo de aplicación ausente o no válido · '+self.card.key)
+        body = path.read_bytes()
+        if not body.strip():
+            raise ValueError('Aplicación vacía · '+self.card.key)
+        compile(body, str(path), 'exec', dont_inherit=True)
+        return body
+
+    def settings(self, answers):
+        fields = {q.key: q for q in self.questions}
+        if (not isinstance(answers, dict) or answers.keys() - fields.keys()
+                or any(not isinstance(v, str) or v not in dict(fields[k].choices)
+                       for k, v in answers.items())):
+            raise ValueError('Ajustes no válidos para '+self.card.name+'.')
+        return {k: answers.get(k, q.default) for k, q in fields.items()}
+
+
+class Registry:
+    """One linear catalog. Persist a canonical ID, display in catalog order."""
+    def __init__(self, services=()):
+        services = tuple(services)
+        self.cards = BUILTINS + tuple(service.card for service in services)
+        self.labels = profiles(self.cards)
+        self.local = {service.card.key: service for service in services}
+        self.keys = tuple(card.key for card in self.cards)
+        for key, service in self.local.items():
+            refs = (*service.requires, *service.conflicts)
+            if (key in refs or len(set(refs)) != len(refs)
+                    or not set(refs).issubset(self.keys)):
+                raise ValueError('Requisitos o incompatibilidades no válidos para '+key+'.')
+
+    def encode(self, ids):
+        ids = tuple(ids)
+        chosen = set(ids)
+        if not chosen or len(chosen) != len(ids) or not chosen.issubset(self.keys):
+            raise ValueError('Selección de aplicaciones no válida.')
+        for key, service in self.local.items():
+            if key not in chosen:
+                continue
+            for other in service.requires:
+                if other not in chosen:
+                    raise ValueError(f'{service.card.name} requiere {self.labels[other]}.')
+            for other in service.conflicts:
+                if other in chosen:
+                    raise ValueError(f'{service.card.name} es incompatible con {self.labels[other]}.')
+        for alias, members in BUNDLES.items():
+            if chosen == set(members):
+                return alias
+        return '+'.join(sorted(chosen))
+
+    def members(self, profile):
+        ids = BUNDLES.get(profile, profile.split('+'))
+        if self.encode(ids) != profile:
+            raise ValueError('Selección de aplicaciones no canónica.')
+        chosen = set(ids)
+        return tuple(k for k in self.keys if k in chosen)
+
+    def has(self, profile, *keys):
+        return set(keys).issubset(self.members(profile))
+
+    def label(self, profile):
+        return self.labels.get(profile) or ', '.join(self.labels[k] for k in self.members(profile))
+
+    def settings(self, profile, answers):
+        selected = [k for k in self.members(profile) if k in self.local]
+        if not isinstance(answers, dict) or answers.keys() - set(selected):
+            raise ValueError('Hay opciones de una aplicación no seleccionada.')
+        return {k: self.local[k].settings(answers.get(k, {})) for k in selected}
+
+
+# Inert example used only by --demo-asistente 3 and tests.
+SAMPLE_SERVICE = LocalService(
+    App('resumen', 'Resumen local', 'Ejemplo', '1.0.0', 'Registra la carga del equipo a intervalos.'),
+    (Question('interval', 'Frecuencia del resumen', (('60', 'Cada minuto'), ('300', 'Cada 5 minutos')), '300'),),
+)
+
+# Register reviewed services here. Never infer them from the contents of a directory.
+LOCAL_SERVICES = ()
+REGISTRY = Registry(LOCAL_SERVICES)
+APPLICATIONS = REGISTRY.cards
+INSTALL_PROFILES = {**BUNDLES, **{key: (key,) for key in REGISTRY.keys}}
 
 
 def checked_profiles(catalog=APPLICATIONS, bundles=BUNDLES):
@@ -243,8 +354,9 @@ class Facts:
         if any(not p.isascii() or not p.isdecimal() or not 1 <= int(p) <= 65535 for p in busy):
             raise ValueError("Inventario de puertos incorrecto")
         apps=values("APPS") or ["both"]
-        if len(apps)!=1 or apps[0] not in INSTALL_PROFILES:
+        if len(apps)!=1:
             raise ValueError("No se reconoce la selección del gateway")
+        selected = REGISTRY.members(apps[0])
         peer=(values("PEER") or [""])[0]
         if peer:
             try: peer=str(ipaddress.IPv4Address(peer))
@@ -261,7 +373,7 @@ class Facts:
         return cls(arch[0], interfaces, set(map(int,busy)), values("EXISTS") == ["1"],
                    apps[0], peer, link, bool(values("CUSTOM")),zones,values("TS_OPTIONS")==["1"],
                    values("PYTHON") in ([],["1"]),values("UPDATES")==["1"],
-                   values("TSDNS")==["1"] and apps==["both"],values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")))
+                   values("TSDNS")==["1"] and set(BUNDLES["both"]).issubset(selected),values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")))
 
     def resolve(self, value, host):
         if value == "auto":

@@ -140,12 +140,40 @@ python3 ucg.py --host 192.168.1.1 exercise --lists listas --lan 192.168.1.1/24 -
 
 ## Cómo añadir una aplicación al catálogo
 
-La pantalla es común a todas las aplicaciones. El asistente empieza con todas las casillas vacías. Usa el identificador de cada aplicación para recordar su marca al buscar o pasar de página. Los números corresponden al orden del catálogo de esa versión.
+El asistente muestra una casilla por aplicación, pregunta **una por una en el orden del catálogo** y pide una sola confirmación. Prueba las tres pantallas con `sh instalar.sh --demo-asistente 3`. La tercera es un ejemplo. El ZIP de esta versión instala AdGuard Home y Tailscale.
 
-1. Añade una entrada en `APPLICATIONS` en [compat.py](compat.py). Dale un identificador permanente, un nombre, una categoría, la versión y una descripción corta. El catálogo contiene datos de presentación. No ejecuta comandos ni acepta scripts de terceros.
-2. Implementa el instalador, la comprobación de salud, el arranque, la copia de seguridad, la actualización, la recuperación y la retirada del servicio. Define los binarios por arquitectura, las huellas, los puertos y sus restricciones. Comprueba qué redes se ven afectadas.
-3. Declara los perfiles compatibles en `INSTALL_PROFILES` y los grupos que se pueden instalar juntos en `BUNDLES`. Conserva los identificadores antiguos. En particular, `both` sigue significando AdGuard Home y Tailscale. El gestor del gateway, el empaquetador y el actualizador deben reconocer los mismos perfiles.
-4. Prueba el instalador individual y cada combinación permitida en una máquina aislada. Incluye puertos ocupados, corte de conexión, arranque en frío, vuelta atrás y lectura de una instalación anterior. Actualiza la lista de archivos permitidos en [la herramienta de empaquetado](tools/crear_paquete.py).
-5. Ejecuta `python3 -EB -m unittest discover -s tests`. [Las pruebas del selector](tests/test_catalog.py) incluyen un catálogo simulado con veinte aplicaciones. Ese ensayo comprueba la navegación y la selección. Los servicios disponibles en esta versión son AdGuard Home y Tailscale.
+### Un servicio local en dos archivos
 
-Si faltan perfiles o se mezclan aplicaciones incompatibles, el asistente detiene la operación antes de descargar o activar servicios. Una nueva aplicación requiere integración y pruebas en el gateway.
+Para un proceso Python sin red, sin permisos de administrador y sin datos persistentes propios, usa `LocalService`. El gestor se ocupa de la selección, las preguntas, los ajustes, el arranque, la comprobación del estado, la actualización, la reparación y la retirada.
+
+1. Crea `apps/resumen.py` a partir de [examples/resumen.py](examples/resumen.py). Usa Python 3.9 o posterior y la biblioteca estándar. Con `--check archivo.json` el programa valida los ajustes y termina con éxito o error. Con solo `archivo.json` sigue en primer plano.
+2. En [compat.py](compat.py), añade `SAMPLE_SERVICE` a `LOCAL_SERVICES`. Para probar el ejemplo completo en una copia de desarrollo, deja `LOCAL_SERVICES = (SAMPLE_SERVICE,)`. Esta es la ficha del ejemplo.
+
+```python
+SAMPLE_SERVICE = LocalService(
+    App('resumen', 'Resumen local', 'Ejemplo', '1.0.0', 'Registra la carga del equipo a intervalos.'),
+    (Question('interval', 'Frecuencia del resumen', (('60', 'Cada minuto'), ('300', 'Cada 5 minutos')), '300'),),
+)
+```
+
+Para otra aplicación elige un ID permanente y dale el mismo nombre al archivo. El último valor de cada pregunta es la respuesta predeterminada. Usa `advanced=True` para ocultar preguntas opcionales. Se guardan los identificadores de las respuestas. Evita contraseñas y otros secretos en estos campos.
+
+- `requires=('adguard',)` exige que el usuario marque también AdGuard. `conflicts=('tailscale',)` impide seleccionar las dos. Estas reglas controlan la selección, no el orden de arranque.
+- `both` siempre representa AdGuard y Tailscale. Las demás combinaciones se forman automáticamente. Por ejemplo, las tres del ensayo se identifican como `adguard+resumen+tailscale`.
+- El empaquetador solo incorpora los archivos registrados. Guarda los ajustes de cada servicio en `/data/ucg-fiber/apps/<id>.json`. Las actualizaciones del gestor conservan las respuestas y validan que funcionen con la nueva versión antes de detener el servicio. Cada aplicación debe seguir aceptando sus ajustes anteriores.
+
+### Qué probar al añadir una aplicación
+
+```sh
+python3 -EB -m unittest discover -s tests -p test_extensions.py
+sh instalar.sh --demo-asistente
+python3 -IB tools/crear_paquete.py
+```
+
+La primera orden comprueba el catálogo y el contrato de los servicios. La segunda permite recorrer tu selección sin instalar. La última construye el ZIP y ejecuta todas las pruebas en la copia extraída. Prueba en un equipo aislado la nueva aplicación sola, con las que interactúa, al reiniciar, al actualizar y al desinstalar. Añade pruebas específicas de su función y de los fallos que pueda provocar.
+
+### Límites del servicio local
+
+La [unidad común](gateway/local.service) usa una cuenta temporal sin privilegios, red aislada y límites de 64 MiB, 10 % de un núcleo y ocho tareas. Requiere systemd 247 o posterior y soporte del sistema para esas restricciones. El código se distribuye con el gestor. La actualización diaria de AdGuard y Tailscale se gestiona por separado.
+
+Una aplicación que necesite puertos, acceso a la LAN, binarios externos o permisos especiales requiere una integración revisada y pruebas específicas. Reutiliza el selector y crea su propio paso de configuración en `STEPS`. Define el origen verificado del programa, los permisos mínimos, la comprobación de salud y cómo revertir sus cambios. El catálogo no acepta órdenes de consola ni URL arbitrarias.

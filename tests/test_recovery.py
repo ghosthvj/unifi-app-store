@@ -136,5 +136,7 @@ mv() { [[ $1 == -Tf ]] || exit 13; "$PY" -IBc 'import sys,os;os.replace(*sys.arg
                 ucg.execute(ssh,'repair')
                 argv=command.call_args.args[0]
                 self.assertIn('bash -s -- repair',' '.join(argv))
-                self.assertEqual(command.call_args.kwargs['input'],(ucg.GATEWAY/'manage').read_bytes())
+                original=(ucg.GATEWAY/'manage').read_bytes()
+                allowlist=b'LOCAL_KEYS=(' + ' '.join(ucg.REGISTRY.local).encode('ascii') + b')'
+                self.assertEqual(command.call_args.kwargs['input'],original.replace(b'LOCAL_KEYS=()',allowlist))
                 self.assertTrue(command.call_args.kwargs['check'])

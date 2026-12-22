@@ -18,7 +18,7 @@ Espera a ver **Comando temporal copiado**. No compartas ni grabes el contenido d
 
 ![Terminal del Mac tras generar la línea temporal desde la carpeta del ZIP con GitHub CLI](capturas/00-preparar-en-mac.png)
 
-**En UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. Pega con **⌘V** y pulsa Intro. El router descarga y comprueba el ZIP. Si Debug recorta la línea, cancela con Ctrl+C y usa SSH local. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
+**En UniFi Network**, abre **Dispositivos → tu router → Ajustes → Debug**. No necesitas activar SSH para entrar en Debug. Acepta el aviso si estás de acuerdo. Pega con **⌘V** y revisa que la línea esté completa antes de pulsar Intro. Ubiquiti desaconseja pegar líneas largas en Debug. El router descarga y comprueba el ZIP. Si Debug recorta la línea, cancela con Ctrl+C y usa SSH local. Si ves **Hay una instalación**, ve a [Mantenimiento](mantenimiento.md).
 
 <details>
 <summary>Linux, otra versión o instalación por SSH</summary>
@@ -64,6 +64,7 @@ Con Python 3.9 o posterior, abre la carpeta del proyecto en macOS o Linux. Estas
 | Vista previa | Comando |
 | --- | --- |
 | Asistente completo con datos de ejemplo | `sh instalar.sh --demo-asistente` |
+| Tres aplicaciones, incluida una de ejemplo | `sh instalar.sh --demo-asistente 3` |
 | Selector de aplicaciones | `sh instalar.sh --demo` |
 | Menú de mantenimiento | `sh instalar.sh --demo-menu` |
 | Acceso al panel de AdGuard | `sh instalar.sh --demo-panel` |
@@ -98,7 +99,7 @@ Las fichas de demostración solo aparecen con `--demo 20`. El instalador comprue
 Esta línea solo funcionará cuando el repositorio y la versión sean públicos. Mientras sean privados, usa el paso 1.
 
 ```bash
-( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.9/install.sh) && bash -c "$instalador" )
+( instalador=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.10/install.sh) && bash -c "$instalador" )
 ```
 
 ![Descarga simulada del instalador público y primera pregunta del asistente](capturas/01-aplicaciones.png)

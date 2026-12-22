@@ -1,10 +1,16 @@
 # Pruebas de UniFi App Store
 
+## Catálogo modular de la 1.4.10
+
+En una copia de laboratorio se registró [Resumen local](AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo). Se instaló solo, con AdGuard, con Tailscale y con ambas aplicaciones. También se canceló la instalación de las tres en el resumen. Se comprobaron los servicios seleccionados, el filtrado DNS cuando correspondía, la cuenta sin privilegios, el aislamiento de red y la memoria asignada al ejemplo. Se verificaron la reparación, la conservación de ajustes, el rechazo de una actualización defectuosa antes de parar el servicio y la vuelta a la versión anterior.
+
+En [las pruebas del catálogo](tests/test_extensions.py) se recorren las siete selecciones posibles con tres aplicaciones. Con veinte fichas se comprueban el orden, la numeración y la separación de ajustes. Las veinte aplicaciones son simuladas. El ZIP distribuido ofrece dos aplicaciones instalables. La 1.4.10 se prueba en laboratorio. La última verificación en el UCG Fiber físico corresponde a la 1.4.9.
+
 ## Asistente guiado de la 1.4.9
 
 El recorrido de prueba usa las mismas preguntas que una instalación nueva. Ejecuta `sh instalar.sh --demo-asistente` en la carpeta del ZIP. Marca una aplicación o ambas, acepta las propuestas con Intro o elige **3** para personalizar cada una. Comprueba el resumen. Incluso si escribes `INSTALAR`, la simulación termina sin descargar programas, vincular cuentas ni modificar el router.
 
-Las pruebas automáticas cubren el orden y el número de aplicaciones, los accesos del panel, el alcance del DNS, la vinculación inmediata o aplazada, las opciones avanzadas y la cancelación antes de aplicar cambios. La última versión probada en un UCG Fiber físico es la 1.4.7.
+Las pruebas automáticas cubren el orden y el número de aplicaciones, los accesos del panel, el alcance del DNS, la vinculación inmediata o aplazada, las opciones avanzadas y la cancelación antes de aplicar cambios. La actualización de la 1.4.9 en el UCG Fiber físico conservó los ajustes de las dos aplicaciones.
 
 ## Interfaz de la 1.4.8
 

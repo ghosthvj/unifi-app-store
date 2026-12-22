@@ -36,6 +36,12 @@ def versions(body):
     items=body.strip().split(' · ')
     parsed={}
     for part in items:
+        if part.startswith('Local '):
+            match=re.fullmatch(r'Local ([a-z][a-z0-9_-]{0,40}) (.+)',part)
+            require(match and 'local:'+match[1] not in parsed,'Servicio local no reconocido o repetido')
+            version(match[2])
+            parsed['local:'+match[1]]=match[2]
+            continue
         for app,key in KEYS.items():
             if part.startswith(key):
                 require(app not in parsed,'Versión repetida')
@@ -149,6 +155,7 @@ def menu_only(installed,target):
     before=(installed/'versions').read_text()
     after=(target/'versions').read_text()
     if versions(before)!=versions(after):return False
+    if versions(before).keys()-KEYS.keys():return False
     # Do not let a stale installer silently replace a later management program.
     prefix=r'^UniFi Gateway (\d+\.\d+\.\d+) · '
     a,b=(re.match(prefix,v) for v in (before,after))
@@ -189,6 +196,7 @@ def retain_newer(installed,target):
     new=versions(b)
     require(old.keys()==new.keys(),'Las aplicaciones del paquete no coinciden')
     keep=[app for app in new if version(old[app])>version(new[app])]
+    require(all(app in KEYS for app in keep),'No se puede bajar de versión un servicio local desde Actualizar')
     if not keep:return
     names=inventory(target)
     prior=inventory(installed)
@@ -273,6 +281,9 @@ def check(action):
     inventory(here)
     changes=[]
     for app,prev in installed.items():
+        if app.startswith('local:'):
+            print(f'{app[6:]} · {prev} · se actualiza con el gestor',flush=True)
+            continue
         art=metadata(app,arch)
         update=available(prev,art.release)
         print(f'{app} · local {prev} · estable {art.release} · '+('actualización disponible' if update else 'al día'),flush=True)

@@ -15,7 +15,8 @@ from compat import APPLICATIONS, BUNDLES, profiles
 
 class Selection:
     """Keep the selection by stable app ID, independently of visible rows."""
-    def __init__(self, apps, bundles):
+    def __init__(self, apps, bundles, *, registry=None):
+        self.registry = registry
         profiles(apps, bundles)
         self.apps = {app.key:app for app in apps}
         self.numbers = {key:str(i) for i,key in enumerate(self.apps,1)}
@@ -38,6 +39,8 @@ class Selection:
     def confirm(self):
         if not self.chosen:
             raise ValueError('Marca al menos una aplicación antes de continuar.')
+        if self.registry is not None:
+            return self.registry.encode(self.chosen)
         if len(self.chosen)==1:
             return next(iter(self.chosen))
         profile = self.groups.get(frozenset(self.chosen))
@@ -289,8 +292,8 @@ def draw(picker, ink, keys, columns, height, message):
     return rows, size
 
 
-def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False):
-    picker = Selection(apps,bundles)
+def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None):
+    picker = Selection(apps,bundles,registry=registry)
     message = ''
     last = None
     with keyboard() as fd:

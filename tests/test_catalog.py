@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compat import APPLICATIONS, BUNDLES, App, profiles, checked_profiles
+from compat import APPLICATIONS, BUILTINS, BUNDLES, App, profiles, checked_profiles
 import instalar as w
 import selector
 import router
@@ -24,7 +24,7 @@ class Terminal(io.StringIO):
 
 EXTRA = tuple(App('app'+str(i),'Aplicación '+str(i),'Red','1.2.3','Descripción breve.')
               for i in range(1,19))
-MANY = APPLICATIONS + EXTRA
+MANY = BUILTINS + EXTRA
 
 
 class Catalog(unittest.TestCase):
@@ -41,7 +41,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(len(prompts),3)
         self.assertEqual(val,'both')
         self.assertEqual(BUNDLES['both'],('adguard','tailscale'))
-        self.assertEqual(list(checked_profiles()),['both','adguard','tailscale'])
+        self.assertEqual(list(checked_profiles()),['both',*(card.key for card in APPLICATIONS)])
         first = screen.split('¿Qué quieres instalar?')[1]
         self.assertIn('0 de 20', first)
         self.assertNotIn('[x]', first)
@@ -75,8 +75,8 @@ class Catalog(unittest.TestCase):
 
     def test_preview_uses_the_same_picker_without_ssh_or_installation(self):
         for args,keys,expected in (
-                (['--demo'],['2',''],'Has marcado 1 de 2'),
-                (['--demo','20'],['1','p','20','*',''],'Has marcado 2 de 20'),
+                (['--demo'],['2',''],f'Has marcado 1 de {len(APPLICATIONS)}'),
+                (['--demo','20'],['1','p','20','*',''],f'Has marcado 2 de {max(20,len(APPLICATIONS))}'),
                 (['--demo','20'],['/vpn','2','/','1','q'],'Cancelado'),
                 (['--help'],[],'Uso · instalar.sh')):
             with self.subTest(args=args),redirect_stdout(io.StringIO()) as out, \

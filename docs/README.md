@@ -9,6 +9,7 @@
 | Ver si el filtro funciona | [Abrir AdGuard](instalacion.md#8-guarda-la-contraseña-y-abre-el-panel) · [Probar el DNS](instalacion.md#9-prueba-antes-de-cambiar-dhcp) |
 | Acceder desde fuera de casa | [Vincular Tailscale, compartir redes y ofrecer salida](tailscale.md) |
 | Actualizar o cambiar opciones | [Menú de mantenimiento](mantenimiento.md) |
+| Revisar permisos y accesos | [Qué cambia en el router](seguridad.md) |
 | Recuperar el DNS o desinstalar | [Soluciones paso a paso](recuperacion.md) |
 
 ## Probar el asistente sin instalar
@@ -16,6 +17,8 @@
 En la carpeta del ZIP ejecuta `sh instalar.sh --demo-asistente`. Marca las aplicaciones con **Espacio** y avanza con **Intro**. La opción **3** abre los ajustes avanzados de la aplicación que figura arriba.
 
 ![Asistente con AdGuard Home como primera aplicación y Tailscale como segunda](capturas/01h-asistente.png)
+
+Para ver el asistente con tres aplicaciones, ejecuta `sh instalar.sh --demo-asistente 3`. [Resumen local](../AVANZADO.md#cómo-añadir-una-aplicación-al-catálogo) sirve de ejemplo y solo aparece en esa demostración.
 
 ## Si ya está instalado
 
