@@ -172,8 +172,18 @@ def public_command(current):
     return ok
 
 
-def exercise(script,token=''):
-    require(b'--comprobar' in script and b'sha256sum' in script,'No se recibió el lanzador')
+def rendered(prefix,private):
+    template = (HERE.parent/'canal'/'inicio.sh').read_text(encoding='utf-8')
+    version,digest = prefix.split('/')[-2:]
+    header = "headers['Authorization'] = 'Bearer ' + os.environ['UNIFI_ENSAYO']" if private else ''
+    return (template.replace('@VERSION@',version).replace('@DIGEST@',digest)
+            .replace('@URL@',ORIGIN+prefix+'/app.zip').replace('@AUTH@',header)).encode()
+
+
+def exercise(script,prefix,token=''):
+    known = rendered(prefix,bool(token))
+    print('Lanzador recibido',len(script),hashlib.sha256(script).hexdigest(),flush=True)
+    require(script==known,'El lanzador no coincide con el validado en main. Revisa la versión del Worker.')
     # No se heredan las credenciales de GitHub ni las del proceso que publica.
     env = dict(PATH='/usr/bin:/bin',LANG='C.UTF-8',NO_COLOR='1',TERM='dumb',UNIFI_ENSAYO=token)
     proc = sp.run(['bash','-s','--','--comprobar'],input=script,capture_output=True,env=env,timeout=185)
@@ -221,7 +231,7 @@ def deliver(release,trial):
         except urllib.error.HTTPError as e:
             if e.code!=404 or attempt==7:raise
             time.sleep(10)
-    exercise(call(prefix+'/inicio.sh', token),token)
+    exercise(call(prefix+'/inicio.sh', token),prefix,token)
     if trial:
         unavailable(prefix+'/inicio.sh')
         unavailable(path)
@@ -233,7 +243,7 @@ def deliver(release,trial):
     require(call(prefix+'/activar',token,'POST',b'')==b'OK','No se confirmó la publicación')
     for _ in range(10):
         if read_current()==dict(version=tag[1:],sha=digest):
-            exercise(call('/'))
+            exercise(call('/'),prefix)
             print('Versión pública verificada',tag)
             return
         time.sleep(8)
