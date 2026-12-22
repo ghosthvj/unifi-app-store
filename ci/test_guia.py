@@ -1,12 +1,24 @@
-"""Prueba las líneas que copia el usuario, sin red, credenciales ni acceso al router."""
+"""Comprueba el catálogo y el comando de inicio sin red ni acceso al router."""
 import re
 import subprocess
 import unittest
 
 import verificar as ci
+from compat import APPLICATIONS
 
 
 class GuiaPublica(unittest.TestCase):
+    def test_catalogo_del_readme(self):
+        intro = (ci.ROOT / 'README.md').read_text(encoding='utf-8').split('## Cómo empezar')[0]
+        count = re.search(r'\b(\d+) apps? disponibles?\b', intro)
+        self.assertIsNotNone(count, 'Indica cuántas apps hay disponibles en el README')
+        self.assertEqual(int(count[1]), len(APPLICATIONS))
+        rows = [line.split('|') for line in intro.splitlines() if line.startswith('|')][2:]
+        self.assertEqual(len(rows), len(APPLICATIONS), 'Actualiza la tabla del catálogo')
+        for row, app in zip(rows, APPLICATIONS):
+            self.assertIn(app.name, row[1])
+            self.assertEqual(row[2].strip(), app.category)
+
     def test_comando_del_primer_bloque(self):
         version = ci.pack.version(ci.pack.collect(ci.ROOT)[1])
         url = f'https://raw.githubusercontent.com/jcastro/unifi-app-store/v{version}/install.sh'
