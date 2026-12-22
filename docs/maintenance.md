@@ -38,6 +38,8 @@ Select the **Installed** app you want to manage. Use **Back** to return to the s
 
 Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Choose **Continue**, review which devices will use AdGuard or UniFi DNS and choose **Apply**. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN.
 
+To repeat the [DHCP DNS check](installation.md#check-dns-before-changing-dhcp), keep the current selection and choose **Continue**. This makes no changes. The wizard also checks after applying a new selection or resuming filtering.
+
 Changing or pausing local filtering leaves Tailscale running. Manage remote DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns).
 
 ### Upgrading an older DNS redirect

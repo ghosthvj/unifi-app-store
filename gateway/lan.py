@@ -408,7 +408,98 @@ def show_rate():
     if line:
         print(line)
 
+# UniFi generates one IPv4 DHCP pool per file. Only read its range and
+# option 6. Do not query clients, transmit reservations or contact a controller.
+DHCP_DIRS=(Path('/run/dnsmasq.dhcp.conf.d'),Path('/run/dnsmasq.conf.d'))
+DHCP_LIMIT=1024*1024
+
+
+def dhcp_pool(text):
+    """Match a DNS option to a single tagged range, never to a filename or router option."""
+    ranges=[]
+    offers=[]
+    for line in text.splitlines():
+        key,sep,data=line.partition('#')[0].partition('=')
+        if not sep or key.strip() not in ('dhcp-range','dhcp-option','dhcp-option-force'):continue
+        fields=[s.strip() for s in data.split(',',16)]
+        if key.strip()=='dhcp-range':
+            if len(fields)>=4 and fields[0].startswith('set:') and ':' not in fields[1]:
+                ranges.append(fields)
+            continue
+        for i,value in enumerate(fields):
+            if value.lower() in ('option:dns-server','6','option:6'):
+                offers.append((fields[:i],fields[i+1:]))
+                break
+            if not value.startswith('tag:'):break
+    if len(ranges)!=1:return None
+    tag,start,end,mask=ranges[0][:4]
+    tag=tag[4:]
+    if not tag:return None
+    # UniFi tags usually include a readable name, device and encoded subnet.
+    # A name is a display hint only. Check both ends of the pool.
+    name=''
+    label=re.fullmatch(r'net_([\w .-]{1,64})_([\w.-]+)_([0-9-]+)',tag)
+    if mask.startswith('255.'):
+        network=ip.IPv4Network((start,mask),strict=False)
+    elif label and re.fullmatch(r'\d+[smhdw]?|infinite',mask):
+        # A lease time can immediately follow the pool if the mask is implicit.
+        encoded,_,prefix=label[3].rpartition('-')
+        network=ip.IPv4Network(encoded.replace('-','.')+'/'+prefix)
+    else:return None
+    first=ip.IPv4Address(start)
+    last=first if end=='static' else ip.IPv4Address(end)
+    if not network.network_address<=first<=last<=network.broadcast_address:return None
+    if label:
+        if label[3]!=str(network).replace('.','-').replace('/','-'):return None
+        name=label[1].strip()
+    if len(offers)!=1 or offers[0][0]!=['tag:'+tag]:return str(network),name,None
+    servers=offers[0][1]
+    if len(servers)>8:return str(network),name,None
+    try:addresses=[ip.IPv4Address(v) for v in servers]
+    except ValueError:return str(network),name,None
+    if any(v.is_unspecified or v.is_multicast or int(v)==0xffffffff for v in addresses):
+        return str(network),name,None
+    return str(network),name,list(dict.fromkeys(map(str,addresses)))
+
+
+def dhcp_records(networks):
+    """Read only bounded regular files. Omitted networks have unconfirmed DHCP settings."""
+    import stat
+    wanted={str(ip.IPv4Network(s)) for s in networks}
+    if not 1<=len(wanted)<=16:return {}
+    found={}
+    try:
+        folder=next((d for d in DHCP_DIRS if d.exists()),None)
+        if not folder or folder.is_symlink() or not folder.is_dir():return {}
+        budget=4*DHCP_LIMIT
+        for index,path in enumerate(folder.glob('dhcp.dhcpServers-net*.conf')):
+            if index>=256:return {}
+            # Do not follow links or block on special files under /run.
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as f:
+                info=os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size>min(budget,DHCP_LIMIT):return {}
+                data=f.read(min(budget,DHCP_LIMIT)+1)
+                if len(data)!=info.st_size:return {}
+                budget-=len(data)
+            try:
+                record=dhcp_pool(data.decode('utf-8'))
+            except ValueError:
+                continue
+            if not record:continue
+            net,name,servers=record
+            if net not in wanted:continue
+            # Multiple pools for one subnet may advertise different options.
+            found[net]=['',None] if net in found else [name,servers]
+    except OSError:
+        return {}
+    return found
+
+
 def main(action,*args):
+    if action=='dhcp-dns':
+        print(json.dumps(dhcp_records(args)))
+        return
     os.umask(0o077)
     if action=='quota':
         show_rate()

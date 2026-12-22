@@ -117,6 +117,7 @@ def reenable(facts,run):
     ucg.execute([],'lan-preview',scopes)
     if w.actions('Enable',safe_default=True):
         apply_dns(scopes,facts,run)
+        w.show_dhcp([],scopes)
 
 def initial_dns_scopes():
     """Choose from configured sources if an older manager discarded the selection."""
@@ -170,6 +171,7 @@ def edit_dns():
     w.heading('AdGuard Home','LOCAL DNS')
     if set(current)==set(scopes):
         w.note('No DNS changes.')
+        w.show_dhcp([],scopes)
         return
     if 'target' in rows[0]:
         if not scopes[0].startswith(str(primary)+'='):
@@ -182,6 +184,7 @@ def edit_dns():
     if w.actions('Apply',safe_default=True):
         ucg.execute([],'edit-dns',(hashlib.sha256(raw).hexdigest(),*scopes))
         w.note('Local DNS networks updated.',tone='green')
+        w.show_dhcp([],scopes)
 
 
 def maintenance(run,facts,host,installed):
@@ -244,7 +247,7 @@ def wizard(installed=False,add=False,new=None):
     if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
-    if not plan.summary(updates=not adding):
+    if not plan.summary(updates=not adding,ssh=[]):
         print('Canceled before installation.')
         return 'again'
     w.stage(1,'Download, verify and test in isolation')
@@ -282,7 +285,7 @@ def wizard(installed=False,add=False,new=None):
                 w.note('Cloud connection unconfirmed. Check https://unifi.ui.com/',tone='gold')
             if scopes:
                 w.detail('DNS filtering',', '.join(scope.split('=')[-1] for scope in scopes))
-                w.note('DHCP unchanged. Test DNS from a device on each selected network.',tone='muted')
+                w.show_dhcp([],scopes)
             else:
                 w.note('Local DNS only. Client DNS is unchanged.',tone='muted')
         else:

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.27](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.27) · 2026-12-22
+
+**Read-only DHCP DNS check for AdGuard Home · Pre-release**
+
+- Check the IPv4 DNS servers UniFi advertises on each selected network before installation and again after setup. Show the current DNS servers and the gateway IP to use when a change is needed.
+- Flag extra resolvers that can bypass filtering. Ask for a manual check when local DHCP information is unavailable or ambiguous. Keep single-device advice limited to that device.
+- Repeat the check under **AdGuard Home → Change DNS networks** by choosing **Continue** with the selection unchanged. No DHCP settings or leases are modified.
+
 ## [1.4.26](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.26) · 2026-12-22
 
 **Separate app settings · Pre-release**

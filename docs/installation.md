@@ -7,7 +7,7 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.26/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.27/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
@@ -50,13 +50,26 @@ To find the URL again, select **AdGuard Home → Dashboard URL and sign-in**. Th
 
 ### Check DNS before changing DHCP
 
-From the selected device, replace the example gateway address with yours.
+The wizard reads the IPv4 DNS servers advertised by UniFi for the networks you selected. It checks before installation and again when setup finishes. **It never changes DHCP or renews leases.**
+
+| Result | What to do |
+| --- | --- |
+| Gateway only | No DHCP change needed. |
+| **Change** | Test the gateway first. Then set the network’s only DNS server to the IP after the arrow. A second resolver can bypass filtering. |
+| **Verify** | The local DHCP settings are missing or unclear. Check the listed IP on the actual DHCP server, which may be external. |
+| **Test only** | Set DNS on the selected device only. Leave network DHCP unchanged. |
+
+From a device on the selected network, replace the example gateway address with the IP shown for that network.
 
 ```sh
 nslookup -type=A ucg-block.test 192.168.1.1
 nslookup -type=A example.org 192.168.1.1
 ```
 
-Expect `0.0.0.0` for the first query and a normal address for the second. With `dig`, repeat using `dig +tcp @192.168.1.1 ucg-block.test A`. Check the AdGuard query log and [Site Manager](https://unifi.ui.com/). Only clients sending DNS to the gateway use this path. The installer leaves DHCP unchanged. If you later change DHCP, use each selected network’s own gateway address and renew one test client first.
+Expect `0.0.0.0` for the first query and a normal address for the second. With `dig`, repeat using `dig +tcp @192.168.1.1 ucg-block.test A`. Check the AdGuard query log and [Site Manager](https://unifi.ui.com/). Only clients sending DNS to the gateway use this path. The installer leaves DHCP unchanged.
+
+For a network marked **Change**, open [UniFi Network → Settings → Networks](https://help.ui.com/hc/en-us/articles/15179064940439-UniFi-DNS-Records-and-Local-Hostnames), choose the network and find **DNS Server**. Enter only the recommended gateway IP. Renew one test client’s lease and check its DNS again. Review any existing local DNS dependencies before replacing a server.
+
+To repeat the check, open **AdGuard Home → Change DNS networks** and choose **Continue** without changing the selection. This reads the gateway’s DHCP configuration. It cannot confirm what each client uses, including manual, encrypted or IPv6 DNS.
 
 For Tailscale, check the gateway in [Machines](https://login.tailscale.com/admin/machines). To install the other app, [reopen the menu](maintenance.md).

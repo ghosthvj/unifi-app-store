@@ -22,7 +22,7 @@ import sys
 import tempfile
 import textwrap
 import ucg
-from gateway.lan import probe, validate as validate_dns
+from gateway.lan import dhcp_records, probe, validate as validate_dns
 
 from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE
 import selector
@@ -550,6 +550,94 @@ def check_domain(host,name,port=53):
         offset+=10+length
     raise ValueError(f'No usable address for {name}. Check the filters and upstream DNS.')
 
+def dhcp_advice(ssh,scopes):
+    """Compare option 6 only for whole LANs the user actually selected."""
+    targets=[]
+    for scope in scopes:
+        if scope=='--shared-listener':continue
+        address,_,source=scope.partition('=')
+        gateway=ucg.lan(address)
+        origin=ip.IPv4Network(source)
+        targets.append((str(gateway.ip),str(origin),origin==gateway.network))
+    networks=[source for _,source,whole in targets if whole]
+    records={}
+    if networks:
+        try:
+            if ssh==[]:
+                records=dhcp_records(networks)
+            elif ssh:
+                # The wizard can run on a Mac. Inspect only the gateway's
+                # generated files, even before the first app is installed.
+                cmd=ucg.transport(ssh,['python3','-IB','-','dhcp-dns',*networks])
+                data=sp.check_output(cmd,input=(ucg.GATEWAY/'lan.py').read_bytes(),
+                                     stderr=sp.DEVNULL,timeout=8)
+                if len(data)<=16384:records=json.loads(data)
+        except (OSError,ValueError,sp.SubprocessError):
+            records={}
+    result=[]
+    for gateway,source,whole in targets:
+        if not whole:
+            result.append(('device',source.removesuffix('/32'),gateway,[]))
+            continue
+        entry=records.get(source) if isinstance(records,dict) else None
+        name,servers='',None
+        if isinstance(entry,list) and len(entry)==2:
+            if isinstance(entry[0],str) and re.fullmatch(r'[\w .-]{1,64}',entry[0]):
+                name=entry[0].strip()
+            if isinstance(entry[1],list) and len(entry[1])<=8 and all(isinstance(s,str) for s in entry[1]):
+                try:servers=[str(ip.IPv4Address(s)) for s in entry[1]]
+                except ValueError:pass
+        label=f'{name} ({source})' if name else source
+        status='verify' if servers is None else 'ok' if servers==[gateway] else 'change'
+        result.append((status,label,gateway,servers))
+    return result
+
+
+def show_dhcp(ssh,scopes,*,review=False):
+    """An advisory only. Never interrupt setup when DHCP cannot be inspected."""
+    if not scopes or ssh is None:return
+    rows=dhcp_advice(ssh,scopes)
+    issues=[r for r in rows if r[0]!='ok']
+    if not issues:
+        note('DHCP DNS · All selected networks already use their gateway only.',tone='green')
+        return
+    lines=[]
+    width_limit=width()-2
+    def add(text,tone='gold'):
+        lines.extend((s,tone) for s in textwrap.wrap(text,width_limit,break_on_hyphens=False,break_long_words=False))
+    for status,label,gateway,servers in issues:
+        if status=='device':
+            add(f'Test only · Set DNS on {label} to {gateway}. Leave DHCP unchanged.')
+        elif status=='verify':
+            add(f'Verify · {label} · Check for {gateway} only.')
+        else:
+            old=', '.join(servers) or 'no servers'
+            add(f'Change · {label} · {old} → {gateway} only.')
+    if any(row[0]=='verify' for row in issues):
+        add('DHCP settings unconfirmed. Verify DNS on the server for that network.','muted')
+    if any(row[0]=='change' for row in issues):
+        add('After testing · UniFi Network → Settings → Networks → select network → DNS Server.','plain')
+    if review and len(lines)>4:
+        note(f'DHCP DNS · Check {len(issues)} of {len(rows)} selections after installation.',tone='gold')
+        return
+    # Leave space for the one-time password. Long reports get their own
+    # pages before the dashboard details on an interactive gateway.
+    height=selector.viewport()[1]
+    if not review and ssh==[] and selector.reserved_rows and len(lines)>max(1,height-21):
+        size=max(1,height-8)
+        for start in range(0,len(lines),size):
+            next_page()
+            heading('AdGuard Home','DHCP DNS')
+            note('Read-only check. Test DNS before changing any network.',tone='muted')
+            for line,tone in lines[start:start+size]:note(line,tone=tone)
+            if selector.menu_picker(['Continue'],1,{},ink) is None:break
+        next_page()
+        note('DHCP check complete. No DHCP settings changed.',tone='muted')
+        return
+    detail('DHCP DNS','Read-only check' if review else 'No DHCP settings changed','gold')
+    for line,tone in lines:note(line,tone=tone)
+
+
 def enable_dns(ssh,host,scopes,before,doctor):
     ucg.execute(ssh,'lan-preview',scopes)
     ucg.execute(ssh,'lan-on',scopes)
@@ -567,14 +655,8 @@ def enable_dns(ssh,host,scopes,before,doctor):
     else:note('Test filtering from each selected network. Management DNS is unchanged.')
     if len(scopes)>1:
         print('Test each additional network from a device connected to it.')
-    print('DHCP unchanged.')
-    for scope in scopes:
-        addr,src=scope.split('=')
-        print(f'  {src} → {addr.split("/")[0]}')
-    if len(scopes)==1 and scopes[0].endswith('/32'):
-        print('Test mode. Access is limited to the selected device. Expand coverage before changing DHCP.')
-    else:
-        print('After testing each network, set its DNS in UniFi to the corresponding router IP.')
+    show_dhcp(ssh,scopes)
+
 
 def yn(prompt,default=False):
     return choice(prompt,['No','Yes'],default=2 if default else 1)==2
@@ -1064,12 +1146,13 @@ class Setup:
     def advanced(self):
         return self.steps['tailscale'].advanced if 'tailscale' in self.steps else None
 
-    def summary(self, *, updates=True, preview=False):
+    def summary(self, *, updates=True, preview=False, ssh=None):
         next_page()
         heading('Review your selection', 'PREVIEW' if preview else 'BEFORE INSTALLATION')
         for key,step in self.steps.items():
             note(self.registry.labels[key],tone='title')
             step.show()
+            if key=='adguard' and not preview:show_dhcp(ssh,step.scopes,review=True)
         print()
         note('WAN, gateway DNS and DHCP stay unchanged.')
         if 'tailscale' in self.steps and not preview:
@@ -1475,7 +1558,7 @@ def wizard(host,port,apps,ssh):
     if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
-    if not plan.summary(updates=facts.gateway_python and not adding):
+    if not plan.summary(updates=facts.gateway_python and not adding,ssh=ssh):
         print('Canceled before installation.')
         return 'again'
     stage(1,'Download, verify and test in isolation')
