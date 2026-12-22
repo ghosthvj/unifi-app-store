@@ -17,6 +17,8 @@ class Selection:
     """Keep the selection by stable app ID, independently of visible rows."""
     def __init__(self, apps, bundles, *, registry=None):
         self.single = False
+        self.tools = {}
+        self.states = {}
         self.registry = registry
         profiles(apps, bundles)
         self.apps = {app.key:app for app in apps}
@@ -29,6 +31,8 @@ class Selection:
         self.focus = 0
 
     def matches(self):
+        if not self.query:
+            return [*self.apps, *self.tools]
         if self.query=='*':
             return [k for k in self.apps if k in self.chosen]
         return [k for k,a in self.apps.items()
@@ -220,8 +224,61 @@ def compact(picker, ink, keys, width, size, message):
     return rows, size
 
 
+def storefront(picker, ink, keys, columns, height, message):
+    """The same numbered catalog before and after the first installation."""
+    width = max(24, min(84, columns-2))
+    hits = picker.matches()
+    tools = len(picker.tools) if not picker.query else 0
+    # Leave space for the heading, section break, navigation and input line.
+    room = max(1, height-9-(1 if message else 0))
+    details = width >= 58 and len(hits) + 2*(len(hits)-tools) <= room
+    size = max(1, room)
+    shown, page, pages = picker.page(size)
+    title = 'Apps' + (f'   {page}/{pages}' if pages>1 else '')
+    if picker.query:
+        title = fit('Apps  /  '+picker.query, max(6, width-21))
+    hint = 'Choose one app' if not picker.tools else 'Install or manage'
+    rows = ['', '  '+ink(title,'accent')+ink(hint.rjust(width-len(title)-2),'muted'), '']
+    digits = len(str(len(picker.numbers)))
+    section = False
+    for i, key in enumerate(shown):
+        active = keys and i == picker.focus % size
+        tool = key in picker.tools
+        if tool and not section:
+            rows.append(ink('  Store','accent'))
+            section = True
+        name = picker.tools[key] if tool else picker.apps[key].name
+        state = '' if tool else picker.states.get(key,'Available')
+        lead = ('  › ' if active else '    ')+picker.numbers[key].rjust(digits)+'  '
+        limit = width-len(lead)-2
+        label = fit(name, max(3,limit-len(state)-1))
+        left = lead + label
+        right = state.rjust(width-len(left)-2)+'  '
+        if active:
+            rows.append(ink(left,'focus')+ink(right,'picked' if state=='Installed' else 'focus'))
+        else:
+            color = {'Installed':'green','Unavailable':'gold'}.get(state,'muted')
+            rows.append(ink(lead,'muted')+ink(label,'plain' if tool else 'title')+ink(right.rstrip(),color))
+        if details and not tool:
+            card = picker.apps[key]
+            rows.append(ink(' '*len(lead)+fit(card.description,limit),'muted'))
+            rows.append('')
+    if not shown:
+        rows.append(ink('  No results. / show all','gold'))
+    if message:
+        rows.append(ink(fit('  '+message,width),'gold'))
+    if pages>1 or picker.query:
+        rows.append(ink(fit('  n/p pages   /text search   / show all',width),'muted'))
+    rows.append('')
+    hints = '↑ ↓ Move   Enter Select   q Quit' if keys else 'Number or name   q Quit'
+    rows.append(ink(fit('  '+hints,width),'muted'))
+    return rows, size
+
+
 def draw(picker, ink, keys, columns, height, message):
     """Return one bounded view, with stable indices when paging and filtering."""
+    if picker.single:
+        return storefront(picker,ink,keys,columns,height,message)
     width = max(28,min(84,columns-2))
     spacious = width>=62 and height>=21
     size = max(2,min(7,(height-11)//(3 if spacious else 2)))
@@ -316,16 +373,18 @@ def menu_picker(labels, default, sections, ink):
         digits = len(str(len(labels)))
         while True:
             dims = viewport()
-            width = max(1, dims.columns - 1)
+            width = max(1, min(84, dims.columns - 2))
             if width < 24 or dims.lines < 5:
                 return None
-            grouped = len(labels) + len(sections) + 3 <= dims.lines
+            grouped = len(labels) + len(sections) + 5 <= dims.lines
+            spacing = grouped and len(labels) + 2*len(sections) + 5 <= dims.lines
             size = len(labels) if grouped else min(len(labels), dims.lines - 3)
             start = max(1, min(focus - size // 2, len(labels) - size + 1))
             rows = []
             for i in range(start, start + size):
                 if grouped and i in sections:
-                    rows.append(ink(fit('  ─ ' + sections[i], width), 'muted'))
+                    if spacing and sections[i]:rows.append('')
+                    rows.append(ink(fit('    '+sections[i],width),'muted') if sections[i] else '')
                 active = i == focus
                 prefix = ('  › ' if active else '    ') + str(i).rjust(digits) + '  '
                 label = labels[i-1]
@@ -333,16 +392,18 @@ def menu_picker(labels, default, sections, ink):
                 parts = textwrap.wrap(label, width - len(prefix)) or ['']
                 room = dims.lines - 3 - len(rows) - (start + size - i - 1)
                 if grouped:
-                    room -= sum(k > i for k in sections)
+                    room -= sum(1+int(spacing and bool(name)) for k,name in sections.items() if k>i)
                 if len(parts) > room:
                     parts = parts[:room]
                     parts[-1] = fit(parts[-1], width - len(prefix) - 1) + '…'
-                rows.append(ink(prefix + parts[0], 'band' if active else 'plain'))
+                first = prefix + parts[0]
+                rows.append(ink(first.ljust(width) if active else first, 'focus' if active else 'plain'))
                 rows.extend(ink(' '*len(prefix) + part, 'title' if active else 'plain')
                             for part in parts[1:])
-            hint = '  ↑ ↓ Move   Enter Select   1–%d Jump   Ctrl+C Cancel' % len(labels)
+            hint = '  ↑ ↓ Move   Enter Select   1–%d Jump' % len(labels)
             if error:
                 hint = '  Enter a number from 1 to %d.' % len(labels)
+            if len(rows)+5 < dims.lines:rows.append('')
             rows.append(ink(fit(hint, width), 'gold' if error else 'muted'))
             if last and last[0] == dims:
                 print(f'\r\033[{last[1]}A\033[J', end='')
@@ -362,9 +423,21 @@ def menu_picker(labels, default, sections, ink):
                 error = True
 
 
-def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None, single=False):
+def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=None, single=False,
+            states=None, tools=None, initial=None):
     picker = Selection(apps,bundles,registry=registry)
     picker.single = single
+    if single:
+        picker.states = states or {}
+        picker.tools = tools or {}
+        for key in picker.tools:
+            if not key.startswith(':'):
+                raise ValueError('Store commands must be separate from app IDs.')
+            number = str(len(picker.numbers)+1)
+            picker.numbers[key] = number
+            picker.aliases[number] = key
+        if initial in picker.matches():
+            picker.focus = picker.matches().index(initial)
     message = ''
     last = None
     with keyboard() as fd:
@@ -385,7 +458,7 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
                 last = (dimensions,len(rows))
             if command in ('q','quit'):
                 if fd is not None:print()
-                print('  Canceled before installation.')
+                if not tools:print('  Canceled before installation.')
                 return None
             try:
                 if single:
@@ -398,7 +471,12 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
                         chosen = picker.aliases.get(command)
                     if chosen is None or chosen not in picker.matches():
                         raise ValueError('Choose one app by number or name.')
-                    if registry is not None:registry.encode((chosen,))
+                    if chosen in picker.tools:
+                        if fd is not None:print()
+                        return chosen
+                    if picker.states.get(chosen)=='Unavailable':
+                        raise ValueError('Unavailable with the current installation.')
+                    if registry is not None and not states:registry.encode((chosen,))
                     if fd is not None:print()
                     return (picker.apps[chosen].name,) if preview else chosen
                 if not command:

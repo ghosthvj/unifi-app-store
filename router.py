@@ -49,21 +49,22 @@ def panel_details(new_password=None):
     address,src=(D/'panel.conf').read_text().split()
     port=ucg.port((D/'ports.conf').read_text().split()[2])
     url=f'https://{ucg.lan(address).ip}:{port}/'
-    w.heading('AdGuard Home','DASHBOARD ACCESS')
+    w.heading('Dashboard access' if new_password else 'AdGuard Home','' if new_password else 'DASHBOARD')
     w.detail('Dashboard',url,'accent')
-    w.note('Access allowed from '+w.panel_access.describe(src))
+    w.detail('Allowed from',w.panel_access.describe(src),'plain')
     if new_password is not None:
         w.detail('Username','admin')
         w.detail('Password',new_password)
         w.note('Save this password now. It appears only once.',tone='gold')
     else:
-        w.note('Existing username and password kept.')
+        w.note('Sign in with your saved credentials.',tone='muted')
     try:
         der=ssl.PEM_cert_to_DER_cert((D/'tls/cert.pem').read_text(encoding='ascii'))
         if not der:raise ValueError()
     except (OSError,ValueError):
         w.note('Cannot read certificate. Open Status and diagnostics before signing in.',tone='gold')
     else:
+        print()
         w.note('Certificate SHA-256 fingerprint',tone='muted')
         print('  '+hashlib.sha256(der).hexdigest().upper())
         w.note('Compare it with the browser fingerprint before signing in.',tone='muted')
@@ -75,7 +76,8 @@ def apply_dns(scopes,before,run):
         port=ucg.port((D/'ports.conf').read_text().split()[0])
         for tcp in (False,True):probe('127.0.0.1',port,tcp)
         for domain in ('example.org','unifi.ui.com'):w.check_domain('127.0.0.1',domain,port)
-        w.ensure_link(before,run('doctor'))
+        after=run('doctor')
+        w.ensure_link(before,after)
     except BaseException:
         w.note('Local DNS verification failed. Removing the new rules.',tone='error')
         ucg.execute([],'dns-off')
@@ -88,6 +90,7 @@ def apply_dns(scopes,before,run):
         gateway,origin=entry.split('=')
         print(f'  {origin} → {gateway.split("/")[0]}')
     w.note('DHCP stays unchanged. In single-device mode, all other clients keep native DNS.')
+    return after
 
 def reenable(facts,run):
     endpoints=[ucg.lan((D/'address').read_text().strip())]
@@ -155,7 +158,7 @@ def maintenance(run,facts,host,installed):
             and not (D/'scope').exists() and not (D/'lan.json').exists()):
         dns_setup=lambda:reenable(facts,run)
     result=w.maintenance([],run,facts,host,offline=installed,dns_setup=dns_setup)
-    if result in ('exit','add'):return result
+    if result=='exit' or w.addition_key(result,facts):return result
     if (D/'current/open').is_file():return 'again'
 
 
@@ -172,18 +175,23 @@ def wizard(installed=False,add=False):
     if facts.existing:apps=facts.apps
     def run(*args):
         if args==('status',):return w.wizard_status([])
+        if args==('panel-info',):return panel_details()
         return ucg.main(['--host',host,'--apps',apps,*args],connection=[])
     adding=facts.existing
     if adding:
         host=local_host(facts)
         if not add:
             result=maintenance(run,facts,host,installed)
-            if result!='add':return result
+            apps=w.addition_key(result,facts)
+            if not apps:return result
+        elif add is True:
+            apps=w.choose_addition(facts)
+            if apps is None:return
+        else:
+            apps=w.addition_key('add:'+add,facts)
         if installed:
             w.note('Downloading the matching installer from GitHub. You will review the app before installation.')
-            return sp.run(['bash',str(D/'current/ui/install.sh'),'--add'],check=True)
-        apps=w.choose_addition(facts)
-        if apps is None:return
+            return sp.run(['bash',str(D/'current/ui/install.sh'),'--add',apps],check=True)
         w.note('Keeping '+w.REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
     if w.REGISTRY.has(apps,'adguard'):
         host=select_admin(facts)
@@ -209,12 +217,13 @@ def wizard(installed=False,add=False):
         installed_here=True
         ucg.generated_password=None
         w.wizard_status([],preparing=True)
-        w.ensure_link(facts,run('doctor'))
+        after=run('doctor')
+        w.ensure_link(facts,after)
         w.stage(3,'Updates and network settings')
         if not adding and w.vendor_updates(apps):run('updates-on')
         if scopes:
             w.heading('AdGuard Home','DNS CHECK')
-            apply_dns(scopes,facts,run)
+            after=apply_dns(scopes,facts,run)
         if w.REGISTRY.has(apps,'tailscale'):
             plan.link(run,facts)
             w.ensure_link(facts,run('doctor'))
@@ -223,14 +232,25 @@ def wizard(installed=False,add=False):
                 except (OSError,ValueError,sp.SubprocessError):
                     print('Tailscale status unconfirmed. Open Status and diagnostics to check.')
                 else:w.ts_summary(info)
-        print()
-        w.note('Installation complete on the gateway.',tone='green')
+        if password:
+            w.next_page()
+            w.heading('AdGuard Home','INSTALLED')
+            if 'unknown' in after.link[:2]:
+                w.note('Cloud connection unconfirmed. Check https://unifi.ui.com/',tone='gold')
+            if scopes:
+                w.detail('DNS filtering',', '.join(scope.split('=')[-1] for scope in scopes))
+                w.note('DHCP unchanged. Test DNS from a device on each selected network.',tone='muted')
+            else:
+                w.note('Local DNS only. Client DNS is unchanged.',tone='muted')
+        else:
+            w.note('Installation complete on the gateway.',tone='green')
         return 'again'
     finally:
         ucg.generated_password=None
         if (D/'enabled').is_file():
             if password:panel_details(password if installed_here else None)
-            w.note('To reopen the menu, run '+str(OFFLINE),tone='accent')
+            print()
+            w.note('Reopen with '+str(OFFLINE),tone='muted')
 
 def installed_paths():
     # Rollback removes the release that launched this menu. Stay in the
@@ -253,7 +273,7 @@ def main():
     parser=argparse.ArgumentParser(description='UniFi App Store on the gateway')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--installed',action='store_true')
-    mode.add_argument('--add',action='store_true')
+    mode.add_argument('--add',nargs='?',const=True,default=False)
     args=parser.parse_args()
     if os.geteuid()!=0 or sys.platform!='linux' or not Path('/run/systemd/system').is_dir() or not Path('/data').is_dir():
         raise ValueError('Run this menu as an administrator on the UniFi gateway.')

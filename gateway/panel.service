@@ -9,10 +9,13 @@ PartOf=ucgf-adguard.service
 JoinsNamespaceOf=ucgf-adguard.service
 [Service]
 Type=simple
+NotifyAccess=exec
+FileDescriptorStoreMax=15
+FileDescriptorStorePreserve=no
 Restart=on-failure
 RestartSec=12s
 Environment=UCG_WEB_PORT=@HTTP@
-ExecStartPre=+/usr/bin/python3 -EsB /data/ucg-fiber/current/ui/panel_access.py check @DEV@
+ExecStartPre=+/usr/bin/python3 -EsB /data/ucg-fiber/current/ui/panel_access.py check @DEV@ @HTTPS@
 ExecStart=/usr/bin/python3 -EsB /data/ucg-fiber/current/ui/panel_access.py serve @ADDR@:@HTTPS@ @DEV@ /data/ucg-fiber/tls/cert.pem /data/ucg-fiber/tls/key.pem
 MemoryMax=52M
 Environment=GOMEMLIMIT=32MiB

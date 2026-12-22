@@ -7,14 +7,14 @@
 Back up UniFi and check the [installer](../install.sh). From your local network, open **UniFi Network → Devices → your gateway → Settings → Debug**. Read the console warning. If Debug is unavailable, use an existing local SSH session with administrative access. The command must run on the gateway.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.17/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.4.18/install.sh) && bash -c "$installer" )
 ```
 
 Check that the line ends with `"$installer" )`. If it was cut short, press <kbd>Ctrl</kbd>+<kbd>C</kbd> and paste it again. The gateway downloads the release and checks the ZIP before starting the wizard.
 
 ## 2. Choose one app
 
-Use <kbd>↑</kbd> or <kbd>↓</kbd> and <kbd>Enter</kbd>, or type an app number and press <kbd>Enter</kbd>. Type `q` to exit. If you see a maintenance menu, the manager found an installation. [Add the missing app](maintenance.md#add-another-app) from there.
+Use <kbd>↑</kbd> or <kbd>↓</kbd> and <kbd>Enter</kbd>, or type an app number and press <kbd>Enter</kbd>. Type `q` to exit. Select an **Available** app to install it. Select an **Installed** app to [manage it](maintenance.md#manage-installed-apps).
 
 ![App selection](screenshots/choose.png)
 
@@ -43,6 +43,10 @@ The wizard shows a summary for the chosen app. Check it before typing `INSTALL`.
 ### Open the dashboard
 
 Save the **HTTPS URL**, username `admin` and generated password. The wizard displays the password once. On the authorized device, visit the printed URL, for example `https://192.168.1.1:13443/`. The port may differ. Open the browser’s certificate details and compare its SHA-256 fingerprint with the one in the console before signing in. Stop if they differ.
+
+![AdGuard Home completion screen with sample credentials](screenshots/adguard-finish.png)
+
+To find the URL again, select **AdGuard Home → Dashboard URL and sign-in**. The password only appears during setup.
 
 ### Check DNS before changing DHCP
 

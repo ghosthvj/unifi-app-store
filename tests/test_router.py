@@ -44,8 +44,8 @@ class Native(unittest.TestCase):
         for action in ['remove-app','purge']:
             for answer in ['','yes','delete','DELETE']:
                 run=Mock()
-                with patch.object(router.w,'maintenance_choice',return_value=('Delete',action,'')), \
-                     patch('builtins.input',side_effect=(['2'] if action=='remove-app' else [])+[answer]), \
+                with patch.object(router.w,'maintenance_choice',return_value=('Delete',action,'adguard')), \
+                     patch('builtins.input',side_effect=[answer]), \
                      patch.object(ucg,'execute') as cmd:
                     router.w.maintenance([],run,f,'10.24.0.1')
                     self.assertEqual(cmd.called,action=='remove-app' and answer=='DELETE')
@@ -82,7 +82,7 @@ class Native(unittest.TestCase):
                 patch.object(ucg,'execute',return_value=facts()) as query, \
                 patch.object(router.w,'wizard_status') as status, \
                 patch.object(router.w,'continue_menu',return_value=True) as resume, \
-                patch.object(router.w,'choice',side_effect=lambda title,labels: 1 if not status.called else labels.index('Exit')+1):
+                patch.object(router.w.selector,'catalog',side_effect=[':status',':exit']):
             (Path(d)/'current').mkdir()
             (Path(d)/'current/open').touch()
             router.session(False,False)
@@ -93,7 +93,7 @@ class Native(unittest.TestCase):
     def test_no_implicit_update(self):
         before=facts();before.updates=True
         go=Mock()
-        with patch('builtins.input',side_effect=['1']):router.w.maintenance([],go,before,'10.24.0.1',True)
+        with patch('builtins.input',side_effect=['4']):router.w.maintenance([],go,before,'10.24.0.1',True)
         go.assert_called_once_with('status')
     def test_restart_notice_before_confirmation(self):
         for key, word in [('2', 'REPAIR'), ('3', 'UPDATE'), ('4', 'ROLLBACK')]:
@@ -101,10 +101,11 @@ class Native(unittest.TestCase):
                 go = Mock()
                 output = io.StringIO()
 
-                def pick(title,labels):
+                def pick(title,labels,**kw):
                     group,action={'UPDATE':('Updates','Update and keep'), 'ROLLBACK':('Advanced','Roll back'),
                                   'REPAIR':('Advanced','Repair')}[word]
-                    prefix=group if title=='Main menu' else action
+                    self.assertEqual(title,group)
+                    prefix=action
                     return next(i for i,label in enumerate(labels,1) if label.startswith(prefix))
 
                 def cancel(prompt):
@@ -113,7 +114,7 @@ class Native(unittest.TestCase):
                     return 'no'
 
                 with contextlib.redirect_stdout(output), patch.object(router.w, 'choice', side_effect=pick), \
-                     patch('builtins.input', side_effect=cancel):
+                     patch.object(router.w.selector,'catalog',return_value=':updates' if word=='UPDATE' else ':advanced'), patch('builtins.input', side_effect=cancel):
                     router.w.maintenance([], go, facts(), '10.24.0.1')
                 go.assert_not_called()
 

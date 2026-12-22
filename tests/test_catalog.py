@@ -401,14 +401,14 @@ class Catalog(unittest.TestCase):
     def test_menu_preview_never_dispatches_even_on_destructive_option(self):
         with patch.object(w,'maintenance') as dispatch,patch.object(ucg,'execute') as execute, \
                 patch.object(w,'session') as ssh,patch.object(ucg,'main') as cli:
-            for path,label in [(['1'],'Status and diagnostics'),(['2','1'],'AdGuard dashboard access'),
-                               (['3','1'],'Update apps and choose frequency'),(['4','3'],'Uninstall and keep data'),
-                               (['4','5'],'Delete all installed apps and their data'),(['4','6','5'],'Exit')]:
+            for path,label in [(['4'],'Status and diagnostics'),(['1','2'],'Change dashboard access'),
+                               (['3','1'],'Update apps and choose frequency'),(['5','3'],'Uninstall and keep data'),
+                               (['5','4'],'Delete all installed apps and their data'),(['5','5','6'],'Exit')]:
                 with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=path):
                     w.main(['--demo-menu'])
                     self.assertIn('No changes were made',view.getvalue())
                     self.assertIn('Option · '+label,view.getvalue())
-                    self.assertNotIn('Delete',view.getvalue().split('Choose')[0].split('Advanced')[0])
+                    self.assertNotIn('Delete',view.getvalue().split('  App >')[0].split('  Number or name')[0])
             for action in (dispatch,execute,ssh,cli):action.assert_not_called()
 
     def test_warnings_do_not_look_like_success(self):
@@ -442,6 +442,42 @@ class Catalog(unittest.TestCase):
         s=io.StringIO()
         with redirect_stdout(s):w.display_status(json.dumps(rows))
         self.assertEqual(s.getvalue().strip(),json.dumps(rows))
+
+
+class InstalledCatalog(unittest.TestCase):
+    def test_arrow_keys_and_back_keep_the_same_app_in_focus(self):
+        master,slave=os.openpty()
+        try:
+            with os.fdopen(os.dup(slave),'r') as reader,patch.object(selector.sys,'stdin',reader), \
+                 patch.dict(os.environ,{'TERM':'xterm-256color','NO_COLOR':'1'},clear=True), \
+                 patch.object(selector.shutil,'get_terminal_size',return_value=os.terminal_size((80,24))), \
+                 redirect_stdout(Terminal()) as out,patch.object(ucg,'execute') as execute:
+                os.write(master,b'\x1b[B\n\x1b[A\n\n\n')
+                w.main(['--demo-menu'])
+                text=out.getvalue()
+                self.assertIn('Option · View status and advertised routes',text)
+                self.assertNotIn('Change dashboard access',text)
+                self.assertEqual(text.count('Install or manage'),3)
+                execute.assert_not_called()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_twenty_apps_and_store_tools_fit_and_keep_stable_numbers(self):
+        state=selector.Selection(MANY,BUNDLES)
+        state.single=True
+        state.states={k:'Installed' for k in state.apps}
+        state.tools={':updates':'Updates',':exit':'Exit'}
+        state.numbers.update({':updates':'21',':exit':'22'})
+        for cols,lines in [(42,11),(80,20),(120,26)]:
+            for index in range(22):
+                state.focus=index
+                rows,_=selector.draw(state,w.ink,True,cols,lines,'')
+                self.assertLess(len(rows)+1,lines)
+                self.assertTrue(all(len(row)<=cols-2 for row in rows))
+                current=next(row for row in rows if '›' in row)
+                self.assertEqual(current.split()[1],str(index+1))
+                self.assertEqual('Installed' in current,index<20)
 
 
 if __name__=='__main__':

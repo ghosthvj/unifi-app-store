@@ -320,8 +320,7 @@ check() {
         fi
         if [[ $ok == yes ]]; then
             if has_ag && [[ $C == "$D/current" && -f $D/panel.conf ]]; then
-                systemctl is-active --quiet "$WEB.socket" || { echo 'HTTPS dashboard inactive' >&2; return 1; }
-                if systemctl is-failed --quiet "$WEB.service"; then echo 'HTTPS dashboard error' >&2; return 1; fi
+                panel_ready || { echo 'HTTPS dashboard failed to start' >&2; return 1; }
             fi
             if has_ag; then log "AdGuard Home · DNS blocking verified over UDP and TCP · private dashboard HTTP 401"; fi
             if has_ts; then log "Tailscale · $backend"; fi
@@ -503,10 +502,18 @@ trial() {
     log 'Test complete without registration or LAN rules'
 }
 
+panel_ready() {
+    systemctl is-active --quiet "$WEB.socket" || return 1
+    systemctl is-active --quiet "$WEB.service" || return 1
+    # A listening socket and even an active launcher can mask a restart loop.
+    if [[ $TEST = 0 && -f $C/ui/panel_access.py ]]; then
+        python3 -EsB "$C/ui/panel_access.py" ready || return 1
+    fi
+}
 panel_status() {
     local addr allowed
     read -r addr allowed <"$D/panel.conf"
-    systemctl is-active --quiet "$WEB.socket" || die 'HTTPS socket inactive'
+    panel_ready || die 'HTTPS dashboard failed to start'
     allowed=$(printf '%s' "$allowed" | sed -E 's/[^,@]+@[^,@]+@//g')
     log "Dashboard https://${addr%/*}:$PANEL_PORT (source $allowed)"
     openssl x509 -in "$D/tls/cert.pem" -noout -fingerprint -sha256

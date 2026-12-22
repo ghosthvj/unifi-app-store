@@ -26,8 +26,8 @@ Pushes, pull requests, version tags and release events run the checks. Manual an
 | Wizard | One app per run, default and advanced choices, multi-input rejection, cancellation, terminal sizes and interrupted input. |
 | Install another app | Both orders, saved data, update preferences, duplicate choices, conflicting files and recovery after a failed switch or interrupted installation. Filesystem tests simulate systemd and gateway connectivity. |
 | Linux ARM64 and x86-64 | Verified app binaries on loopback in disposable network and process namespaces, both separately and together. DNS blocking, a positive UDP/TCP response and an unauthenticated Tailscale node. |
-| Dashboard | Real HTTPS helper with authorized and excluded clients on three isolated networks. |
-| Extensibility | Sample service, restricted permissions, saved configuration, restart and invalid data. |
+| Dashboard | Real HTTPS helper with authorized and excluded clients on three isolated networks. Tests cover reordered sockets, missing listeners, permission failures and a launcher that exits early. |
+| Extensibility | Sample service, stable app numbers, isolated settings and removal, restricted permissions, saved configuration, restart and invalid data. |
 | Distribution | Quick start commands, incomplete downloads, links, screenshots, release metadata, ZIP contents, permissions, checksum and published assets. |
 
 ## Hardware checks

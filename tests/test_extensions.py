@@ -148,11 +148,12 @@ class CatalogContract(unittest.TestCase):
     def test_local_only_menu_has_no_network_or_update_actions(self):
         state=site('summary')
         state.updates=state.panel_access=state.tsdns=True
-        with patch.object(wizard,'REGISTRY',THREE), patch('builtins.input',return_value='1'), \
+        with patch.object(wizard,'REGISTRY',THREE), patch('builtins.input',side_effect=['3','1']), \
                 redirect_stdout(StringIO()) as view:
             wizard.maintenance_choice(state,offline=True,can_activate=True)
-        for word in ('Tailscale settings','AdGuard dashboard access','DNS','frequency'):
-            self.assertNotIn(word,view.getvalue())
+        self.assertIn('View settings',view.getvalue())
+        for word in ('Tailscale settings','Change dashboard access','DNS','frequency'):
+            self.assertNotIn(word,view.getvalue().split('  Number or name')[-1])
 
     def test_native_payloads_are_selected_by_membership(self):
         with patch.object(ucg,'REGISTRY',THREE):
@@ -248,3 +249,49 @@ class ServiceContract(unittest.TestCase):
             with self.assertRaises(ValueError):updates.retain_newer(self.root,target)
         for suffix in (' · Local summary invalid',' · Local x 1.2.3 · Local x 1.2.3'):
             with self.assertRaises(ValueError):updates.versions(fmt+suffix)
+
+
+class Storefront(unittest.TestCase):
+    def test_one_menu_per_registered_app(self):
+        state=site(PROFILE)
+        state.panel_access=state.remove_one=state.tsdns=state.edit_dns=state.ts_options=True
+        with patch.object(wizard,'REGISTRY',THREE):
+            for key,expected in [('adguard',{'dashboard','panel-access','edit-dns','dns-off'}),
+                                 ('tailscale',{'ts','ts-info','tsdns'}),('summary',{'local-info'})]:
+                actions=wizard.app_actions(key,state,False)
+                self.assertEqual({act for _,act,_ in actions},expected|{'remove-app'})
+                self.assertEqual(actions[-1][1:],('remove-app',key))
+        self.assertEqual(set(wizard.STEPS),set(wizard.APP_ACTIONS))
+
+    def test_each_app_keeps_its_number_and_bypasses_a_second_picker(self):
+        with patch.object(wizard,'REGISTRY',THREE):
+            for first in THREE.keys:
+                state=site(first)
+                state.can_add=True
+                for index,key in enumerate(THREE.keys,1):
+                    if first==key:continue
+                    with patch('builtins.input',side_effect=[str(index)]),redirect_stdout(StringIO()) as view:
+                        result=wizard.maintenance([],None,state,'10.73.0.1',True)
+                    self.assertEqual(wizard.addition_key(result,state),key)
+                    for i,k in enumerate(THREE.keys,1):
+                        self.assertRegex(view.getvalue(),str(i)+'  '+THREE.labels[k]+r' +'+
+                                         ('Installed' if k==first else 'Available'))
+                    state.can_add=False
+                    with self.assertRaises(ValueError):wizard.addition_key(result,state)
+                    state.can_add=True
+
+    def test_back_then_delete_targets_only_selected_app(self):
+        state=site(PROFILE)
+        state.remove_one=state.panel_access=state.edit_dns=state.tsdns=True
+        with patch.object(wizard,'REGISTRY',THREE),patch.object(ucg,'execute') as execute, \
+                redirect_stdout(StringIO()),patch('builtins.input',side_effect=['1','6','3','2','DELETE']):
+            wizard.maintenance([],None,state,'10.73.0.1',True)
+        execute.assert_called_once_with([],'remove-app',('summary',PROFILE))
+
+    def test_local_settings_read_only_the_requested_schema(self):
+        state=site(PROFILE)
+        with patch.object(wizard,'REGISTRY',THREE),patch.object(wizard.sp,'check_output',return_value=b'{"interval":"60"}') as fetch, \
+                redirect_stdout(StringIO()) as view,patch('builtins.input',side_effect=['3','1']):
+            wizard.maintenance([],None,state,'10.73.0.1',True)
+        self.assertIn('Every minute',view.getvalue())
+        fetch.assert_called_once_with(['cat','/data/ucg-fiber/apps/summary.json'],timeout=10)

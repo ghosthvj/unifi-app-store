@@ -37,7 +37,7 @@ class AdditionMenu(unittest.TestCase):
             self.assertFalse(wizard.available_apps(data))
         self.assertFalse(wizard.available_apps(site('both')))
         for profile in ('adguard','tailscale'):
-            with patch('builtins.input',return_value='2'),contextlib.redirect_stdout(io.StringIO()) as view:
+            with patch('builtins.input',return_value='2' if profile=='adguard' else '1'),contextlib.redirect_stdout(io.StringIO()) as view:
                 wizard.main(['--demo-menu',profile])
             self.assertIn('Option · Install '+ucg.REGISTRY.label(wizard.choose_addition(site(profile))),view.getvalue())
 
@@ -55,7 +55,7 @@ class AdditionMenu(unittest.TestCase):
                 with patch.object(router,'D',Path(tmp)),patch.object(ucg,'execute',return_value=result), \
                      patch.object(ucg,'main',side_effect=execute),patch.object(router,'apply_dns') as dns, \
                      patch.object(wizard,'wizard_status'),patch.object(wizard,'ensure_link'), \
-                     patch('builtins.input',side_effect=['2','1','INSTALL']),contextlib.redirect_stdout(io.StringIO()) as view:
+                     patch('builtins.input',side_effect=['2' if new=='tailscale' else '1','1','INSTALL']),contextlib.redirect_stdout(io.StringIO()) as view:
                     router.wizard()
                 actions=[c[0] for c in calls]
                 self.assertEqual(actions[:3],['plan','trial','add'])
@@ -76,10 +76,10 @@ class AdditionMenu(unittest.TestCase):
     def test_offline_menu_launches_the_matching_installer_only_on_request(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(router,'D',Path(tmp)), \
              patch.object(ucg,'execute',return_value=site('tailscale')),patch.object(ucg,'main') as cli, \
-             patch('builtins.input',return_value='2'),patch.object(router.sp,'run') as download, \
+             patch('builtins.input',return_value='1'),patch.object(router.sp,'run') as download, \
              contextlib.redirect_stdout(io.StringIO()):
             router.wizard(True)
-            download.assert_called_once_with(['bash',str(Path(tmp)/'current/ui/install.sh'),'--add'],check=True)
+            download.assert_called_once_with(['bash',str(Path(tmp)/'current/ui/install.sh'),'--add','adguard'],check=True)
             cli.assert_not_called()
 
     def test_duplicate_or_combined_addition_refused_before_download(self):

@@ -88,18 +88,26 @@ def main():
         def test(policy, expected):
             panel.save(lan('10.73.0.1/24'),policy)
             child = '''
-import os,sys
+import fcntl,os,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
 import panel_access
 panel_access.D=Path(sys.argv[1])
-os.dup2(int(sys.argv[2]),3)
-os.set_inheritable(3,True)
-os.environ.update(LISTEN_PID=str(os.getpid()),LISTEN_FDS='1')
+sources = [int(fd) for fd in sys.argv[2:]]
+copies = [fcntl.fcntl(fd,fcntl.F_DUPFD_CLOEXEC,32) for fd in sources]
+for fd in sources:os.close(fd)
+for i,fd in enumerate(copies,3):os.dup2(fd,i)
+os.environ.update(LISTEN_PID=str(os.getpid()),LISTEN_FDS=str(len(copies)))
 panel_access.serve('10.73.0.1:13443','br0',sys.argv[1]+'/cert',sys.argv[1]+'/key')
 '''
-            with sp.Popen(['setpriv','--bounding-set=-all','--no-new-privs',sys.executable,'-IB','-c',
-                           child,d,str(master.fileno())],pass_fds=[master.fileno()],cwd=base) as p:
+            # Simulate systemd handing off listeners in a different order.
+            groups = panel.interfaces(lan('10.73.0.1/24'),policy,'br0')
+            with contextlib.ExitStack() as listeners:
+                extra = [listeners.enter_context(s) for s in panel.additional_listeners(groups,endpoint)]
+                fds = [master.fileno(), *(s.fileno() for s in reversed(extra))]
+                p = listeners.enter_context(sp.Popen(
+                    ['setpriv','--bounding-set=-all','--no-new-privs',sys.executable,'-IB','-c',
+                     child,d,*map(str,fds)],pass_fds=fds,cwd=base))
                 try:
                     for _ in range(100):
                         if p.poll() is not None:

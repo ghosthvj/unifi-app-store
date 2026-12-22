@@ -107,20 +107,20 @@ class Access(unittest.TestCase):
     def test_menu(self):
         ssh=["ssh","test"]
         def pick(question,labels,**kw):
-            if question=="Main menu":return labels.index("App settings")+1
-            return labels.index("AdGuard dashboard access")+1
+            self.assertEqual(question,"AdGuard Home")
+            return labels.index("Change dashboard access")+1
         for offline in (False,True):
             with patch.object(w,"choice",side_effect=pick), patch.object(w.sp,"check_output",return_value=RAW), \
-                  patch("builtins.input",side_effect=["1,E2","APPLY"]),patch.object(ucg,"execute") as execute:
+                  patch("builtins.input",side_effect=["1","1,E2","APPLY"]),patch.object(ucg,"execute") as execute:
                 w.maintenance(ssh,Mock(),self.f,str(A.ip),offline)
                 execute.assert_called_once_with(ssh,"panel-set",(hashlib.sha256(RAW).hexdigest(),NEW))
 
     def test_no_panel_action_for_tailscale_or_previous_version(self):
         for f in (Facts.parse(REPORT.replace("PANEL_ACCESS=1","PANEL_ACCESS=0")),
                   Facts.parse(REPORT.replace("APPS=adguard","APPS=tailscale"))):
-            with patch.object(w,"choice",return_value=1) as choose:
-                w.maintenance([],Mock(),f,str(A.ip))
-                self.assertNotIn("AdGuard dashboard access",choose.call_args.args[1])
+            with patch.object(w.selector,"catalog",return_value=f.apps),patch.object(w,"choice",return_value=1) as choose:
+                w.maintenance_choice(f,False,False)
+                self.assertNotIn("Change dashboard access",choose.call_args.args[1])
 
     def test_cancel_or_keep(self):
         for answers in ([""],["10.73.0.2"],["1","no"]):
@@ -154,3 +154,69 @@ class Access(unittest.TestCase):
             self.assertEqual(panel.read_config()[:2],(A,NEW))
             self.assertEqual(restart.call_count,3)
             self.assertEqual(list(Path(td).iterdir()),[path])
+
+    def test_failed_or_disappearing_launcher_is_not_ready(self):
+        for pids,checks in [(['0'],[]),(['42','0'],[True,FileNotFoundError()]),
+                            (['42','0'],[False])]:
+            with patch.object(panel.sp,'check_output',side_effect=pids), \
+                 patch.object(Path,'samefile',side_effect=checks), patch.object(panel.time,'sleep'), \
+                 self.assertRaisesRegex(ValueError,'failed to start'):
+                panel.wait_ready()
+        with patch.object(panel.sp,'check_output',return_value='42'), \
+             patch.object(Path,'samefile',side_effect=[True,True]) as check, patch.object(panel.time,'sleep'):
+            panel.wait_ready()
+            self.assertEqual(check.call_count,2)
+
+    def test_prestart_releases_every_listener_on_permission_failure(self):
+        first,second=Mock(),Mock()
+        second.setsockopt.side_effect=PermissionError()
+        groups=panel.interfaces(A,panel.encode(self.f,A,'local'),'br0')
+        with patch.object(panel.socket,'SO_BINDTODEVICE',25,create=True), \
+             patch.object(panel.socket,'socket',side_effect=[first,second]),self.assertRaises(PermissionError):
+            panel.additional_listeners(groups,(str(A.ip),13443))
+        first.close.assert_called_once()
+        second.close.assert_called_once()
+
+    def test_prestart_handoff_and_missing_supervisor(self):
+        policy=panel.encode(self.f,A,'local')
+        with patch.object(panel,'read_config',return_value=(A,policy,'digest')), \
+             patch.object(panel,'validate_live',return_value='br0'), \
+             patch.object(panel,'additional_listeners') as acquire, \
+             patch.dict(panel.os.environ,{'NOTIFY_SOCKET':''}):
+            listener=Mock()
+            listener.fileno.return_value=17
+            acquire.return_value=[listener]
+            with self.assertRaisesRegex(ValueError,'notification'):
+                panel.prepare('br0',13443)
+            listener.close.assert_called_once()
+            panel.os.environ['NOTIFY_SOCKET']='@supervisor'
+            with patch.object(panel.socket,'socket') as client:
+                panel.prepare('br0',13443)
+                notify=client.return_value.__enter__.return_value
+                notify.connect.assert_called_once_with('\0supervisor')
+                self.assertEqual([x.args[0] for x in notify.sendmsg.call_args_list],
+                                 [[b'FDSTORE=1'],[b'BARRIER=1']])
+            self.assertEqual(listener.close.call_count,2)
+            with self.assertRaises(ValueError):panel.prepare('wan0',13443)
+            with self.assertRaises(ValueError):panel.prepare('br0',53)
+            self.assertEqual(acquire.call_count,2)
+
+    def test_bindings_follow_interfaces_and_never_accept_a_wildcard(self):
+        addr=(str(A.ip),13443)
+        policy=panel.encode(self.f,A,'local')
+        def received(dev,address=addr):
+            sock=Mock()
+            sock.getsockname.return_value=address
+            sock.getsockopt.side_effect=[dev.encode(),1]
+            return sock
+        with patch.object(panel.socket,'SO_BINDTODEVICE',25,create=True), \
+             patch.dict(panel.os.environ,{'LISTEN_FDS':'3'}),patch.object(panel.socket,'socket') as get:
+            get.side_effect=[received(dev) for dev in ['br0','br20','br10']]
+            sockets,access=panel.listeners(A,policy,'br0',addr)
+            self.assertEqual(access,'10.73.0.0/24;10.73.20.0/24;10.73.10.0/24')
+            self.assertEqual(len(sockets),3)
+            for bad in [received('wan0'),received('br0'),received('br10',('0.0.0.0',13443))]:
+                get.side_effect=[received('br0'),bad]
+                with self.assertRaises(ValueError):panel.listeners(A,policy,'br0',addr)
+            panel.os.environ['LISTEN_FDS']='1'
+            with self.assertRaisesRegex(ValueError,'listeners'):panel.listeners(A,policy,'br0',addr)

@@ -234,7 +234,7 @@ def choice(prompt, labels, default=1, *, sections=None):
     for i,label in enumerate(labels,1):
         if sections and i in sections:
             print()
-            note('─ '+sections[i],tone='muted')
+            if sections[i]:note(sections[i],tone='muted')
         option(i,label,i==default,len(str(len(labels))))
     while True:
         reply=ask('Choose',str(default))
@@ -768,7 +768,7 @@ def approval_check(run, wanted):
             note('External settings detected. Check DNS, routes and SSH before continuing.',tone='gold')
             pending=True
         if any(actual[k]!=wanted[k] for k in ('hostname','incoming','exit_node')) or set(actual['subnets'])!=set(wanted['subnets']):
-            note('Saved options differ. Check App settings → Tailscale settings.',tone='gold')
+            note('Saved options differ. Check Tailscale → Configure account, subnets and exit node.',tone='gold')
             pending=True
         detail('Incoming connections','on' if actual['incoming'] else 'off')
         missing=[]
@@ -855,7 +855,7 @@ def apply_ts_proposal(run,facts,wanted,new):
             ts_login(run,name)
         except sp.CalledProcessError:
             if not selector.reserved_rows:raise
-            note('Sign-in did not finish. The app is installed. Retry in App settings → Tailscale settings.',tone='gold')
+            note('Sign-in did not finish. The app is installed. Retry in Tailscale → Configure account, subnets and exit node.',tone='gold')
             return
         if selector.reserved_rows:
             ask('After approving the link, press Enter to check the connection')
@@ -876,7 +876,7 @@ def apply_ts_proposal(run,facts,wanted,new):
     if selected or exit_node:
         print('Check approvals at https://login.tailscale.com/admin/machines and test from outside your LAN.')
     if selected and REGISTRY.has(facts.apps,'adguard','tailscale'):
-        print('If you use the gateway IP for remote DNS, check Tailscale DNS with AdGuard in the maintenance menu.')
+        print('For remote DNS, see Tailscale → Tailscale DNS with AdGuard.')
 
 
 def ts_advanced(run,facts,host,info,new):
@@ -1176,66 +1176,148 @@ def choose_addition(facts):
     return apps[index-1] if index <= len(apps) else None
 
 
-def maintenance_choice(facts,offline,can_activate):
-    """Return one menu selection. Rendering it never invokes a service."""
-    next_page()
-    note('Existing installation of '+REGISTRY.label(facts.apps)+'.',tone='green')
-    menu=[('Status and diagnostics','status',''),('Repair after a reboot or update','repair','REPAIR')]
+def adguard_actions(facts,can_activate):
+    items=[]
+    if facts.panel_access:
+        items.extend([('Dashboard URL and sign-in','dashboard',''),
+                      ('Change dashboard access','panel-access','')])
     if not facts.custom:
-        if not offline:menu.append(('Update and keep selected apps and data','update','UPDATE'))
-        menu.extend([('Roll back to the previous version','rollback','ROLLBACK'),
-                     ('Uninstall and keep data','uninstall','UNINSTALL')])
+        if getattr(facts,'edit_dns',False):
+            items.append(('Change DNS networks','edit-dns',''))
+        elif can_activate:
+            items.append(('Enable DNS for configured networks','activate',''))
+        if not can_activate or getattr(facts,'edit_dns',False):
+            items.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
+    return items
+
+
+def tailscale_actions(facts,can_activate):
+    items=[]
+    if facts.ts_options:items.append(('View status and advertised routes','ts-info',''))
+    items.append(('Configure account, subnets and exit node','ts',''))
+    if not facts.custom and facts.tsdns and REGISTRY.has(facts.apps,'adguard'):
+        items.append(('Tailscale DNS with AdGuard','tsdns',''))
+    return items
+
+
+# Like STEPS, only dedicated network integrations need custom actions.
+# Local services get their own settings page directly from the registry.
+APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions}
+
+
+def app_actions(key,facts,can_activate):
+    installed=REGISTRY.members(facts.apps)
+    if key not in installed:
+        raise ValueError('App is no longer installed.')
+    if key in REGISTRY.local:
+        items=[('View settings','local-info',key)]
+    else:
+        items=APP_ACTIONS[key](facts,can_activate)
+    if not items:
+        items.append(('Status and diagnostics','status',''))
+    if not facts.custom:
+        if len(installed)==1:
+            items.append(('Delete '+REGISTRY.labels[key]+' and the manager','purge','DELETE'))
+        elif getattr(facts,'remove_one',False):
+            items.append(('Delete '+REGISTRY.labels[key]+' and its data','remove-app',key))
+    return items
+
+
+def store_actions(facts,offline):
+    updates=[]
+    advanced=[('Repair after a reboot or update','repair','REPAIR')]
+    if not facts.custom:
+        if facts.updates and vendor_updates(facts.apps):
+            updates.append(('Update apps and choose frequency','apps',''))
         if facts.manager_updates and not REGISTRY.local.keys() & set(REGISTRY.members(facts.apps)):
-            menu.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
-        if REGISTRY.has(facts.apps,'adguard'):menu.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
-    if REGISTRY.has(facts.apps,'tailscale'):menu.append(('Tailscale settings','ts',''))
-    if not facts.custom and can_activate and not getattr(facts,'edit_dns',False) and REGISTRY.has(facts.apps,'adguard'):menu.append(('Enable DNS for configured networks','activate',''))
-    if not facts.custom and facts.updates and vendor_updates(facts.apps):menu.append(('Update apps and choose frequency','apps',''))
-    if not facts.custom and REGISTRY.has(facts.apps,'adguard','tailscale') and facts.tsdns:
-        menu.append(('Tailscale DNS with AdGuard','tsdns',''))
-    if offline and not facts.manager_updates:note('Use the installer for the new version to update the manager.',tone='muted')
-    if REGISTRY.has(facts.apps,'adguard') and facts.panel_access:
-        menu.append(('AdGuard dashboard access','panel-access',''))
+            updates.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
+        if not offline:
+            updates.append(('Update and keep selected apps and data','update','UPDATE'))
+        advanced.extend([('Roll back to the previous version','rollback','ROLLBACK'),
+                         ('Uninstall and keep data','uninstall','UNINSTALL'),
+                         ('Delete all installed apps and their data','purge','DELETE')])
+    tools={}
+    if updates:tools[':updates']=('Updates',updates)
+    tools[':status']=('Status and diagnostics',None)
+    tools[':advanced']=('Advanced',advanced)
+    tools[':exit']=('Exit',None)
+    return tools
+
+
+def maintenance_choice(facts,offline,can_activate):
+    """Choose one app or one shared store action. Rendering is read-only."""
+    installed=REGISTRY.members(facts.apps)
     available=available_apps(facts)
-    if available:
-        label = 'Install '+REGISTRY.labels[available[0]] if len(available)==1 else 'Install another app'
-        menu.insert(1,(label,'add',''))
-    if not facts.custom:
-        if getattr(facts,'edit_dns',False):menu.append(('Change AdGuard DNS networks','edit-dns',''))
-        if len(REGISTRY.members(facts.apps))>1 and getattr(facts,'remove_one',False):
-            menu.append(('Delete one app and its data','remove-app',''))
-        menu.append(('Delete all installed apps and their data','purge','DELETE'))
-    menu.append(('Exit','exit',''))
-    primary = [entry for entry in menu if entry[1] in ('status','add')]
-    groups = [
-        ('App settings', ('panel-access','edit-dns','activate','ts','tsdns','dns-off')),
-        ('Updates', ('apps','manager','update')),
-        ('Advanced', ('repair','rollback','uninstall','remove-app','purge')),
-    ]
-    submenus = {}
-    for title, actions in groups:
-        items = [entry for action in actions for entry in menu if entry[1] == action]
-        if items:
-            submenus[title] = items
-            primary.append((title,'submenu',''))
-    primary.append(menu[-1])
+    states={key:('Installed' if key in installed else 'Available' if key in available else 'Unavailable')
+            for key in REGISTRY.keys}
+    tools=store_actions(facts,offline)
+    focus=None
     while True:
-        picked = primary[choice('Main menu',[item[0] for item in primary])-1]
-        if picked[1] != 'submenu':
-            return picked
         next_page()
-        items = submenus[picked[0]]
-        index = choice(picked[0],[item[0] for item in items]+['Back'])
-        if index <= len(items):
-            return items[index-1]
+        focus=selector.catalog(ink,REGISTRY.cards,registry=REGISTRY,single=True,states=states,
+                               tools={key:title for key,(title,_) in tools.items()},initial=focus)
+        if focus is None:return ('Exit','exit','')
+        if focus in available:
+            return ('Install '+REGISTRY.labels[focus],'add',focus)
+        if focus in tools:
+            title,items=tools[focus]
+            if items is None:return (title,focus[1:],'')
+        else:
+            title=REGISTRY.labels[focus]
+            items=app_actions(focus,facts,can_activate)
         next_page()
+        if focus==':updates' and offline and not facts.manager_updates:
+            note('Use the new installer to update the manager.',tone='muted')
+        sections={}
+        groups={'dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
+                'activate':'DNS filtering','dns-off':'DNS filtering','ts-info':'Connection',
+                'ts':'Connection','tsdns':'DNS filtering','remove-app':'Removal',
+                'purge':'Removal','uninstall':'Removal'}
+        for i,(_,action,_) in enumerate(items,1):
+            group=groups.get(action)
+            if group and group not in sections.values():sections[i]=group
+        labels=[item[0] for item in items]+['Back']
+        if sections:sections[len(labels)]=''
+        index=choice(title,labels,sections=sections)
+        if index<=len(items):return items[index-1]
+
+
+def addition_key(result,facts):
+    """Revalidate the selected ID after crossing the offline installer boundary."""
+    if not isinstance(result,str) or not result.startswith('add:'):
+        return None
+    key=result[4:]
+    if key not in available_apps(facts):
+        raise ValueError('This app is no longer available. Open the catalog again.')
+    return key
 
 
 def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     label,act,word=maintenance_choice(facts,offline,bool(dns_setup))
     if act=='exit':return 'exit'
-    if act=='add':return 'add'
+    if act=='add':return 'add:'+word
     next_page()
+    if act=='dashboard':
+        if ssh==[]:return run('panel-info')
+        def read(name):
+            return sp.check_output(ucg.transport(ssh,['cat','/data/ucg-fiber/'+name]),text=True,timeout=10)
+        address,policy=read('panel.conf').split()
+        port=ucg.port(read('ports.conf').split()[2])
+        heading('AdGuard Home','DASHBOARD')
+        detail('Dashboard',f'https://{ucg.lan(address).ip}:{port}/','accent')
+        detail('Access',panel_access.describe(policy))
+        note('Sign in with your saved credentials.')
+        return
+    if act=='ts-info':
+        ts_summary(run('ts-info'))
+        note(MACHINES,tone='accent')
+        return
+    if act=='local-info':
+        service=REGISTRY.local[word]
+        data=sp.check_output(ucg.transport(ssh,['cat','/data/ucg-fiber/apps/'+word+'.json']),timeout=10)
+        heading(service.card.name,'SETTINGS')
+        LocalStep(service,service.settings(json.loads(data))).show()
+        return
     if act=='panel-access':return change_panel(ssh,facts)
     if act=='activate':return dns_setup()
     if act=='edit-dns':return dns_setup()
@@ -1277,10 +1359,9 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act in ('update','repair','rollback'):
         note('Services may restart. Use a local console and wait for the operation to finish.',tone='gold')
     if act=='remove-app':
-        keys=list(REGISTRY.members(facts.apps))
-        pick=choice('Which app should be removed?',['Back without deleting']+[REGISTRY.labels[k] for k in keys])
-        if pick==1:return
-        key=keys[pick-2]
+        key=word
+        if key not in REGISTRY.members(facts.apps) or len(REGISTRY.members(facts.apps))<2:
+            raise ValueError('App selection changed. Open the catalog again.')
         note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
         if key in ('adguard','tailscale'):
             note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
@@ -1312,9 +1393,8 @@ def wizard(host,port,apps,ssh):
     if adding:
         apps=facts.apps
         result=maintenance(ssh,run,facts,host)
-        if result!='add':return 'exit' if result=='exit' else 'again'
-        apps=choose_addition(facts)
-        if not apps:return
+        apps=addition_key(result,facts)
+        if not apps:return 'exit' if result=='exit' else 'again'
         note('Keeping '+REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
     elif apps is None:
         apps=catalog()
@@ -1362,7 +1442,7 @@ def main(argv=None):
         if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale']):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
-            demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,panel_access=True,can_add=True)
+            demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,ts_options=True,panel_access=True,can_add=True)
             demo.manager_updates=True
             demo.remove_one=True
             demo.edit_dns=REGISTRY.has(profile,'adguard')
@@ -1396,7 +1476,7 @@ def main(argv=None):
     for tool in ('ssh','curl'):
         if not shutil.which(tool): raise ValueError('Missing '+tool)
     host,port=endpoint(ask('Gateway IP (optional SSH port, e.g. 192.168.1.1:2222)',suggest()))
-    note('An existing installation opens the maintenance menu.')
+    note('Select an installed app to manage its settings.')
     with session(host,port) as ssh:
         while wizard(host,port,None,ssh)=='again' and continue_menu():
             next_page()

@@ -210,10 +210,8 @@ class RemoteDNS(unittest.TestCase):
                 f=facts()
                 f.tsdns=available
                 f.apps=profile
-                def pick(title,labels):
-                    if title=='Main menu' and 'App settings' in labels:return labels.index('App settings')+1
-                    return 1
-                with patch.object(wizard,'choice',side_effect=pick) as choose:
+                key='adguard' if profile=='adguard' else 'tailscale'
+                with patch.object(wizard.selector,'catalog',return_value=key), patch.object(wizard,'choice',return_value=1) as choose:
                     wizard.maintenance_choice(f,False,False)
                     self.assertEqual('Tailscale DNS with AdGuard' in choose.call_args.args[1],available and profile=='both')
 

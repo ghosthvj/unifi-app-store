@@ -56,4 +56,6 @@ For a standalone offline Python service, start with [examples/summary.py](exampl
 2. In [compat.py](compat.py), set `LOCAL_SERVICES = (SAMPLE_SERVICE,)` in a development copy. For a new service use a permanent ID that matches its filename. Supply the app card, questions and defaults. Set `advanced=True` to hide optional questions.
 3. Update the catalog count and table, run the [checks](TESTING.md) and test the selection, configuration and recovery paths. The packager includes only registered files.
 
+The catalog uses each app’s stable ID for installation, settings and removal. Local services get a settings view from their declared questions. A network integration registers its setup in `STEPS` and its own menu in `APP_ACTIONS` in [wizard.py](wizard.py). Keep actions that affect the whole installation under Store.
+
 The [service unit](gateway/local.service) runs with a temporary unprivileged user, private networking, 64 MiB of memory, 10% of one CPU and eight tasks. It requires systemd 247 or later. Settings live in `/data/ucg-fiber/apps/<id>.json`. A service needing network access, persistent app data, privileged operations or another binary requires a dedicated integration and tests. The single-app wizard offers independently installable services. Registry requirements and conflicts also apply to combined profiles.

@@ -1,11 +1,13 @@
 """HTTPS dashboard. Access is independent of DNS scope."""
 from __future__ import annotations
 
+import array
 import hashlib
 import ipaddress as ip
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import subprocess as sp
 import sys
@@ -131,6 +133,10 @@ def save(primary, policy):
 
 def restart():
     sp.run(['systemctl', 'restart', UNIT], check=True, timeout=42)
+    wait_ready()
+
+
+def wait_ready():
     # Type=simple can be active while the launcher is still binding sockets.
     for _ in range(50):
         pid = sp.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', UNIT],
@@ -165,8 +171,7 @@ def change(digest, policy):
         raise
 
 
-def listeners(primary, policy, dev, address):
-    """One socket per interface on the original IP in the certificate."""
+def interfaces(primary, policy, dev):
     groups = {dev: []}
     for record in policy.removeprefix('local,').split(','):
         if '@' in record:
@@ -176,22 +181,87 @@ def listeners(primary, policy, dev, address):
         else:
             device, addr, net = dev, str(primary), record
         groups.setdefault(device, []).append(source(net, lan(addr)))
-    sockets = [socket.socket(fileno=3)]
-    first = sockets[0]
-    if first.getsockname() != address or first.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 32).rstrip(b'\0') != dev.encode():
-        raise ValueError('Socket does not belong to the management interface')
-    for device in list(groups)[1:]:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if len(groups) > 16:
+        raise ValueError('Too many dashboard interfaces')
+    return groups
+
+
+def additional_listeners(groups, address):
+    """Bind only the validated secondary interfaces, before privileges are dropped."""
+    sockets = []
+    try:
+        for device in list(groups)[1:]:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sockets.append(sock)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            sock.listen(128)
+        return sockets
+    except BaseException:
+        for sock in sockets:
+            sock.close()
+        raise
+
+
+def prepare(dev, port):
+    primary, policy, _ = read_config()
+    if validate_live(primary, policy) != dev:
+        raise ValueError('Management interface changed')
+    if not 1024 <= port <= 65535:
+        raise ValueError('Invalid dashboard port')
+    sockets = additional_listeners(interfaces(primary, policy, dev), (str(primary.ip), port))
+    if not sockets:
+        return
+    try:
+        # The Fiber's 5.4 kernel requires privilege even for the first
+        # SO_BINDTODEVICE. Hand the sockets to PID 1 from ExecStartPre.
+        target = os.environ.get('NOTIFY_SOCKET', '')
+        if not target:
+            raise ValueError('Missing systemd notification socket')
+        if target.startswith('@'):
+            target = '\0' + target[1:]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            notify.settimeout(5)
+            notify.connect(target)
+            rights = socket.SOL_SOCKET, socket.SCM_RIGHTS
+            notify.sendmsg([b'FDSTORE=1'], [(*rights, array.array('i', [s.fileno() for s in sockets]))])
+            # Wait for acknowledgement before the pre-start process exits.
+            r, w = os.pipe()
+            try:
+                try:
+                    notify.sendmsg([b'BARRIER=1'], [(*rights, array.array('i', [w]))])
+                finally:
+                    os.close(w)
+                if not select.select([r], [], [], 5)[0] or os.read(r, 1):
+                    raise ValueError('Dashboard socket handoff timed out')
+            finally:
+                os.close(r)
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
+def listeners(primary, policy, dev, address):
+    """Match by bound device, never by the order of the stored descriptors."""
+    groups = interfaces(primary, policy, dev)
+    if os.environ.get('LISTEN_FDS') != str(len(groups)):
+        raise ValueError('Missing or unexpected dashboard listeners')
+    sockets = []
+    sources = []
+    for num in range(3, 3 + len(groups)):
+        sock = socket.socket(fileno=num)
         sockets.append(sock)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(address)
-        sock.listen(128)
-    return sockets, ';'.join(','.join(nets) or '-' for nets in groups.values())
+        device = sock.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 32).rstrip(b'\0').decode('ascii')
+        if (sock.getsockname() != address or device not in groups or
+                (num == 3) != (device == dev) or not sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)):
+            raise ValueError('Unexpected dashboard socket or interface')
+        sources.append(','.join(groups.pop(device)) or '-')
+    return sockets, ';'.join(sources)
 
 
 def serve(endpoint, dev, cert, key):
-    if os.environ.get('LISTEN_PID') != str(os.getpid()) or os.environ.get('LISTEN_FDS') != '1':
+    if os.environ.get('LISTEN_PID') != str(os.getpid()):
         raise ValueError('Missing systemd socket')
     primary, policy, _ = read_config()
     host, port = endpoint.split(':')
@@ -199,8 +269,6 @@ def serve(endpoint, dev, cert, key):
         raise ValueError('Dashboard address changed')
     opened, groups = listeners(primary, policy, dev, (host, int(port)))
     for num, sock in enumerate(opened, 3):
-        if sock.fileno() != num:
-            os.dup2(sock.fileno(), num)
         os.set_inheritable(num, True)
     os.environ['LISTEN_FDS'] = str(len(opened))
     helper = str(D/'current/ucg-helper')
@@ -213,8 +281,9 @@ if __name__ == '__main__':
         if action == 'serve':
             serve(*args)
         elif action == 'check':
-            if validate_live(*read_config()[:2]) != args[0]:
-                raise ValueError('Management interface changed')
+            prepare(args[0], int(args[1]))
+        elif action == 'ready':
+            wait_ready()
         elif action == 'set':
             change(*args)
         else:

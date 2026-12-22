@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.18](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.18) · 2026-12-22
+
+**One catalog and settings for each app · Pre-release**
+
+- Keep each app in the same position. Select an available app to install it or an installed app to open its own settings. Updates, diagnostics and recovery stay separate.
+- Fix the AdGuard Home dashboard on gateways that require extra permission to bind a socket to a second LAN. Keep the HTTPS server unprivileged and check that it starts before reporting success.
+- Show the dashboard URL, allowed networks and one-time credentials together after setup. Reopen the URL from AdGuard Home without displaying the password again.
+
 ## [1.4.17](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.17) · 2026-12-22
 
 **Guided Tailscale setup · Pre-release**
