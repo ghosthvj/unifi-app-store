@@ -804,7 +804,7 @@ class Setup:
         print()
         note('WAN, gateway DNS and DHCP stay unchanged.')
         if updates and vendor_updates(self.apps,self.registry):
-            note('Automatic stable updates every 24 hours.',tone='muted')
+            note('Stable app updates every 24 hours. Manager updates are manual.',tone='muted')
         if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
         return ask('Type INSTALL to continue')=='INSTALL'
 
@@ -938,13 +938,15 @@ def maintenance_choice(facts,offline,can_activate):
         if not offline:menu.append(('Update and keep selected apps and data','update','UPDATE'))
         menu.extend([('Roll back to the previous version','rollback','ROLLBACK'),
                      ('Uninstall and keep data','uninstall','UNINSTALL')])
+        if facts.manager_updates and not REGISTRY.local.keys() & set(REGISTRY.members(facts.apps)):
+            menu.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
         if REGISTRY.has(facts.apps,'adguard'):menu.append(('Remove DNS rules from port 53','dns-off','REMOVE'))
     if REGISTRY.has(facts.apps,'tailscale'):menu.append(('Tailscale settings','ts',''))
     if not facts.custom and can_activate and not getattr(facts,'edit_dns',False) and REGISTRY.has(facts.apps,'adguard'):menu.append(('Enable DNS for configured networks','activate',''))
     if not facts.custom and facts.updates and vendor_updates(facts.apps):menu.append(('Update apps and choose frequency','apps',''))
     if not facts.custom and REGISTRY.has(facts.apps,'adguard','tailscale') and facts.tsdns:
         menu.append(('Tailscale DNS with AdGuard','tsdns',''))
-    if offline:note('Use the installer for the new version to update the manager.',tone='muted')
+    if offline and not facts.manager_updates:note('Use the installer for the new version to update the manager.',tone='muted')
     if REGISTRY.has(facts.apps,'adguard') and facts.panel_access:
         menu.append(('AdGuard dashboard access','panel-access',''))
     available=available_apps(facts)
@@ -975,6 +977,23 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='tsdns':
         remote_dns(run)
         ensure_link(facts,run('doctor'))
+        return
+    if act=='manager':
+        note('Manager updates keep your apps, accounts and settings. Services may restart briefly.')
+        selected=choice('Manager updates',[
+            'Check for stable updates',
+            'Install the latest stable version now',
+            'Switch to manual updates' if facts.manager_auto else 'Automatically install stable updates every 24 hours',
+            'Advanced · install a newer pre-release',
+            'Back without changes'])
+        if selected==5:return
+        action=('manager-check','manager-apply','manager-off' if facts.manager_auto else 'manager-on','manager-preview')[selected-1]
+        if selected==4:note('Pre-releases are for testing. Back up your settings first.',tone='gold')
+        word={2:'UPDATE',3:'MANUAL' if facts.manager_auto else 'AUTO',4:'PREVIEW'}.get(selected)
+        if word and ask('Type '+word+' to confirm')!=word:return
+        release=ucg.execute(ssh,action)
+        if selected==1 and release and ask('Type UPDATE to install '+release+' or press Enter to go back')=='UPDATE':
+            ucg.execute(ssh,'manager-apply',(release,))
         return
     if act=='apps':
         selected=choice('Installed app updates',
@@ -1078,6 +1097,7 @@ def main(argv=None):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
             demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,tsdns=True,panel_access=True,can_add=True)
+            demo.manager_updates=True
             demo.remove_one=True
             demo.edit_dns=REGISTRY.has(profile,'adguard')
             label,_,_=maintenance_choice(demo,offline=True,can_activate=False)

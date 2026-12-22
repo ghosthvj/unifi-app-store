@@ -1,9 +1,10 @@
 # ucg-fiber-tools v1
 [Unit]
-Description=UniFi App Store daily application updates
+Description=UniFi App Store daily updates
 After=network-online.target ubnt-dpkg-restore.service
 ConditionPathExists=/data/ucg-fiber/enabled
-ConditionPathExists=/data/ucg-fiber/autoupdate
+ConditionPathExists=|/data/ucg-fiber/autoupdate
+ConditionPathExists=|/data/ucg-fiber/manager-auto
 StartLimitIntervalSec=0
 [Service]
 Type=simple

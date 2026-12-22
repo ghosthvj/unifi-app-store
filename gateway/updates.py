@@ -13,12 +13,13 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 from dataclasses import dataclass
 
 D=Path('/data/ucg-fiber')
 C=D/'current'
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
-from compat import PLATFORMS,check_binary,REGISTRY
+from compat import PLATFORMS,check_binary,REGISTRY,OS_VERSION,NETWORK_VERSION
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
@@ -310,12 +311,12 @@ def stage(current,changes,arch,target):
             sp.run([str(target/'AdGuardHome'),'--check-config','-c',str(yaml),'-w',test],
                    check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=45)
 
-def record(ok,message):
+def record(ok,message,name='last-update.json'):
     now=int(time.time())
     status={'time':now,'ok':ok,'summary':message}
-    tmp=D/'.last-update.tmp'
+    tmp=D/('.'+name+'.tmp')
     tmp.write_text(json.dumps(status))
-    tmp.replace(D/'last-update.json')
+    tmp.replace(D/name)
 
 def remaining(now,entry):
     if not isinstance(entry,dict):return 0
@@ -326,14 +327,173 @@ def remaining(now,entry):
 def due(now,entry):
     return remaining(now,entry)==0
 
-def last():
-    if not (D/'last-update.json').exists():return {}
+def last(name='last-update.json'):
+    if not (D/name).exists():return {}
     try:
-        data=json.loads((D/'last-update.json').read_text())
+        data=json.loads((D/name).read_text())
         if (isinstance(data,dict) and type(data.get('time')) is int and
             0<=data['time']<253402300800 and type(data.get('ok')) is bool):return data
     except (ValueError,OSError):pass
     return {}
+
+REPOSITORY='jcastro/unifi-app-store'
+RELEASES='https://api.github.com/repos/'+REPOSITORY+'/releases?per_page=100'
+MANAGER_LOG='last-manager-update.json'
+
+
+def release_info(preview=False):
+    """Select published numeric tags. Never execute a branch or a URL from metadata."""
+    rows=json.loads(get(RELEASES))
+    require(isinstance(rows,list),'Invalid GitHub release list')
+    candidates={}
+    for row in rows:
+        if not isinstance(row,dict) or row.get('draft') is not False or row.get('prerelease') is not preview:
+            continue
+        tag=row.get('tag_name','')
+        if not isinstance(tag,str) or not re.fullmatch('v'+VERSION,tag):continue
+        candidates[version(tag[1:])]=row
+    if not candidates:
+        require(len(rows)<100,'No matching release in the first 100 results. Review GitHub.')
+        return None
+    return candidates[max(candidates)]
+
+
+def download_manager(row,folder):
+    tag=row['tag_name']
+    require(re.fullmatch('v'+VERSION,tag),'Unexpected GitHub tag')
+    name='UniFi-App-Store-'+tag[1:]+'.zip'
+    base='https://github.com/'+REPOSITORY+'/releases/download/'+tag+'/'
+    target=folder/name
+    for filename,limit in ((name+'.sha256',1024),(name,32*1024**2)):
+        matches=[a for a in row['assets'] if a.get('name')==filename]
+        require(len(matches)==1,'Missing or duplicate release asset')
+        asset=matches[0]
+        require(asset.get('state')=='uploaded' and asset.get('browser_download_url')==base+filename
+                and 0<asset['size']<=limit,'Unexpected GitHub asset')
+        path=folder/filename
+        get(base+filename,path,limit)
+        require(path.stat().st_size==asset['size'] and asset.get('digest')=='sha256:'+sha(path),
+                'GitHub asset digest mismatch')
+        if path!=target:
+            parts=path.read_text('ascii').split()
+            require(len(parts)==2 and parts[1]==name,'Incorrect release checksum file')
+            expected=validate_pin(parts[0])
+    require(sha(target)==expected,'Manager ZIP checksum mismatch')
+    return target
+
+
+def stage_manager(current,archive,number,target):
+    """Use only the installed component set. Keep vendor executables byte-for-byte."""
+    version(number)
+    files=inventory(current)
+    required={'versions','components','architecture','manage','updates.py','ui/install.sh','ui/ucg.py','ui/router.py','open'}
+    require(required.issubset(files),'Incomplete installed manager')
+    arch=(current/'architecture').read_text().strip()
+    require(arch in PLATFORMS,'Unknown gateway architecture')
+    apps=REGISTRY.members((current/'components').read_text().strip())
+    before=(current/'versions').read_text().strip().split(' · ')
+    require(set(apps)<=NAMES.keys() and set(versions(' · '.join(before)))==set(apps),
+            'Use a reviewed installer for custom apps')
+    require(not any(target.iterdir()),'Manager staging directory is not empty')
+    vendor={name for app in apps for name in NAMES[app]}
+    require(vendor.issubset(files),'Missing installed vendor binaries')
+    prefix='UniFi-App-Store-'+number+'/'
+    with zipfile.ZipFile(archive) as release:
+        members=release.infolist()
+        require(len(members)<=512 and len(set(release.namelist()))==len(members) and
+                sum(item.file_size for item in members)<=64*1024**2,'Invalid manager archive')
+        pins={}
+        for line in release.read(prefix+'SHA256SUMS').decode('ascii').splitlines():
+            digest,sep,path=line.partition('  ')
+            require(sep and path not in pins and re.fullmatch(r'[a-zA-Z0-9_./-]+',path)
+                    and not path.startswith('/') and '..' not in path.split('/'),'Invalid archive manifest')
+            pins[path]=validate_pin(digest)
+        require(set(release.namelist())=={prefix+p for p in (*pins,'SHA256SUMS')},'Unexpected archive contents')
+
+        def read(name):
+            body=release.read(prefix+name)
+            require(hashlib.sha256(body).hexdigest()==pins[name],'Modified release file')
+            return body
+
+        require(f'VERSION = "{number}"' in read('ucg.py').decode().splitlines() and
+                'version='+number in read('install.sh').decode().splitlines(),'Manager version mismatch')
+        compatibility=read('compat.py').decode().splitlines()
+        require(f'OS_VERSION = "{OS_VERSION}"' in compatibility and
+                f'NETWORK_VERSION = "{NETWORK_VERSION}"' in compatibility,
+                'This release needs different UniFi software. Use the compatibility guide.')
+        for name in files:
+            dest=target/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            if name in vendor or name in ('architecture','components'):
+                shutil.copy2(current/name,dest)
+                continue
+            if name=='versions':
+                body=(' · '.join(['UniFi Gateway '+number,*before[1:]])+'\n').encode()
+            elif name=='ucg-helper':
+                body=read('helper/ucg-'+arch)
+                check_binary(body,arch,name)
+            elif name.startswith('ui/'):
+                body=read(name[3:])
+            else:
+                body=read('gateway/'+('open' if name=='abrir' else name))
+            dest.write_bytes(body)
+            dest.chmod(stat.S_IMODE((current/name).stat().st_mode))
+    refresh_manifest(target,files)
+    inventory(target)
+
+
+def manager(action,expected=None):
+    daily=action=='manager-daily'
+    if daily and (not (D/'manager-auto').is_file() or not due(time.time(),last(MANAGER_LOG))):return
+    require(action in ('manager-check','manager-apply','manager-preview','manager-daily'),'Unknown manager action')
+    require((D/'enabled').is_file() and not (D/'pending').exists() and not (D/'site-dns').exists(),
+            'Review the current installation before updating')
+    old=os.readlink(C)
+    require(re.fullmatch(r'rel\.[A-Za-z0-9]+',old) and not (D/old).is_symlink(),'Invalid current release')
+    here=D/old
+    inventory(here)
+    current=(here/'versions').read_text().split(' · ')[0].removeprefix('UniFi Gateway ')
+    version(current)
+    preview=action=='manager-preview'
+    channel='pre-release' if preview else 'stable version'
+    row=release_info(preview)
+    print('Installed manager · '+current,flush=True)
+    if expected is not None:
+        require(action=='manager-apply' and row is not None and row['tag_name']=='v'+expected,
+                'The published version changed. Check again before installing.')
+    if row is None:
+        message='No '+channel+' published yet.'
+    else:
+        number=row['tag_name'][1:]
+        if version(number)<=version(current):
+            message='No newer '+channel+'.'
+        elif version(number)[0]!=version(current)[0]:
+            message='Manager '+number+' requires manual review.'
+        elif action=='manager-check':
+            message='Stable manager update available · '+number
+        else:
+            require(shutil.disk_usage(D).free>560*1024**2,'Not enough space for a recovery copy')
+            print('Verifying '+channel+' · '+number,flush=True)
+            with tempfile.TemporaryDirectory(prefix='.ucgf-manager.',dir=D.parent) as tmp:
+                folder=Path(tmp)
+                archive=download_manager(row,folder)
+                target=folder/'payload'
+                target.mkdir()
+                stage_manager(here,archive,number,target)
+                require(os.readlink(C)==old and (D/'enabled').is_file(),'Installation changed during download')
+                if daily:require((D/'manager-auto').is_file(),'Automatic manager updates disabled')
+                sp.run(['./manage','update',old],cwd=target,check=True)
+            require((C/'versions').read_text().startswith('UniFi Gateway '+number+' · '),'Manager update not confirmed')
+            message='Manager updated to '+number
+    print(message,flush=True)
+    if daily:record(True,message,MANAGER_LOG)
+
+
+def next_delay():
+    delays=[remaining(time.time(),last(name)) for flag,name in
+            [('autoupdate','last-update.json'),('manager-auto',MANAGER_LOG)] if (D/flag).is_file()]
+    return min([900,*delays]) or 60
+
 
 def check(action):
     require(action in ('check','apply','daily'),'Unknown action')
@@ -375,15 +535,22 @@ if __name__=='__main__':
         elif sys.argv[1]=='menu-only':
             print('yes' if menu_only(C,Path.cwd()) else 'no')
         elif sys.argv[1]=='delay':
-            delay=remaining(time.time(),last())
-            print(min(900,delay) if delay>0 else 60)
+            print(next_delay())
+        elif sys.argv[1]=='manager-status':
+            entry=last(MANAGER_LOG)
+            if entry:
+                print('Last manager check ·',time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(entry['time'])),
+                      '·',entry.get('summary','no details'))
+        elif sys.argv[1].startswith('manager-'):
+            manager(*sys.argv[1:])
         elif sys.argv[1]=='status':
             entry=last()
             if entry:
                 print('Last check ·',time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(entry['time'])),
                       '·',entry.get('summary','no details'))
         else:check(sys.argv[1])
-    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,sp.SubprocessError,tarfile.TarError) as err:
+    except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,sp.SubprocessError,tarfile.TarError,zipfile.BadZipFile) as err:
+        if sys.argv[1]=='manager-daily' and D.is_dir():record(False,'check manager update',MANAGER_LOG)
         if sys.argv[1] in ('apply','daily') and D.is_dir():record(False,'check update')
         if isinstance(err,ValueError) and not isinstance(err,json.JSONDecodeError):
             sys.exit('Update stopped · '+str(err))

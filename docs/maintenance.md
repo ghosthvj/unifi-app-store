@@ -47,4 +47,19 @@ A whole network includes future clients. Access follows IP addresses, so use DHC
 
 ## Update the manager
 
-Back up UniFi and the app settings. Run the [quick start command](../README.md#quick-start) for the new version and select **Update and keep selected apps and data**. Type `UPDATE` and wait for verification. A service may restart. Test DNS, the dashboard, Tailscale and Site Manager again. The daily app check does not update the manager or UniFi firmware.
+Open **Manager updates** in the gateway menu. Manager updates are manual by default.
+
+![Manager updates](screenshots/manager-updates.png)
+
+| Choose | What happens |
+| --- | --- |
+| Check for stable updates | If a newer stable release is available, type `UPDATE` to install it or press Enter to leave it unchanged. |
+| Install the latest stable version now | Type `UPDATE` to download, verify and install a newer compatible release. |
+| Automatically install stable updates every 24 hours | Type `AUTO` once. To turn this off, choose **Switch to manual updates** and type `MANUAL`. |
+| Advanced | Type `PREVIEW` to install a newer pre-release once. Daily checks always skip pre-releases. |
+
+No stable release yet? Keep your current version or choose a preview for testing. A major version change needs manual review. A manual rollback pauses automatic manager updates. The app schedule is independent.
+
+**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Update and keep selected apps and data**. Confirm with `UPDATE`. Then use the installed menu.
+
+Manager updates use the existing apps and settings. Services can restart briefly. Check DNS, the dashboard, Tailscale and Site Manager afterward. UniFi firmware stays unchanged.

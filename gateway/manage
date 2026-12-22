@@ -214,6 +214,10 @@ doctor() {
     if command -v python3 >/dev/null && python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))'; then
         printf 'UCG_PYTHON=1\n'
         if [[ -f $C/ts_options.py ]]; then printf 'UCG_TS_OPTIONS=1\n'; fi
+        if [[ -f $D/enabled && ! -e $D/pending && -f $C/updates.py ]] && grep -q '^def manager(action' "$C/updates.py"; then
+            printf 'UCG_MANAGER_UPDATES=1\n'
+            if [[ -f $D/manager-auto ]]; then printf 'UCG_MANAGER_AUTO=1\n'; fi
+        fi
         if [[ -f $C/updates.py ]]; then printf 'UCG_UPDATES=1\n'; fi
         if has_ag && has_ts && [[ -f $C/tsdns.py && -f $C/tsdns.service ]]; then printf 'UCG_TSDNS=1\n'; fi
     else
@@ -371,6 +375,10 @@ show() {
         log "Updates every 24 hours · $(systemctl is-active "$UPD" || true)"
         python3 -IB "$C/updates.py" status || true
     else log 'Manual app updates'; fi
+    if [[ -f $D/manager-auto ]]; then
+        log "Manager updates every 24 hours · $(systemctl is-active "$UPD" || true)"
+        python3 -IB "$C/updates.py" manager-status || true
+    else log 'Manual manager updates'; fi
     connectivity
 }
 # The LAN option never captures requests addressed to other DNS servers.
@@ -633,7 +641,7 @@ restore_units() {
         place "$C/local/$key.service" "$UNITS/ucgf-app-$key.service" 644
     done
     if has_ts; then place_ts; fi
-    if [[ $TEST = 0 && -f $D/autoupdate && -f $C/updates.service ]]; then
+    if [[ $TEST = 0 && ( -f $D/autoupdate || -f $D/manager-auto ) && -f $C/updates.service ]]; then
         place "$C/updates.service" "$UNITS/$UPD" 644
     fi
     if has_ag; then
@@ -670,7 +678,7 @@ restore_units() {
         fi
         systemctl --quiet enable --now "$TSD"
     fi
-    if [[ -f $D/autoupdate && -f $C/updates.service ]]; then systemctl --quiet enable --now "$UPD"; fi
+    if [[ ( -f $D/autoupdate || -f $D/manager-auto ) && -f $C/updates.service ]]; then systemctl --quiet enable --now "$UPD"; fi
 }
 halt_pair() {
     if [[ -f $D/tsdns.json ]]; then systemctl stop "$TSD"; ts_dns clear; fi
@@ -1245,40 +1253,50 @@ case "${1:-}" in
     remove-app) lock; remove_app "$2" "$3" ;;
     add) lock; add_application ;;
     install|update) lock; deploy "$1" "${2:-}" ;;
-    updates-check|updates-apply|updates-daily)
+    manager-check|manager-apply|manager-preview|manager-daily|updates-check|updates-apply|updates-daily)
         platform
         marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'No compatible active installation'
         exec 8>/run/ucg-fiber.updates.lock
         flock -n 8 || die 'Another version check is running'
-        python3 -IB "$C/updates.py" "${1#updates-}" ;;
+        python3 -IB "$C/updates.py" "${1#updates-}" "${@:2}" ;;
     updates-watch)
         sleep 90
-        while [[ -f $D/autoupdate && -f $D/enabled && -x $C/manage ]]; do
-            "$C/manage" updates-daily || log 'Update pending review'
+        while [[ ( -f $D/autoupdate || -f $D/manager-auto ) && -f $D/enabled && -x $C/manage ]]; do
+            if [[ -f $D/autoupdate ]]; then "$C/manage" updates-daily || log 'App update pending review'; fi
+            if [[ -f $D/manager-auto ]]; then "$C/manage" manager-daily || log 'Manager update pending review'; fi
             delay=$(python3 -IB "$C/updates.py" delay) || delay=900
             [[ $delay =~ ^[1-9][0-9]{0,2}$ ]] || delay=900
             sleep "$delay"
         done ;;
-    updates-on)
-        lock; platform; check_units
-        marked && [[ -f $D/enabled && -f $C/updates.service && ! -e $D/site-dns ]] || die 'This installation needs review'
+    updates-on|manager-on|updates-off|manager-off)
+        exec 8>/run/ucg-fiber.updates.lock
+        flock -n 8 || die 'A version check is running. Try again when it finishes.'
+        lock; check_units
+        marked || die 'No installation found'
+        flag=autoupdate
+        label=App
+        if [[ $1 == manager-* ]]; then flag=manager-auto; label=Manager; fi
+        if [[ $1 == *-off ]]; then
+            rm -f "$D/$flag"
+            if [[ ! -f $D/autoupdate && ! -f $D/manager-auto ]] && owned "$UNITS/$UPD"; then
+                systemctl --quiet disable --now "$UPD"
+            fi
+            log "$label updates switched to manual"
+            exit 0
+        fi
+        platform
+        [[ -f $D/enabled && -f $C/updates.service && ! -e $D/site-dns && ! -e $D/pending ]] || die 'This installation needs review'
         python3 -IBc 'import sys; sys.exit(sys.version_info < (3,9))' || die 'Python 3.9 or later required'
         verify_release "$C"
         place "$C/updates.service" "$UNITS/$UPD" 644
         systemctl daemon-reload
-        touch "$D/autoupdate"
-        if ! systemctl --quiet enable --now "$UPD" || ! systemctl is-active --quiet "$UPD"; then
-            rm -f "$D/autoupdate"
-            systemctl --quiet disable --now "$UPD" || true
+        touch "$D/$flag"
+        # Reload a watcher that may still be running a previous release's loop.
+        if ! systemctl --quiet enable "$UPD" || ! systemctl restart "$UPD" || ! systemctl is-active --quiet "$UPD"; then
+            rm -f "$D/$flag"
             die 'Could not enable the update service'
         fi
-        log 'Stable update checks enabled every 24 hours' ;;
-    updates-off)
-        lock; check_units
-        marked || die 'No installation found'
-        rm -f "$D/autoupdate"
-        if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
-        log 'Manual updates' ;;
+        log "$label updates enabled every 24 hours (stable releases only)" ;;
     status) show ;;
     repair)
         lock; preflight; marked || die 'No previous state'
@@ -1300,7 +1318,13 @@ case "${1:-}" in
         check ;;
     rollback) lock; preflight
         if ! marked || [[ ! -s $D/previous || ! -f $D/enabled || -e $D/pending ]]; then die 'No previous version available. Check status or use repair'; fi
-        check_addresses "$D"; restore_previous ;;
+        check_addresses "$D"
+        if [[ -f $D/manager-auto ]]; then
+            rm -f "$D/manager-auto"
+            if [[ ! -f $D/autoupdate ]] && owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
+            log 'Automatic manager updates paused after rollback'
+        fi
+        restore_previous ;;
     uninstall|purge) lock; check_units; uninstall "$1" ;;
     login)
         lock; platform

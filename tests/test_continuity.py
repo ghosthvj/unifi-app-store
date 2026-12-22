@@ -98,3 +98,159 @@ class Routing(unittest.TestCase):
         self.assertNotIn('No default IPv6 route',out.getvalue())
         self.assertIn('pending',out.getvalue())
         self.assertIn('updater',out.getvalue())
+
+
+class ManagerUpdates(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        import zipfile
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name).resolve()
+        self.data=self.root/'data'
+        self.old=self.data/'rel.old'
+        (self.old/'ui').mkdir(parents=True)
+        self.current=self.data/'current'
+        self.current.symlink_to(self.old.name)
+        (self.data/'enabled').touch()
+        (self.data/'manager-auto').touch()
+        for key,value in [('D',self.data),('C',self.current)]:
+            p=patch.object(up,key,value)
+            p.start()
+            self.addCleanup(p.stop)
+        files={'architecture':'arm64','components':'adguard','versions':'UniFi Gateway 1.4.14 · arm64 · AdGuard Home v1.2.3',
+               'manage':'old','updates.py':'old','ui/ucg.py':'old','ui/router.py':'old','ui/install.sh':'old',
+               'open':'old','AdGuardHome':'installed'}
+        for name,body in files.items():(self.old/name).write_text(body)
+        up.refresh_manifest(self.old,files)
+        self.archive=self.root/'UniFi-App-Store-1.4.15.zip'
+        source={'ucg.py':'VERSION = "1.4.15"','install.sh':'version=1.4.15',
+                'compat.py':'OS_VERSION = "6.0.19"\nNETWORK_VERSION = "11.1.61"',
+                'gateway/manage':'new','gateway/open':'new','gateway/updates.py':'new','router.py':'new'}
+        with zipfile.ZipFile(self.archive,'w') as bundle:
+            manifest=''
+            for name,body in source.items():
+                bundle.writestr(self.archive.stem+'/'+name,body)
+                manifest+=hashlib.sha256(body.encode()).hexdigest()+'  '+name+'\n'
+            bundle.writestr(self.archive.stem+'/SHA256SUMS',manifest)
+        self.row=dict(tag_name='v1.4.15',draft=False,prerelease=False,assets=[])
+        pin=self.root/(self.archive.name+'.sha256')
+        pin.write_text(up.sha(self.archive)+'  '+self.archive.name+'\n')
+        for path in (pin,self.archive):
+            url='https://github.com/'+up.REPOSITORY+'/releases/download/v1.4.15/'+path.name
+            self.row['assets'].append(dict(name=path.name,state='uploaded',digest='sha256:'+up.sha(path),
+                                           browser_download_url=url,size=path.stat().st_size))
+        self.rows=[self.row,dict(self.row,prerelease=True,tag_name='v1.4.19'),
+                   dict(self.row,draft=True,tag_name='v1.6.1'),dict(self.row,tag_name='v1.4.9')]
+
+    def fetch(self,url,path=None,maximum=None):
+        if path is None:
+            self.assertEqual(url,up.RELEASES)
+            return json.dumps(self.rows)
+        path.write_bytes((self.root/path.name).read_bytes())
+
+    def test_only_stable_unless_explicit(self):
+        with patch.object(up,'get',self.fetch):
+            self.assertEqual(up.release_info()['tag_name'],'v1.4.15')
+            self.assertEqual(up.release_info(True)['tag_name'],'v1.4.19')
+            self.rows=self.rows[1:3]
+            self.assertIsNone(up.release_info())
+            with patch.object(up.sp,'run') as deploy:
+                up.manager('manager-daily')
+                deploy.assert_not_called()
+
+    def test_staged_manager_keeps_app_and_rechecks_after_24_hours(self):
+        def apply(args,cwd,check):
+            self.assertEqual(args,['./manage','update','rel.old'])
+            self.assertTrue(check)
+            folder=Path(cwd)
+            up.inventory(folder)
+            self.assertEqual((folder/'AdGuardHome').read_text(),'installed')
+            self.assertEqual((folder/'manage').read_text(),'new')
+            self.assertIn('AdGuard Home v1.2.3',(folder/'versions').read_text())
+            self.assertFalse((folder/'init.yaml').exists())
+            folder.rename(self.data/'rel.new')
+            self.current.unlink()
+            self.current.symlink_to('rel.new')
+        with patch.object(up,'get',side_effect=self.fetch) as get,patch.object(up.sp,'run',side_effect=apply) as run, \
+             patch.object(up.time,'time',return_value=1000) as now,contextlib.redirect_stdout(io.StringIO()):
+            up.manager('manager-check')
+            run.assert_not_called()
+            self.assertFalse(up.last(up.MANAGER_LOG))
+            up.manager('manager-daily')
+            self.assertTrue(up.last(up.MANAGER_LOG)['ok'])
+            self.assertFalse(up.last())
+            count=get.call_count
+            now.return_value+=86399
+            up.manager('manager-daily')
+            self.assertEqual(get.call_count,count)
+            now.return_value+=1
+            up.manager('manager-daily')
+            self.assertEqual(get.call_count,count+1)
+            run.assert_called_once()
+
+    def test_do_not_run_when_disabled_or_pending(self):
+        with patch.object(up,'get') as get:
+            (self.data/'manager-auto').unlink()
+            (self.data/'autoupdate').touch()
+            up.manager('manager-daily')
+            (self.data/'pending').mkdir()
+            with self.assertRaises(ValueError):up.manager('manager-apply')
+            get.assert_not_called()
+
+    def test_reject_modified_assets_and_external_locations(self):
+        with patch.object(up,'get',self.fetch),patch.object(up.sp,'run') as run:
+            for field,value in [('browser_download_url','https://example.invalid/installer.zip'),
+                                ('digest','sha256:'+'0'*64),('size',10**9)]:
+                with self.subTest(field=field),patch.dict(self.row['assets'][1],{field:value}),self.assertRaises(ValueError):
+                    up.manager('manager-apply')
+            run.assert_not_called()
+            self.assertEqual(self.current.resolve(),self.old)
+
+    def test_new_major_or_old_release_requires_no_installation(self):
+        with patch.object(up,'get',self.fetch),patch.object(up.sp,'run') as run:
+            for v in ('v2.0.0','v1.4.14','v1.4.13'):
+                self.rows=[dict(self.row,tag_name=v)]
+                up.manager('manager-apply')
+            run.assert_not_called()
+
+    def test_manager_menu(self):
+        import wizard
+        from test_options import facts
+        site=facts()
+        site.manager_updates=True
+        for keys,expected in [(['1'],'manager-check'),(['2','UPDATE'],'manager-apply'),
+                              (['3','AUTO'],'manager-on'),(['4','PREVIEW'],'manager-preview'),
+                              (['2',''],None),(['4','UPDATE'],None),(['5'],None)]:
+            with patch.object(wizard,'maintenance_choice',return_value=('Manager updates','manager','')), \
+                 patch.object(wizard.ucg,'execute',return_value=None) as cmd, patch('builtins.input',side_effect=keys), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                wizard.maintenance([],None,site,'10.24.0.1')
+                if expected:cmd.assert_called_once_with([],expected)
+                else:cmd.assert_not_called()
+
+    def test_confirm_the_version_that_was_checked(self):
+        import wizard
+        from test_options import facts
+        with patch.object(wizard,'maintenance_choice',return_value=('Manager updates','manager','')), \
+             patch.object(wizard.ucg.sp,'check_output',return_value='Stable manager update available · 1.4.15\n'), \
+             patch.object(wizard.ucg.sp,'run') as apply,patch('builtins.input',side_effect=['1','UPDATE']), \
+             contextlib.redirect_stdout(io.StringIO()):
+            wizard.maintenance([],None,facts(),'10.24.0.1')
+            self.assertEqual(apply.call_args.args[0][-2:],['manager-apply','1.4.15'])
+        with patch.object(up,'get',self.fetch),self.assertRaisesRegex(ValueError,'published version changed'):
+            up.manager('manager-apply','1.4.16')
+
+    def test_automatic_schedule_is_independent(self):
+        with patch.object(up.time,'time',return_value=1000):
+            up.record(True,'no releases',up.MANAGER_LOG)
+            self.assertEqual(up.next_delay(),900)
+            (self.data/'autoupdate').touch()
+            self.assertEqual(up.next_delay(),60)
+            up.record(True,'no releases')
+            self.assertEqual(up.next_delay(),900)
+            up.record(False,'failed',up.MANAGER_LOG)
+        with patch.object(up.time,'time',return_value=4598):
+            self.assertEqual(up.next_delay(),2)
+            (self.data/'manager-auto').unlink()
+            self.assertEqual(up.next_delay(),900)

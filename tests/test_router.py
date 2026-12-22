@@ -226,7 +226,8 @@ class Vendor(unittest.TestCase):
             self.assertFalse((Path(d)/'tailscale').exists())
     def test_units_after_restart(self):
         service=(ucg.GATEWAY/'updates.service').read_text()
-        self.assertIn('ConditionPathExists=/data/ucg-fiber/autoupdate',service)
+        for flag in ('autoupdate','manager-auto'):
+            self.assertIn('ConditionPathExists=|/data/ucg-fiber/'+flag,service)
         self.assertIn('ExecCondition=/data/ucg-fiber/current/manage startup updates',service)
         self.assertIn('WantedBy=multi-user.target',service)
         for name in ('adguard','tailscale'):

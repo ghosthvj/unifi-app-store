@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.14](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.14) · 2026-12-22
+
+**Manager updates · Pre-release**
+
+- Check for manager updates in the installed gateway menu. Install a newer stable release now or opt in to automatic updates every 24 hours.
+- Choose a pre-release manually for testing. Automatic checks skip drafts, pre-releases and major upgrades. Existing installations stay on manual manager updates until you opt in.
+- Keep installed vendor binaries, configuration and app schedules. Verify GitHub asset digests, package checksums, file hashes and UniFi compatibility before switching.
+- Upgrading from 1.4.13 or earlier requires running the new installer once. Back up first and check connectivity afterward.
+
 ## [1.4.13](https://github.com/jcastro/unifi-app-store/releases/tag/v1.4.13) · 2026-12-22
 
 **Network selection and app management · Pre-release**

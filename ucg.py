@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.4.13"
+VERSION = "1.4.14"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -424,6 +424,11 @@ def ts_info(output):
 
 def execute(ssh, action, args=(), data=None, *, status_view=None):
     cmd = ["bash", "-s", "--", "doctor", *args] if action == "doctor" else [REMOTE, action, *args]
+    if action=='manager-check':
+        output=sp.check_output(transport(ssh,cmd),text=True,timeout=140)
+        print(output,end='',flush=True)
+        match=re.search(r'^Stable manager update available · ([0-9]+\.[0-9]+\.[0-9]+)$',output,re.M)
+        return match[1] if match else None
     if action=='ts-info':
         return ts_info(sp.check_output(transport(ssh,cmd),timeout=30))
     if action=='status' and status_view is not None:
