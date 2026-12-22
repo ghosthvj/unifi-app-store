@@ -16,6 +16,7 @@ TEST=0
 WEB=ucgf-panel
 UPD=ucgf-updates.service
 REC=ucgf-recovery
+REC_STATUS=/run/ucgf-recovery.status
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "· $*"; }
 need() { local i; for i; do command -v "$i" >/dev/null || die "Missing $i"; done; }
@@ -376,7 +377,9 @@ show() {
     if systemctl is-enabled --quiet "$REC.service" && systemctl is-active --quiet "$REC.timer"; then
         log 'Offline recovery · enabled'
     else log 'Check offline recovery · use Repair'; fi
-    if [[ -f /run/ucgf-recovery.status ]]; then cat /run/ucgf-recovery.status; fi
+    if systemctl is-failed --quiet "$REC.service"; then
+        log 'Last recovery failed. Check the recovery service journal.'
+    elif [[ -f $REC_STATUS ]]; then cat "$REC_STATUS"; fi
     if has_ag; then
     if [[ -f $D/panel.conf ]]; then panel_status; fi
     log "DNS $DNS_PORT · internal HTTP $HTTP_PORT"
@@ -804,7 +807,7 @@ remove_units() {
             rm -f "$UNITS/$name"
         fi
     done
-    if [[ $TEST = 0 ]]; then remove_recovery; rm -f /run/ucgf-recovery.status; fi
+    if [[ $TEST = 0 ]]; then remove_recovery; rm -f "$REC_STATUS"; fi
     if [[ $TEST = 0 ]] && owned "$HOOK"; then rm -f "$HOOK"; fi
     systemctl daemon-reload
 }
@@ -867,7 +870,24 @@ restore_previous() {
         die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
     if [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Disable multi-network DNS first using dns-off'; fi
-    halt_pair
+    # A firmware change can also remove units during an interrupted update.
+    # Reload definitions from the previous release only after stopping any
+    # surviving services. An actual stop failure must still abort rollback.
+    if [[ $backup == "$D/pending" ]]; then
+        local unit unit_state
+        selected_units
+        local stop_units=("${ACTIVE[@]}")
+        if has_ag; then stop_units=("$WEB.socket" "$WEB.service" "$LAN" "${ACTIVE[@]}"); fi
+        for unit in "${stop_units[@]}"; do
+            unit_state=$(systemctl show -p LoadState --value "$unit") || [[ $unit_state == not-found ]]
+            if [[ $unit_state != not-found ]]; then
+                systemctl stop "$unit"
+            fi
+        done
+        if has_ag && [[ -f $D/scope || -f $D/lan.json ]]; then clear_rules; fi
+    else
+        halt_pair
+    fi
     if [[ -f $D/autoupdate && ! -f $D/$prev/updates.service ]]; then
         if owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; rm -f "$UNITS/$UPD"; fi
         rm -f "$D/autoupdate"
@@ -1123,6 +1143,9 @@ deploy() {
     else
         if ! marked || [[ ! -f $D/enabled ]]; then die 'No active installation'; fi
         [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Keep the same app selection when updating'
+        if has_ag && [[ -e $D/scope ]]; then
+            die 'Legacy DNS selection. Switch to native DNS before upgrading, then select your networks again.'
+        fi
         check_local update
         # An update bundle doesn't contain the site-specific ports.
         if has_ag; then read_ports "$D/ports.conf"; fi

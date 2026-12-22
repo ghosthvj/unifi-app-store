@@ -43,6 +43,14 @@ findmnt() { echo "$MOUNT_OPTS"; }
             rc,out=self.probe(MODEL=m)
             self.assertEqual(rc,0,out)
 
+    def test_numeric_software_is_not_locked_to_the_reference(self):
+        for fw,network in (("4.1.12","9.2.4"),("6.0.20.9221","1:12.0.6-44455-1"),
+                           ("8.0.0-123","15.0.0")):
+            rc,out=self.probe(FW=fw,NET=network)
+            self.assertEqual(rc,0,out)
+            self.assertIn("UniFi OS "+'.'.join(fw.split('-')[0].split('.')[:3]),out)
+            self.assertIn("Network "+network.split(':')[-1].split('-')[0],out)
+
     def test_architecture(self):
         for chip,name in (("x86_64","amd64"),("armv7l","arm"),("armv8l","arm"),("aarch64","arm64")):
             rc,out=self.probe(CHIP=chip)

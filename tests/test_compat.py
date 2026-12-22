@@ -24,6 +24,13 @@ HOST = ipaddress.IPv4Address("10.77.0.1")
 
 
 class Compatibility(unittest.TestCase):
+    def test_reference_requires_the_model_chip_and_both_versions(self):
+        ref=REPORT+"UCG_MODEL=CLOUDGATEWAYFIBER\n"
+        self.assertEqual(compat.Facts.parse(ref).compatibility,"Verified")
+        for changed in (REPORT,ref.replace("FIBER","MAX"),ref.replace("arm64","amd64"),
+                        ref.replace("6.0.19","7.0.0"),ref.replace("11.1.61","12.0.0")):
+            self.assertEqual(compat.Facts.parse(changed).compatibility,"Compatible")
+
     def test_platform_match(self):
         for arch in compat.PLATFORMS:
             self.assertEqual(compat.Facts.parse(REPORT.replace("arm64", arch)).arch, arch)

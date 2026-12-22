@@ -36,7 +36,7 @@ ensure_running() {
 
 recover_timer() {
     local dir
-    dir=$(mktemp -d "$D/unit.XXXXXXXX")
+    dir=$(mktemp -d "/run/ucgf-unit.XXXXXXXX")
     trap 'rm -f -- "$dir/$REC.service" "$dir/$REC.timer"; rmdir "$dir"' EXIT
     recovery_definitions "$dir"
     ensure_definition "$dir/$REC.service" "$REC.service"
@@ -80,7 +80,7 @@ recover_dashboard() {
     # Render from the verified templates without generating new keys or
     # deriving a wider access policy from a changed network.
     local dir
-    dir=$(mktemp -d "$D/unit.XXXXXXXX")
+    dir=$(mktemp -d "/run/ucgf-unit.XXXXXXXX")
     trap 'rm -f -- "$dir/panel.service" "$dir/panel.socket"; rmdir "$dir"' EXIT
     panel_setup "$dir"
     ensure_definition "$dir/panel.socket" "$WEB.socket"
@@ -151,22 +151,27 @@ recover_one() {
 }
 
 recover() {
-    local key summary report=/run/ucgf-recovery.status
+    local key summary report=$REC_STATUS
     local -a failed=()
     [[ ! -e $D/site-dns && ! -e $D/tsdns.json ]] || die 'Manual review required for custom DNS'
     if [[ -e $D/pending || -L $D/pending ]]; then
         [[ -d $D/pending && ! -L $D/pending ]] || die 'Invalid interrupted operation'
         check_units
         verify_release "$C"
-        if has_ag; then read_ports "$D/ports.conf"; fi
-        if [[ -s $D/pending/previous && ! -L $D/pending/previous ]]; then
+        # Additions also contain "previous". Resolve the operation type
+        # before reading partially installed files or rolling back a release.
+        if [[ -s $D/pending/addition && ! -L $D/pending/addition && ! -e $D/pending/removal ]]; then
+            undo_addition
+        elif [[ -s $D/pending/removal && ! -L $D/pending/removal && ! -e $D/pending/addition ]]; then
+            if has_ag; then read_ports "$D/ports.conf"; fi
+            finish_removal
+        elif [[ -s $D/pending/previous && ! -L $D/pending/previous &&
+                ! -e $D/pending/removal && ! -e $D/pending/addition ]]; then
+            if has_ag; then read_ports "$D/ports.conf"; fi
             log 'Recovering interrupted update'
             restore_previous "$D/pending"
-            return
-        fi
-        if [[ -f $D/pending/addition ]]; then undo_addition
-        elif [[ -f $D/pending/removal ]]; then finish_removal
         else die 'Unrecognized operation. Use Repair.'; fi
+        return
     fi
     recover_one 'startup timer' recover_timer
     if has_ts; then recover_one Tailscale recover_tailscale; fi

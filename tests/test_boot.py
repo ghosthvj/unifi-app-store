@@ -1,0 +1,158 @@
+"""Offline recovery, damaged settings and independent application lifecycles."""
+import os
+from pathlib import Path
+import subprocess as sp
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from gateway import lan
+import ucg
+
+
+class Snapshot(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d=self.root=Path(tmp.name)
+        (d/'current').mkdir()
+        (d/'agh').mkdir()
+        (d/'current/SHA256SUMS').write_text('a'*64+'  AdGuardHome\n')
+        self.path=d/'agh/AdGuardHome.yaml'
+        self.backup=d/'validated-adguard.json'
+        self.good=b'http: {}\nusers:\n  - name: user\nauth_attempts: 5\nother: "text"\n'
+        self.path.write_bytes(self.good)
+        for key,value in [('D',d),('config_valid',lambda p:p.read_bytes() in (self.good,b'good'))]:
+            ctx=patch.object(lan,key,value)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        lan.config_snapshot(True)
+
+    def test_only_restore_an_invalid_prefix_with_intact_users(self):
+        self.assertEqual(self.backup.stat().st_mode&0o777,0o600)
+        self.path.write_bytes(self.good[:-3])
+        lan.config_snapshot(False)
+        self.assertEqual(self.path.read_bytes(),self.good)
+        self.assertEqual((self.root/'agh/AdGuardHome.incomplete').read_bytes(),self.good[:-3])
+
+    def test_keep_a_changed_valid_configuration_and_avoid_extra_writes(self):
+        with patch.object(lan,'write_private',side_effect=AssertionError):
+            lan.config_snapshot(True)
+            self.path.write_bytes(b'good')
+            lan.config_snapshot(False)
+        self.assertEqual(self.path.read_bytes(),b'good')
+
+    def test_reject_ambiguous_corruption(self):
+        for raw in (b'',self.good[:18],b'??',self.good.replace(b'user\n',b'new\n')[:-3]):
+            self.path.write_bytes(raw)
+            with self.assertRaises(ValueError):lan.config_snapshot(False)
+            self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_changed_bindings_and_binary_require_manual_review(self):
+        self.path.write_bytes(self.good[:-2])
+        for file in ('address','ports.conf','allowed-dns','extra-lans','panel.conf'):
+            (self.root/file).write_bytes(b'changed')
+            with self.assertRaises(ValueError):lan.config_snapshot(False)
+            (self.root/file).unlink()
+        (self.root/'current/SHA256SUMS').write_text('b'*64+'  AdGuardHome\n')
+        with self.assertRaises(ValueError):lan.config_snapshot(False)
+        self.assertEqual(self.path.read_bytes(),self.good[:-2])
+
+    def test_damaged_backup_and_symbolic_links(self):
+        self.path.write_bytes(self.good[:-2])
+        self.backup.write_bytes(self.backup.read_bytes().replace(b'text',b'data'))
+        with self.assertRaises(ValueError):lan.config_snapshot(False)
+        self.backup.unlink()
+        self.backup.symlink_to(self.path)
+        with self.assertRaises(ValueError):lan.config_snapshot(True)
+        self.assertEqual(self.path.read_bytes(),self.good[:-2])
+
+
+class Recovery(unittest.TestCase):
+    def check_script(self,action,success=True):
+        source=(ucg.GATEWAY/'manage').read_text()
+        script,separator,_=source.partition('\ncase "${1:-}" in\n    trial|exercise|')
+        self.assertTrue(separator)
+        script+=r'''
+D=$1
+C=$D/current
+UNITS=$D/units
+REC_STATUS=$D/state
+source "$2"
+if [[ $BASH_VERSINFO -lt 4 ]]; then set +u; fi
+if [[ $(uname) == Darwin ]]; then mv(){ command mv "$2" "$3"; }; fi
+systemctl(){ echo "Unexpected systemctl $*" >&2; exit 92; }
+connectivity(){ echo offline; }
+recover_timer(){ echo timer; }
+recover_updates(){ echo updates; }
+recover_local(){ echo local; }
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            p=sp.run(['bash','-s','--',tmp,str(ucg.GATEWAY/'on-boot')],input=script+'\n'+action,
+                     capture_output=True,text=True,timeout=10,env={'PATH':os.environ['PATH']})
+        self.assertEqual(p.returncode==0,success,p.stdout+p.stderr)
+        self.assertNotIn('Unexpected systemctl',p.stderr)
+        return p.stdout+p.stderr
+
+    def test_missing_lan_keeps_other_apps_and_independent_updates(self):
+        out=self.check_script('''
+APPS=both
+touch "$D/autoupdate"
+echo 10.77.0.1/24 > "$D/address"
+lan_records(){ echo "br5 10.78.0.1/24"; }
+recover_adguard(){ check_addresses "$D"; echo unsafe; }
+recover_tailscale(){ echo vpn; }
+recover_filter(){ return 1; }
+EXTRAS=(summary)
+recover
+''',False)
+        for line in ('Check recovery · AdGuard DNS','vpn','local','updates','offline'):
+            self.assertIn(line,out)
+        self.assertNotIn('unsafe',out)
+
+    def test_paused_dns_skips_start_and_absent_apps(self):
+        out=self.check_script('''
+APPS=adguard
+touch "$D/lan-paused.json"
+recover_adguard(){ echo healthy; }
+read_ports(){ :; }
+verify_files(){ :; }
+ensure_definition(){ echo definition; }
+recover
+''')
+        self.assertIn('healthy',out)
+        self.assertIn('definition',out)
+        self.assertNotIn('updates',out)
+        self.assertNotIn('Tailscale',out)
+
+    def test_interrupted_operation_finishes_before_reconciliation(self):
+        for op,marker in (('previous','rollback'),('addition','undo'),('removal','finish')):
+            out=self.check_script('''
+APPS=tailscale
+mkdir "$D/pending"
+echo rel.old > "$D/pending/previous"
+echo rel.test > "$D/pending/'''+op+'''"
+check_units(){ :; }
+verify_release(){ :; }
+restore_previous(){ echo rollback; }
+undo_addition(){ echo undo; }
+finish_removal(){ echo finish; }
+recover
+''')
+            self.assertIn(marker,out)
+            self.assertNotIn('timer',out)
+
+    def test_unknown_files_and_masks_are_never_replaced(self):
+        for setup in ('echo custom > "$UNITS/app"','ln -s /dev/null "$UNITS/app"'):
+            out=self.check_script('mkdir "$UNITS"\n'+setup+'\nensure_definition "$D/src" app',False)
+            self.assertIn('Unmanaged file',out)
+
+    def test_missing_identity_is_not_recreated_by_recovery(self):
+        out=self.check_script('''
+APPS=tailscale
+verify_files(){ :; }
+check_ts_conflict(){ :; }
+recover
+''',False)
+        self.assertIn('Missing Tailscale state',out)
+        self.assertNotIn('AdGuard',out)

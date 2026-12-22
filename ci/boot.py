@@ -89,6 +89,13 @@ connectivity() { echo 'Test network offline'; }
         ctl('disable','--runtime','--now',app)
         run('rm','--',units/app)
         ctl('daemon-reload')
+        detached=data.with_name(data.name+'-detached')
+        run('mv',data,detached)
+        try:
+            ctl('start',service)
+            assert not (units/app).exists() and not data.exists()
+        finally:
+            run('mv',detached,data)
         run('mv',data/'enabled',data/'disabled')
         ctl('start',service)
         assert not (units/app).exists()

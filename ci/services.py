@@ -10,7 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import ucg
-from gateway import updates
+from gateway import updates, lan
 
 
 def trial(profile, arch, directory, *, existing=None):
@@ -56,6 +56,31 @@ def trial(profile, arch, directory, *, existing=None):
     print(run.stdout, flush=True)
     run.check_returncode()
     if profile=='adguard' and not existing:
+        # Validate a complete backup and a truncated file with the real app.
+        # Run without privileges. The live configuration is never used.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'current').symlink_to(base.resolve())
+            (root/'agh').mkdir()
+            cfg=root/'agh/AdGuardHome.yaml'
+            cfg.write_bytes(first)
+            previous=lan.D
+            lan.D=root
+            try:
+                assert lan.config_valid(cfg)
+                original=cfg.read_bytes()
+                assert b'\nusers:\n' in original and b'\nauth_attempts:' in original
+                lan.config_snapshot(True)
+                # End the file inside a quoted scalar so --check-config must fail.
+                offset=original.index(b'\nauth_attempts:')
+                cut=original.index(b'"',offset)+1
+                cfg.write_bytes(original[:cut])
+                assert not lan.config_valid(cfg)
+                lan.config_snapshot(False)
+                assert cfg.read_bytes()==original and lan.config_valid(cfg)
+                print('Real AdGuard configuration recovery passed')
+            finally:
+                lan.D=previous
         sp.run(['sudo','-n','unshare','--net','--pid','--fork','--kill-child','--mount-proc',
                 '/usr/bin/python3','-IB',str(ROOT/'ci/dns_recovery.py'),str(base),
                 str(os.getuid()),str(os.getgid())],check=True,timeout=60)

@@ -1,6 +1,6 @@
 # Gateway compatibility · 1.5.0
 
-**Reference hardware** · UCG Fiber (ARM64). The installer checks each gateway individually. The installer checks capabilities before making changes.
+**Reference hardware** · UCG Fiber (ARM64). The installer checks each gateway’s capabilities before making changes.
 
 - **Verified** identifies the reference UCG Fiber on UniFi OS 6.0.19 and Network 11.1.61. The selected app still needs to pass its own checks.
 - **Compatible** means the gateway passed initial checks on another model or software combination. Hardware behavior on that build remains unverified.
