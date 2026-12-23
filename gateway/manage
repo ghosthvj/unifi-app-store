@@ -23,7 +23,7 @@ log() { echo "· $*"; }
 need() { local i; for i; do command -v "$i" >/dev/null || die "Missing $i"; done; }
 lock() { exec 9>/run/ucg-fiber.lock; flock -n 9 || die 'Another operation is in progress'; }
 owned() { [[ -f $1 && ! -L $1 ]] && grep -Fxq "$SIG" "$1"; }
-marked() { [[ -f $D/owner && ! -L $D/owner && ! -L $D && $(cat "$D/owner") == "$SIG" ]]; }
+marked() { [[ -f $D/owner && ! -L $D/owner && ! -L $D && $(<"$D/owner") == "$SIG" ]]; }
 APPS=both
 # Only these IDs can receive a local service. The verified builder fills this list.
 LOCAL_KEYS=()
@@ -55,7 +55,7 @@ load_apps() {
     APPS=both
     if [[ -e $file || -L $file ]]; then
         [[ -s $file && -f $file && ! -L $file ]] || die 'Invalid selection'
-        APPS=$(cat "$file")
+        APPS=$(<"$file")
     fi
     parse_apps
 }
@@ -69,11 +69,14 @@ DNS_PORT=1053
 HTTP_PORT=13000
 PANEL_PORT=13443
 read_ports() {
-    local f=$1 n rest
+    local f=$1 n rest extra
     [[ -e $f || -L $f ]] || return 0
     [[ -f $f && ! -L $f ]] || die 'Invalid ports file'
-    [[ $(awk 'END {print NR}' "$f") == 1 ]] || die 'Invalid ports file'
-    read -r DNS_PORT HTTP_PORT PANEL_PORT rest < "$f"
+    # Read a single complete line from one descriptor on each DNS check.
+    {
+        read -r DNS_PORT HTTP_PORT PANEL_PORT rest || die 'Invalid ports file'
+        if IFS= read -r extra || [[ -n $extra ]]; then die 'Invalid ports file'; fi
+    } < "$f" || die 'Invalid ports file'
     [[ -z $rest && $DNS_PORT != "$HTTP_PORT" && $DNS_PORT != "$PANEL_PORT" && $HTTP_PORT != "$PANEL_PORT" ]] || die 'Duplicate ports'
     for n in "$DNS_PORT" "$HTTP_PORT" "$PANEL_PORT"; do
         if [[ ! $n =~ ^[1-9][0-9]{3,4}$ ]] || (( n < 1024 || n > 65535 )); then die 'Invalid port'; fi

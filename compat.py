@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import ipaddress
 import re
 
@@ -239,6 +240,15 @@ def artifacts(arch):
         ts + ".tgz": (f"https://pkgs.tailscale.com/stable/{ts}.tgz", target.ts_digest,
                       {k: f"{ts}/{k}" for k in ("tailscale", "tailscaled")}),
     }
+
+
+def sha256_file(path):
+    """Hash a local file with bounded temporary storage, also on Python 3.9."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(128 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def check_binary(body, arch, name):

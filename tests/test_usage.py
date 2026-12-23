@@ -6,7 +6,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, Mock, call
+from unittest.mock import patch, Mock, MagicMock, call
 
 import wizard as w
 import router
@@ -170,6 +170,55 @@ class Package(unittest.TestCase):
 
 
 class LocalPerformance(unittest.TestCase):
+    def test_hash_empty_partial_and_exact_blocks(self):
+        from compat import sha256_file
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'binary'
+            for size in (0,1,131071,131072,131073,393216,1048587):
+                data=b'a'*size
+                path.write_bytes(data)
+                self.assertEqual(sha256_file(path),hashlib.sha256(data).hexdigest())
+
+    def test_helper_is_streamed_and_validated_before_installation(self):
+        from gateway import updates as up
+        header=b'\x7fELF\x02\x01'+bytes(12)+b'\xb7\x00'+bytes(44)
+        data=header+b'x'*500000
+        pin=hashlib.sha256(data).hexdigest()
+        class Reader(io.BytesIO):
+            def read(self,size=-1):
+                if not 0<size<=131072:raise AssertionError(size)
+                return super().read(size)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest=Path(tmp)/'ucg-helper'
+            for body in (b'',data[:45],data[:-1],data+b'!',data[:-1]+b'y'):
+                archive=Mock()
+                archive.open.return_value=Reader(body)
+                with self.assertRaises(ValueError):
+                    up.stage_helper(archive,'helper/ucg-arm64',dest,'arm64',pin)
+                self.assertFalse(dest.exists())
+            archive.open.return_value=Reader(data)
+            with self.assertRaises(ValueError):
+                up.stage_helper(archive,'helper/ucg-arm64',dest,'amd64',pin)
+            self.assertFalse(dest.exists())
+            archive.open.return_value=Reader(data)
+            up.stage_helper(archive,'helper/ucg-arm64',dest,'arm64',pin)
+            self.assertEqual(dest.read_bytes(),data)
+            archive.open.return_value=Reader(data)
+            with self.assertRaises(FileExistsError):
+                up.stage_helper(archive,'helper/ucg-arm64',dest,'arm64',pin)
+            self.assertEqual(dest.read_bytes(),data)
+
+    def test_helper_partial_output_is_deleted_on_io_failure(self):
+        from gateway import updates as up
+        archive=MagicMock()
+        reader=archive.open.return_value.__enter__.return_value
+        reader.read.side_effect=[b'\x7fELF\x02\x01'+bytes(12)+b'\xb7\x00'+bytes(44),OSError('read interrupted')]
+        with tempfile.TemporaryDirectory() as tmp:
+            dest=Path(tmp)/'ucg-helper'
+            with self.assertRaises(OSError):
+                up.stage_helper(archive,'helper/ucg-arm64',dest,'arm64','0'*64)
+            self.assertFalse(dest.exists())
+
     def test_staged_files_match_transfer_and_reject_changes(self):
         def download(args,check):
             Path(args[-2]).write_bytes(b"||sample.test^\n"*12000)

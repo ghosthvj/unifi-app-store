@@ -20,7 +20,7 @@ D=Path('/data/ucg-fiber')
 C=D/'current'
 RETIRED_FILES={'tsdns.py','tsdns.service'}
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
-from compat import PLATFORMS,check_binary,REGISTRY
+from compat import PLATFORMS,check_binary,REGISTRY,sha256_file as sha
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
@@ -57,12 +57,6 @@ def available(old,candidate):
     a,b=version(old),version(candidate)
     require(a[0]==b[0],'Major version changes require manual review')
     return b>a
-
-def sha(path):
-    h=hashlib.sha256()
-    with path.open('rb') as f:
-        for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
-    return h.hexdigest()
 
 def validate_pin(text):
     require(isinstance(text,str) and re.fullmatch('[a-f0-9]{64}',text),'Missing valid official SHA-256 checksum')
@@ -145,12 +139,13 @@ def unpack(artifact,arch,archive,out):
 def verified_entries(base):
     """Build a digest map for one comparison. Always hash both trees on each call."""
     items={}
+    root=base.resolve()
     for line in (base/'SHA256SUMS').read_text().splitlines():
         digest,sep,name=line.partition('  ')
         require(sep and re.fullmatch(r'[A-Za-z0-9_./-]+',name) and name not in items and
                 not name.startswith('/') and '..' not in name.split('/'),'Invalid file reference')
         f=base/name
-        require(f.resolve().is_relative_to(base.resolve()) and not f.is_symlink() and f.is_file() and
+        require(f.resolve().is_relative_to(root) and not f.is_symlink() and f.is_file() and
                 sha(f)==validate_pin(digest),'Local file modified. Update canceled')
         items[name]=digest
     require(all(x in items for x in ('manage','versions','architecture')),'Incomplete manifest')
@@ -415,6 +410,26 @@ def download_manager(row,folder):
     return target
 
 
+def stage_helper(release,member,dest,arch,pin):
+    """Validate the header and digest while streaming into private staging."""
+    digest=hashlib.sha256()
+    with release.open(member) as src:
+        header=src.read(64)
+        check_binary(header,arch,'ucg-helper')
+        output=dest.open('xb')
+        try:
+            with output as out:
+                digest.update(header)
+                out.write(header)
+                for block in iter(lambda:src.read(128*1024),b''):
+                    digest.update(block)
+                    out.write(block)
+                require(digest.hexdigest()==pin,'Modified release file')
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+
+
 def stage_manager(current,archive,number,target):
     """Use only the installed component set. Keep vendor executables byte-for-byte."""
     version(number)
@@ -461,8 +476,10 @@ def stage_manager(current,archive,number,target):
             if name=='versions':
                 body=(' · '.join(['UniFi Gateway '+number,*before[1:]])+'\n').encode()
             elif name=='ucg-helper':
-                body=read('helper/ucg-'+arch)
-                check_binary(body,arch,name)
+                member='helper/ucg-'+arch
+                stage_helper(release,prefix+member,dest,arch,pins[member])
+                dest.chmod(stat.S_IMODE((current/name).stat().st_mode))
+                continue
             elif name.startswith('ui/'):
                 body=read(name[3:])
             else:

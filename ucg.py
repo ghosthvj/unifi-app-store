@@ -21,14 +21,14 @@ import sys
 import tarfile
 import tempfile
 from compat import (AGH, TS, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
-                    choose_ports, lan, port, source, validate_lans)
+                    choose_ports, lan, port, sha256_file, source, validate_lans)
 import panel_access
 from profile_import import load_profile, merge, enabled_ids
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -46,11 +46,7 @@ def sources_for(arch):
 
 
 def verified(file, pin):
-    h = hashlib.sha256()
-    with file.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    if h.hexdigest() != pin:
+    if sha256_file(file) != pin:
         raise ValueError(f"SHA-256 mismatch for {file.name}. Execution blocked.")
 
 
@@ -569,10 +565,7 @@ def upload(ssh, action, archive, *, retire_filter=False):
         sp.run(['./manage', action, *args], cwd=archive.path, stdin=sp.DEVNULL, check=True)
         return
     suffix=" '' retire-filter" if retire_filter else ''
-    digest=hashlib.sha256()
-    with archive.open('rb') as src:
-        for chunk in iter(lambda:src.read(1024*1024),b''):digest.update(chunk)
-    verified_sum=digest.hexdigest()
+    verified_sum=sha256_file(archive)
     run = f"""set -eu
 umask 077
 cd /data

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.2](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.2) · 2026-12-23
+
+**Lower peak memory during updates and lighter DNS checks · Pre-release**
+
+- Read the dashboard helper in small blocks when preparing a manager update. Verify its architecture and checksum and remove incomplete copies.
+- Use smaller buffers for file verification during installation and updates.
+- Launch three fewer external commands per routine DNS check on multi-network installations. Keep both UDP and TCP probes and all firewall checks.
+- Add a [quick update guide](https://github.com/jcastro/unifi-app-store/blob/v1.5.2/README.md#update-unifi-app-store) for stable releases, pre-releases and automatic updates.
+
+To install this pre-release, run `unifistore` on the gateway and choose **Updates → Manager updates → Advanced · install a newer pre-release → Update**. The new updater will reduce peak memory starting with your next manager update.
+
 ## [1.5.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.1) · 2026-12-23
 
 **Faster installation and a shorter menu command · Pre-release**

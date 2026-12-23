@@ -122,6 +122,28 @@ recover_local(){ echo local; }
         self.assertNotIn('Unexpected systemctl',p.stderr)
         return p.stdout+p.stderr
 
+    def test_watch_configuration_checks_use_shell_builtins(self):
+        self.check_script(r'''
+mkdir "$C"
+printf '%s\n' "$SIG" > "$D/owner"
+printf 'both\n' > "$C/components"
+printf '1053 13000 13443\n' > "$D/ports.conf"
+cat(){ exit 78; }
+awk(){ exit 79; }
+marked
+load_apps "$C"
+read_ports "$D/ports.conf"
+[[ $APPS == both && $DNS_PORT == 1053 && $HTTP_PORT == 13000 && $PANEL_PORT == 13443 ]]
+''')
+
+    def test_ports_must_be_one_complete_line(self):
+        for line in ('', '1053 13000 13443', '1053 13000 13443\n\n',
+                     '1053 13000 13443\nextra', '1053 13000 13443\n  \n',
+                     '1053 13000 13443 extra\n', '1053 13000 13000\n',
+                     '53 13000 13443\n', '1053 13000 65536\n'):
+            with self.subTest(line=line):
+                self.check_script("printf '%s' '"+line+"' > \"$D/ports.conf\"\nread_ports \"$D/ports.conf\"",False)
+
     def test_missing_lan_keeps_other_apps_and_independent_updates(self):
         out=self.check_script('''
 APPS=both

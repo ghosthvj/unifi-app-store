@@ -1,8 +1,8 @@
 # UniFi App Store
 
-Install **one app at a time** on your UniFi gateway.
+Install **one app at a time** on your UniFi gateway. Already installed? [Update from the menu](#update-unifi-app-store).
 
-[1.5.1 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.1)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+[1.5.2 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.2)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
 
 ## Quick start
 
@@ -13,7 +13,7 @@ Back up UniFi and [check compatibility](COMPATIBILITY.md) first. UniFi Network m
 **2.** Paste this command and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.1/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.2/install.sh) && bash -c "$installer" )
 ```
 
 **3.** Choose an app, review its options and select **Continue → Install**.
@@ -31,14 +31,22 @@ Use **↑ ↓** to move, **Space** to toggle, **Tab** to jump to Continue and **
 
 [Suggest another app](https://github.com/jcastro/unifi-app-store/issues/new?title=App+suggestion+%C2%B7+) · [Add an app](ADVANCED.md#add-an-app)
 
-## Reopen the menu
+## Update UniFi App Store
 
-After setup, reopen the menu from Debug or SSH on the gateway.
+Reopen the menu from **Debug** or SSH on your gateway.
 
 ```sh
 unifistore
 ```
 
-On older versions or if the shortcut is unavailable, run `/data/ucg-fiber/current/open`.
+If the shortcut is unavailable, run `/data/ucg-fiber/current/open`.
+
+Choose **Updates → Manager updates**.
+
+- **Stable release** — Select **Check for stable updates**, then **Update** if a newer version is available.
+- **Pre-release** — If [GitHub](https://github.com/jcastro/unifi-app-store/releases) marks the version as **Pre-release**, select **Advanced · install a newer pre-release → Update**.
+- **Automatic updates** — Select **Automatically install stable updates every 24 hours → Enable**. Pre-releases are skipped.
+
+Your apps and settings stay in place. Services may restart briefly. [See the update menu](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md#update-the-manager).
 
 [Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [Test results](TESTING.md#ucg-fiber-results) · [Report a result](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md)
