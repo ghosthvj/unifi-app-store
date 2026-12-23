@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Simplify setup and maintenance guides. Retire the separate installer website workflow and keep downloads on GitHub.
 - Add a single-device test guide, UCG Fiber reboot results and a [gateway feedback form](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml).
 
 ## [1.5.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0) · 2026-12-22

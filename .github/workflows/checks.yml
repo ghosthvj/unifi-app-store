@@ -88,7 +88,6 @@ jobs:
       - name: Reject incorrect versions, notes and assets
         run: |
           python3 -IB -m unittest discover -s ci -v
-          node --test channel/test.mjs
       - name: Build the ZIP and repeat tests on the extracted copy
         run: |
           python3 -IB tools/build_package.py

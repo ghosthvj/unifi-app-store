@@ -14,10 +14,9 @@ On Linux use `sha256sum -c UniFi-App-Store-1.5.0.zip.sha256`. Compare the digest
 
 ## Publish from a clean checkout
 
-1. For every new version, add a dated English entry at the top of [CHANGELOG.md](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md). Summarize user-visible changes, fixes and upgrade precautions. Update the version in the manager, command generator, launcher and guides.
-2. Run [all checks](TESTING.md). Push the reviewed commit to main, then push its matching version tag (for example, `v1.5.0`). Ordinary commits never publish releases.
-3. GitHub Actions checks the changelog, builds the ZIP and tests the tagged code on Linux and macOS. A passing tag automatically creates a **pre-release** with the changelog entry, quick start, ZIP and SHA-256 checksum. A missing or empty entry blocks publication.
-4. Check the publishing job. It verifies the uploaded files and notes against the tag. A rerun verifies an existing release without overwriting it. Test the public download before announcing it.
-5. Promote only after hardware validation. The [optional stable channel](https://github.com/jcastro/unifi-app-store/blob/main/channel/README.md) is separate from the direct GitHub command.
+1. Update the version in the manager, launcher, command generator and guides. Add a dated English entry to the [changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md).
+2. Run [all checks](TESTING.md#local-checks). Push the reviewed commit to main, then push its matching version tag.
+3. GitHub Actions tests the tag, builds the ZIP and publishes a pre-release with notes and a checksum. A rerun verifies existing files without replacing them.
+4. Check the publishing job and public download. Promote to stable only after hardware validation.
 
-The optional `command.py` and macOS `Copy-Command.command` tools generate a time-limited command for a release asset. Treat a signed download URL as private. Never publish it in the README.
+Keep temporary signed URLs from `command.py` or `Copy-Command.command` private.

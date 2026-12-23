@@ -25,12 +25,11 @@ This run covered one reboot on the same firmware. A physical firmware upgrade, l
 
 ## Local checks
 
-Run these from a clean checkout. Use Python 3.9 or later and a current Node.js release.
+Run these from a clean checkout. Use Python 3.9 or later.
 
 ```sh
 python3 -EB -m unittest discover -s tests
 python3 -IB -m unittest discover -s ci
-node --test channel/test.mjs
 python3 -IB ci/verify.py source
 python3 -IB tools/build_package.py
 python3 -IB ci/verify.py package

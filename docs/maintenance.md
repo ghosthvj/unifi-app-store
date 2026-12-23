@@ -1,8 +1,6 @@
 # Apps and updates
 
-[Visual guide](README.md) · [Tailscale](tailscale.md) · [Recovery](recovery.md)
-
-Run this in Debug or local SSH. The installed menu can open offline.
+Open Debug or local SSH and run the installed menu. It works offline.
 
 ```sh
 /data/ucg-fiber/current/open
@@ -10,77 +8,70 @@ Run this in Debug or local SSH. The installed menu can open offline.
 
 ## Add another app
 
-Select an **Available** app. The wizard asks about that app only. Review your choices and choose **Install**. The download needs internet access. Existing settings and update schedules stay in place.
+Choose an **Available** app, review its settings and select **Install**. Existing apps keep their settings. Downloads need internet access.
 
-![Adding an app from the catalog](screenshots/add.png)
+![Add an app](screenshots/add.png)
 
 ## Manage installed apps
 
-Select the **Installed** app you want to manage. Use **Back** to return to the same entry in the catalog.
+Select an **Installed** app to open its settings. Use **Back** to return to the catalog.
 
-![Installed apps and store tools](screenshots/menu.png)
+![Installed apps](screenshots/menu.png)
 
-| AdGuard Home | Tailscale |
+| Task | Menu |
 | --- | --- |
-| [Dashboard, access and DNS](screenshots/adguard-menu.png) | [Account, routes and exit node](screenshots/tailscale-menu.png) |
+| Check services and versions | **Status and diagnostics** |
+| Find the dashboard URL | [AdGuard Home](screenshots/adguard-menu.png) → **Dashboard URL and sign-in** |
+| Pause filtering and keep the dashboard | **AdGuard Home → Remove DNS rules from port 53** |
+| Resume filtering | **AdGuard Home → Enable DNS for configured networks** |
+| Check routes | [Tailscale](screenshots/tailscale-menu.png) → **View status and advertised routes** |
+| Update apps or change the daily schedule | **Updates → Update apps and choose frequency** |
 
-**AdGuard Home → Dashboard URL and sign-in** shows the URL and allowed networks. Use your saved credentials. **Tailscale → View status and advertised routes** shows the current node settings.
-
-### Store tools
-
-- **Status and diagnostics** reports the installed versions, service state and available checks.
-- **Updates → Update apps and choose frequency** lets you check without installing, apply stable app updates now, enable automatic updates every 24 hours or switch to manual mode. App updates can restart services. Major version changes require review.
-- **AdGuard Home filters** update separately. Use the update control on the dashboard’s DNS blocklists page. Use the gateway menu to update the AdGuard binary.
-- **AdGuard Home → Remove DNS rules from port 53** restores UniFi DNS for local devices and keeps the dashboard running. From 1.4.22 the installed manager saves the last active networks or single device.
-- **AdGuard Home → Enable DNS for configured networks** shows the saved selection. Review it before choosing **Enable**. If an older manager removed the rules and several networks are available, choose the networks again. Install the manager update before removing the rules to save your selection.
+Update AdGuard blocklists in the dashboard. Use the gateway menu to update the app itself.
 
 ## Change DNS networks
 
-Open **AdGuard Home → Change DNS networks** on the gateway. Use Space to toggle sources already authorized during installation. Choose **Continue**, review which devices will use AdGuard or UniFi DNS and choose **Apply**. To add an unconfigured source, back up your settings and reinstall AdGuard. Older shared listeners require the management LAN.
+Select **AdGuard Home → Change DNS networks**. Toggle configured sources with **Space**, then **Continue → Apply**. To add a new source, back up your settings and reinstall AdGuard.
 
-To repeat the [DHCP DNS check](installation.md#check-dns-before-changing-dhcp), keep the current selection and choose **Continue**. This makes no changes. The wizard also checks after applying a new selection or resuming filtering.
-
-Changing or pausing local filtering leaves Tailscale running. Manage remote DNS in the [Tailscale admin console](https://login.tailscale.com/admin/dns).
-
-### Upgrading an older DNS redirect
-
-Only installations that enabled the old **Tailscale DNS with AdGuard** option need this step. Automatic manager updates stop before changing an active redirect.
-
-Run the [new installer](../README.md#quick-start) and choose **Updates → Update and keep selected apps and data**. Choose **Cancel** to keep your current setup or **Remove and update** to retire the gateway redirect. Tailscale may restart. The removal is permanent even if the subsequent update fails.
-
-The account’s DNS settings stay unchanged. Remote clients using the gateway IP may now reach UniFi DNS without filtering. Test them separately. Local AdGuard selections stay in place.
-
-## Remove an app
-
-Back up your settings first. Select the app, choose **Delete** and check its name before confirming with **Delete**. This removes that app’s active data and disables rollback. Other apps and separate backups remain. Removing the last app also removes the manager. Remove old Tailscale devices separately in Machines.
-
-The catalog refreshes automatically after deletion. Choose another app or press **q** to quit. If you removed the last app, the catalog stays open for this session. After quitting, use [Quick start](../README.md#quick-start) to open it again.
-
-**Advanced → Uninstall and keep data** stops all managed services. These apps show **Saved data**. Choose one and select **Restore saved apps and settings** to restore the full installation. **Advanced → Delete all installed apps and their data** removes the manager and all its apps after confirmation.
+Keep the selection unchanged to [check DHCP](installation.md#check-dns-before-changing-dhcp) without applying changes. Manage [Tailscale DNS](tailscale.md#dns) separately.
 
 ## Change dashboard access
 
-Select **AdGuard Home → Change dashboard access**. Enter `all` to include eligible LANs that UniFi allows, including guest networks. To restrict access, enter a network number, an IPv4 address or `?` to show detected devices. Combine entries with commas, for example `1,E3`. Press Enter to keep existing access. Review the proposed sources before confirming.
+Open **AdGuard Home → Change dashboard access**. Enter a network number, an IPv4 address or `?` to list devices. Combine entries with commas, such as `1,E3`. Use `all` to allow eligible LANs, including guests where UniFi permits.
 
-![Dashboard access selection using example networks and detected devices](screenshots/access.png)
+Keep a management device on the list. Reserve its IP and test from both allowed and excluded devices. Dashboard access does not change DNS filtering.
 
-A whole network includes future clients. Access follows IP addresses, so use DHCP reservations. Keep a working management device on the list. Test from an allowed and an excluded device. Changing dashboard access leaves DNS coverage unchanged.
+![Dashboard access](screenshots/access.png)
 
 ## Update the manager
 
-Open **Updates → Manager updates** in the gateway menu. Manager updates are manual by default.
+Open **Updates → Manager updates**. Updates are manual by default.
+
+- **Check for stable updates** — Choose **Update** to install or **Cancel** to keep your version.
+- **Automatically install stable updates every 24 hours** — Choose **Enable**. Use **Switch to manual updates** to turn this off.
+- **Advanced** — Install a newer pre-release once. Daily updates skip pre-releases.
+
+Apps keep their settings but may restart briefly. Check DNS, dashboard access, Tailscale and Site Manager afterward. Major changes require review. Rollback pauses automatic manager updates.
 
 ![Manager updates](screenshots/manager-updates.png)
 
-| Choose | What happens |
-| --- | --- |
-| Check for stable updates | If a newer stable release is available, select **Update** to install it or **Cancel** to keep your version. |
-| Install the latest stable version now | Choose **Update** to download, verify and install a newer compatible release. |
-| Automatically install stable updates every 24 hours | Choose **Enable** once. To turn this off, choose **Switch to manual updates** and select **Disable**. |
-| Advanced | Choose **Update** to install a newer pre-release once. Daily checks always skip pre-releases. |
+### Upgrading an older DNS redirect
 
-No stable release yet? Keep your current version or choose a preview for testing. A major version change needs manual review. A manual rollback pauses automatic manager updates. The app schedule is independent.
+<details>
+<summary>Only for the retired Tailscale DNS integration or version 1.4.13 and earlier</summary>
 
-**Coming from 1.4.13 or earlier?** Back up first. Run the [quick start](../README.md#quick-start) once and choose **Updates → Update and keep selected apps and data**. Confirm with **Update**. Then use the installed menu.
+Back up first. Run the [installer](../README.md#quick-start) and choose **Updates → Update and keep selected apps and data**.
 
-Manager updates use the existing apps and settings. Services can restart briefly. Check DNS, the dashboard, Tailscale and Site Manager afterward. UniFi firmware stays unchanged.
+An active legacy redirect blocks automatic upgrades. Choose **Cancel** to keep it. **Remove and update** permanently removes the redirect even if the update fails. Tailscale may restart. Account DNS stays unchanged, but remote queries may bypass AdGuard. Test remote filtering separately.
+
+</details>
+
+## Remove an app
+
+Back up first. Select the app and confirm **Delete**. This erases its active data and disables rollback. Other apps and separate backups remain. Remove old Tailscale devices separately in [Machines](https://login.tailscale.com/admin/machines).
+
+Deleting the last app removes the manager. The catalog stays open until you quit. Afterward use [Quick start](../README.md#quick-start).
+
+To keep all settings, choose **Advanced → Uninstall and keep data** instead. Select **Saved data → Restore saved apps and settings** to restore all apps.
+
+[Recovery](recovery.md) · [Visual guide](README.md)
