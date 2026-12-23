@@ -43,6 +43,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 
 | Area | Coverage |
 | --- | --- |
+| AdGuard memory | Different RAM sizes, enabled and disabled lists, cache changes, low memory, interrupted writes and recovery. Disposable Linux runners check actual cgroup limits and process continuity using a temporary isolated service. |
 | Boot recovery | Simulated firmware and storage changes, real systemd service loss and re-creation on disposable Linux runners, isolated DNS fallback, offline starts and uninstall. These checks do not replace a real firmware upgrade. |
 | Wizard | One app per run, default and advanced choices, multi-input rejection, cancellation, terminal sizes and interrupted input. |
 | Install another app | Both orders, saved data, update preferences, duplicate choices, conflicting files and recovery after a failed switch or interrupted installation. Filesystem tests simulate systemd and gateway connectivity. |

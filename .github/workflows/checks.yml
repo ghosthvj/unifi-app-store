@@ -55,6 +55,9 @@ jobs:
       - name: Firmware changes · offline service and timer recovery
         if: "!cancelled() && matrix.python != '3.9'"
         run: python3 -IB ci/boot.py
+      - name: AdGuard memory · live cgroup limits on an isolated test service
+        if: "!cancelled() && matrix.python != '3.9'"
+        run: python3 -IB ci/memory.py
 
   mac:
     name: macOS · wizard and menu

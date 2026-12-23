@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.4](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.4) · 2026-12-23
+
+**Adaptive memory and staged filter updates for AdGuard Home**
+
+- Give scheduled registry updates temporary headroom when the gateway can afford it.
+- Prepare large official registry lists separately. A short AdGuard restart can temporarily leave DNS unfiltered. Restore the previous cache if both startup checks fail.
+- Manual refreshes and custom sources keep using AdGuard's native updater. See [compatibility](https://github.com/jcastro/unifi-app-store/blob/v1.5.4/COMPATIBILITY.md) for limits.
+
+
+- Size AdGuard Home's memory limit using gateway capacity, enabled filter sizes and observed memory use. Recheck with the existing recovery timer. Leave filter settings and other apps untouched.
+- Check that Linux applied a live increase and retry safely when reloading the service definition leaves the old limit in effect.
+- Show the running limit and resource warnings under **Status and diagnostics**. Add automated coverage for low-memory gateways, list changes and service recovery.
+
 ## [1.5.3](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.3) · 2026-12-23
 
 **Stable releases and automatic updates**

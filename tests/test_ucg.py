@@ -134,7 +134,7 @@ class NetworkTests(unittest.TestCase):
         self.assertIn("ucgf-adguard.service", config["Unit"]["BindsTo"].split())
         self.assertIn("ucgf-adguard.service", config["Unit"]["After"].split())
 
-    def test_adguard_runtime_target_preserves_service_cap(self):
+    def test_adguard_template_preserves_known_fallback_limits(self):
         unit=configparser.ConfigParser(interpolation=None)
         unit.read(ucg.GATEWAY/"adguard.service",encoding="utf-8")
         self.assertEqual(unit["Service"]["MemoryMax"],"230M")

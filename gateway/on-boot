@@ -54,7 +54,13 @@ recover_adguard() {
     check_addresses "$D"
     # Retain exactly the rendered unit for the selected release and ports.
     cmp -s <(render_adguard) "$D/adguard.service" || die 'Check saved AdGuard unit'
-    ensure_definition "$D/adguard.service" "$AG"
+    if adaptive_memory; then
+        check_unit_files "$AG"
+        multi_dns memory-recover
+        multi_dns cache-repair
+    else
+        ensure_definition "$D/adguard.service" "$AG"
+    fi
     if ! systemctl is-active --quiet "$AG"; then
         check_ports
         multi_dns restore-config
@@ -64,6 +70,7 @@ recover_adguard() {
     for i in {1..12}; do
         if dns_check udp && dns_check tcp && [[ $(curl -q -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$HTTP_PORT/control/status") == 401 ]]; then
             multi_dns save-config
+            if adaptive_memory; then multi_dns cache-review; fi
             return
         fi
         sleep 1

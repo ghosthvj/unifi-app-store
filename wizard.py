@@ -699,7 +699,7 @@ def status_line(line):
     tone='plain'
     if re.fullmatch(r'ucgf-\S+ failed / \S+',line):
         tone='error'
-    elif ('unconfirmed' in line or line.startswith(('· Check ', '· HTTPS certificate expires ',
+    elif ('unconfirmed' in line or line.startswith(('Warning · ', '· Check ', '· HTTPS certificate expires ',
             '· Tailscale · NeedsLogin', '· Tailscale · Stopped')) or
             re.fullmatch(r'ucgf-\S+ inactive / \S+',line)):
         tone='gold'

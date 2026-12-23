@@ -403,6 +403,9 @@ show() {
     log "DNS $DNS_PORT · internal HTTP $HTTP_PORT"
     if [[ -f $C/lan.py ]] && command -v python3 >/dev/null; then
         python3 -IB "$C/lan.py" quota 2>/dev/null || log 'Check the AdGuard rate limit under DNS settings.'
+        if adaptive_memory; then
+            multi_dns memory-status || log 'Check the AdGuard memory settings.'
+        fi
     fi
     if [[ -s $D/address ]]; then cat "$D/address"; fi
     if [[ -s $D/extra-lans ]]; then cat "$D/extra-lans"; fi
@@ -626,6 +629,9 @@ wait_connected() {
     done
     die 'Tailscale did not reconnect. Check node status.'
 }
+adaptive_memory() {
+    [[ $TEST = 0 ]] && grep -Fxq '# adaptive-adguard-memory-v1' "$C/adguard.service"
+}
 render_adguard() {
     # Tie the socket to the selected release, not to a persistent .wants link.
     # Previous templates have no placeholder and are restored as they were.
@@ -787,7 +793,11 @@ restore_units() {
     fi
     if has_ag; then
         render_adguard > "$D/adguard.service"
-        place "$D/adguard.service" "$UNITS/$AG" 644
+        if adaptive_memory; then
+            multi_dns memory-install
+        else
+            place "$D/adguard.service" "$UNITS/$AG" 644
+        fi
         if [[ -e $D/panel.conf ]]; then panel_setup; fi
         if [[ $TEST = 0 ]]; then place "$C/dns.service" "$UNITS/$LAN" 644; fi
     fi
@@ -917,6 +927,7 @@ wait_lists() {
         done < expected-lists
         if [[ $ok == 1 ]]; then
             log "Filters downloaded · $(wc -l < expected-lists)"
+            if adaptive_memory; then multi_dns memory-recover; fi
             check
             return
         fi
@@ -1015,7 +1026,7 @@ check_local() {
 addition_paths() {
     case "$1" in
         adguard)
-            NEW_FILES=(agh ports.conf extra-lans allowed-dns lan-paused.json address panel.conf tls adguard.service)
+            NEW_FILES=(agh ports.conf extra-lans allowed-dns lan-paused.json address panel.conf tls adguard.service adguard-memory.sha256 filter-recovery)
             NEW_UNITS=("$WEB.socket" "$WEB.service" "$LAN" "$AG") ;;
         tailscale)
             NEW_FILES=(ts)

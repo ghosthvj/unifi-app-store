@@ -16,9 +16,9 @@ ExecStart=/data/ucg-fiber/current/AdGuardHome --config /data/ucg-fiber/agh/AdGua
 Restart=on-failure
 RestartSec=10s
 UMask=0077
+# adaptive-adguard-memory-v1
+# Fallback for an unknown memory controller or filter layout.
 MemoryMax=230M
-# Large filter sets can exceed a 145 MiB Go target while still fitting in the unit.
-# Leave 30 MiB of headroom under the service cap. This does not reserve memory.
 Environment=GOMEMLIMIT=200MiB
 NoNewPrivileges=yes
 CapabilityBoundingSet=
