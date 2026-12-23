@@ -1,0 +1,54 @@
+name: Gateway test
+description: Report a successful test, a compatibility check that stopped setup or a problem.
+title: "[Gateway test] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Give your result a short title.
+        **This report is public.** Leave out passwords, sign-in links, addresses, device and site names, screenshots and raw logs.
+        [Review what the installer changes on the gateway](https://github.com/jcastro/unifi-app-store/blob/main/docs/security.md).
+  - type: input
+    id: model
+    attributes:
+      label: Gateway model
+      placeholder: UCG Fiber
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: UniFi OS, Network and App Store versions
+      description: Copy just the version numbers from the wizard header. Use unknown if needed.
+      placeholder: "OS 6.0.19 / Network 11.1.61 / App Store 1.5.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app did you try?
+      options:
+        - AdGuard Home
+        - Tailscale
+        - Both apps
+        - Setup stopped before app selection
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How did the test go?
+      options:
+        - Everything I tested worked
+        - A compatibility check stopped setup
+        - Installation failed
+        - Installed but something did not work
+        - A problem appeared after a reboot or update
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: What did you check?
+      description: Mention any DNS, dashboard, Tailscale or Site Manager checks. If something failed, describe the last step and what happened. Include reboot or firmware details only if you tested them.
+      placeholder: I tested AdGuard on one device. The dashboard opened and both DNS checks passed.

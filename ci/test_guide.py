@@ -26,6 +26,14 @@ class PublicGuide(unittest.TestCase):
         self.assertLess(text.index('## Quick start'),text.index('## Catalog'))
         self.assertNotIn('1,2',text)
 
+    def test_gateway_feedback_links(self):
+        template = 'gateway-test.yml'
+        self.assertTrue((ci.ROOT / '.github' / 'ISSUE_TEMPLATE' / template).is_file())
+        link = f'({ci.notes.REPO}/issues/new?template={template})'
+        for guide in ('README.md', 'TESTING.md', 'docs/README.md'):
+            with self.subTest(guide=guide):
+                self.assertIn(link, (ci.ROOT / guide).read_text(encoding='utf-8'))
+
     def test_first_command(self):
         version = ci.pack.version(ci.pack.collect(ci.ROOT)[1])
         url = f'https://raw.githubusercontent.com/jcastro/unifi-app-store/v{version}/install.sh'

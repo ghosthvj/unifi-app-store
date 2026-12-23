@@ -1,6 +1,27 @@
 # Testing
 
-[View installer checks on GitHub](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+## Test your gateway
+
+Check [compatibility](COMPATIBILITY.md), back up UniFi and keep local access to the gateway. Follow the [quick start](README.md#quick-start) for **one app**.
+
+- **AdGuard Home** — Type **a**, press **Enter** and choose **Test on this computer only**. Limit dashboard access to that device. Open the HTTPS dashboard and [run both DNS checks](https://github.com/jcastro/unifi-app-store/blob/main/docs/installation.md#check-dns-before-changing-dhcp) from that computer. Expect `0.0.0.0` for `dns-healthcheck.test` and a normal address for `example.org`. Leave DHCP unchanged.
+- **Tailscale** — Leave subnets and the exit node off. Sign in, choose **Check connection** and [check the device in Machines](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md#check-approvals).
+
+Confirm that [Site Manager](https://unifi.ui.com/) shows the gateway online. If you already have a restart planned, repeat the checks afterward. See [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md#restore-an-installation) if an app stays offline.
+
+**[Share your results](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml)** even if everything worked or setup stopped at the compatibility check. Reports are public. Omit credentials, login links, IP addresses, device names, screenshots and raw logs.
+
+## UCG Fiber results
+
+On December 23, 2026, one UCG Fiber running UniFi OS 6.0.19 and Network 11.1.61 completed a reboot with UniFi App Store 1.5.0. Both apps started automatically.
+
+| Check | Observed after reboot |
+| --- | --- |
+| AdGuard Home 1.0.3 | The configuration file was unchanged. The HTTPS dashboard opened and DNS filtering worked over UDP and TCP. |
+| Tailscale 1.106.6 | The gateway kept its identity and advertised subnet. A client downloaded data through its IPv4 exit node. |
+| UniFi | Local access returned and Site Manager showed the gateway online. |
+
+This run covered one reboot on the same firmware. A physical firmware upgrade, long-term stability and IPv6 exit traffic remain unverified. If a firmware upgrade removes every startup entry, [run Repair locally](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md#after-a-restart-or-firmware-upgrade).
 
 ## Local checks
 
@@ -19,7 +40,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 
 ## What GitHub tests
 
-Pushes, pull requests, version tags and release events run the checks. Manual and release runs also include macOS.
+[Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml) run on pushes, pull requests, version tags and release events. Manual and release runs also include macOS.
 
 | Area | Coverage |
 | --- | --- |
@@ -32,7 +53,3 @@ Pushes, pull requests, version tags and release events run the checks. Manual an
 | Dashboard | Real HTTPS helper with authorized and excluded clients on three isolated networks. Tests cover reordered sockets, missing listeners, permission failures and a launcher that exits early. |
 | Extensibility | Sample service, stable app numbers, isolated settings and removal, restricted permissions, saved configuration, restart and invalid data. |
 | Distribution | Quick start commands, incomplete downloads, links, screenshots, release metadata, ZIP contents, permissions, checksum and published assets. |
-
-## Hardware checks
-
-Automated tests cannot reproduce a physical gateway, account permissions, WAN behavior or a firmware upgrade. On a test gateway, verify native DNS, filter behavior from selected and excluded clients, dashboard access, Tailscale approvals, Site Manager and a reboot. Check again after updates. Record model and software versions, and remove credentials and network identifiers before sharing logs.

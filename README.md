@@ -1,10 +1,14 @@
 # UniFi App Store
 
-Install **one app at a time** on your UniFi gateway. [1.5.0 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+[1.5.0 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+
+Try **AdGuard Home** or **Tailscale** on your UniFi gateway. Install **one app at a time**.
+
+Both apps restarted automatically on a UCG Fiber. [See the test results](TESTING.md#ucg-fiber-results) · [Report your gateway model and results](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml)
 
 ## Quick start
 
-**For UniFi gateways running Network locally.** [Check compatibility](COMPATIBILITY.md) and back up UniFi first. This community installer runs as root and may affect your warranty.
+**For gateways running UniFi Network locally.** [Check compatibility](COMPATIBILITY.md) and back up UniFi first. This community installer runs as root and may affect your warranty. You can [preview the wizard offline](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md#try-it-without-a-gateway).
 
 **1.** Open **UniFi Network → Devices → your gateway → Settings → Debug**. SSH can stay off.
 
@@ -14,10 +18,10 @@ Install **one app at a time** on your UniFi gateway. [1.5.0 · Pre-release](http
 ( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.0/install.sh) && bash -c "$installer" )
 ```
 
-**3.** Select an app and press **Enter**. Use ↑ ↓ and **Space** to change options. Select **Continue** or press **Tab** to highlight it, then **Enter**. Review the summary and choose **Install** or **Cancel**.
+**3.** Choose an app with ↑ ↓ and **Enter**. Toggle options with **Space**. Press **Tab** to highlight **Continue**, then **Enter**. Review the summary and choose **Install** or **Cancel**.
 
-- **AdGuard Home** — All eligible networks start checked. Review the [DHCP DNS check](docs/installation.md#check-dns-before-changing-dhcp). The installer never changes DHCP. Save the HTTPS URL, username and one-time password. Any eligible LAN allowed by UniFi can reach the login screen, including guests. Choose **a** for restricted access.
-- **Tailscale** — Nothing is shared by default. Choose LANs or an exit node if needed. Open the sign-in link and choose **Check connection**. [Setup guide](docs/tailscale.md)
+- **AdGuard Home** — To start small, type **a** on the network screen, press **Enter** and choose **Test on this computer only**. Otherwise, all eligible networks start checked and the dashboard allows any eligible LAN that UniFi permits, including guests. Save the HTTPS URL, username and password. [Check DNS](https://github.com/jcastro/unifi-app-store/blob/main/docs/installation.md#check-dns-before-changing-dhcp). DHCP stays unchanged.
+- **Tailscale** — Leave network sharing and the exit node off for a first test. Open the private sign-in link and choose **Check connection**. [Setup guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md)
 
 ### Add another app or manage your installation
 
@@ -27,7 +31,7 @@ Reopen the catalog in Debug. Select **Available** to install an app or **Install
 /data/ucg-fiber/current/open
 ```
 
-Choose **Updates → Manager updates** to check GitHub, install the latest stable manager or turn on automatic updates every 24 hours. App updates have their own schedule. [Update guide](docs/maintenance.md#update-the-manager)
+Choose **Updates → Manager updates** to check for stable releases or enable daily updates. App updates have their own schedule. [Update guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md#update-the-manager)
 
 ## Catalog · 2 apps available
 

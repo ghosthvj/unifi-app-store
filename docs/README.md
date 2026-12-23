@@ -6,6 +6,8 @@
 
 The screenshots show the wizard’s local preview with example addresses. On a gateway, the wizard uses the interfaces and devices it detects. Keep credentials, private links and network details out of screenshots.
 
+[Test your gateway](../TESTING.md#test-your-gateway) · [Share your results](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml)
+
 ## Try it without a gateway
 
 Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0), open a terminal in its folder and run

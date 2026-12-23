@@ -26,7 +26,7 @@ Use <kbd>↑</kbd> or <kbd>↓</kbd> and <kbd>Enter</kbd>, or type an app number
 
 The checkboxes control DNS filtering only. Open the **gateway’s HTTPS URL** from any detected eligible LAN that UniFi permits. This includes IoT and guest networks, even if unchecked for DNS. The installer leaves UniFi’s dashboard access rules unchanged.
 
-For a private dashboard, a single test device or local DNS only, type **a** and press **Enter**. The advanced path can ask for your device IP.
+For a first test, type **a** on the network screen and press **Enter**. Choose **Test on this computer only**. If prompted, enter your computer’s local IPv4 address. Keep **Dashboard access** limited to that IP and check both settings before installing.
 
 ### Tailscale
 
