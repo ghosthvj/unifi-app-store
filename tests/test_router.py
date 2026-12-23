@@ -376,9 +376,10 @@ class ScreenOutput(unittest.TestCase):
         return body.getvalue()
 
     def test_only_hide_expected_intermediate_state(self):
-        pending=['ucgf-dns.service inactive / disabled','· Manual app updates',
+        pending=['ucgf-dns.service inactive / disabled',
                  'udp 127.0.0.1:1053','tcp 10.24.0.1%br0:13443']
-        alerts=['ucgf-dns.service failed / enabled','· HTTPS certificate expires in less than 30 days',
+        alerts=['· Manual app updates','· Manual manager updates',
+                'ucgf-dns.service failed / enabled','· HTTPS certificate expires in less than 30 days',
                 '· Check DNS over Tailscale. Tunnel verification is pending.']
         self.assertEqual(self.render(pending+alerts,preparing=True).splitlines(),alerts)
         self.assertEqual(self.render(pending+alerts).splitlines(),pending+alerts)

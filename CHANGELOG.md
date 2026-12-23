@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.3](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.3) · 2026-12-23
+
+**Stable releases and automatic updates**
+
+- New installations check for and install stable updates for the manager and supported apps every 24 hours. Both schedules share one background service.
+- Open **Updates** to see each schedule and change it independently. Upgrades, repairs and adding another app preserve your choices.
+- GitHub Actions now publishes stable releases after the tag passes all checks. The publishing job verifies the release status, notes, ZIP and checksum.
+
+Already installed? Run `unifistore` on your gateway and choose **Updates → Manager updates → Check for stable updates → Update**. Choose **Automatically install stable updates every 24 hours → Enable** to turn on daily manager updates.
+
 ## [1.5.2](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.2) · 2026-12-23
 
 **Lower peak memory during updates and lighter DNS checks · Pre-release**

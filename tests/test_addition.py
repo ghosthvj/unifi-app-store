@@ -61,6 +61,8 @@ class AdditionMenu(unittest.TestCase):
                 self.assertEqual(actions[:3],['plan','trial','add'])
                 self.assertIn('--repeat',calls[1])
                 self.assertNotIn('updates-on',actions)
+                self.assertNotIn('manager-on',actions)
+                self.assertNotIn('Automatic updates · On for',view.getvalue())
                 self.assertNotIn('login',actions)
                 self.assertEqual(dns.call_count,int(new=='adguard'))
                 self.assertEqual(view.getvalue().count('App setup'),1)
@@ -247,6 +249,7 @@ sha256sum(){ command shasum -a 256 -c SHA256SUMS >/dev/null; }
         self.assertEqual((self.data/'events').read_text().splitlines(),['check '+old,'start '+new,'check both'])
         self.assertFalse((self.data/'pending').exists())
         self.assertFalse((self.data/'autoupdate').exists())
+        self.assertFalse((self.data/'manager-auto').exists())
 
     def test_fail_after_switch(self):
         self.prepare('adguard')

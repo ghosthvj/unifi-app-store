@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -609,7 +609,9 @@ def main(argv=None, connection=None):
         ("updates-check", "check for stable versions without installing"),
         ("updates-apply", "check for and install verified app updates"),
         ("updates-on", "enable app updates every 24 hours"),
-        ("updates-off", "disable automatic updates"),
+        ("updates-off", "disable automatic app updates"),
+        ("manager-on", "enable stable manager updates every 24 hours"),
+        ("manager-off", "disable automatic manager updates"),
     ):
         sub=actions.add_parser(action, help=description)
         if action=='update':

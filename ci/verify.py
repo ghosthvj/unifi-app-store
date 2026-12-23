@@ -97,7 +97,8 @@ def check_assets(directory, source, body=None):
 
 def download(tag, name, target, api):
     meta = json.loads(api('/releases/tags/'+tag, False))
-    require(meta['tag_name'] == tag and not meta['draft'], 'The requested release is not published')
+    require(meta['tag_name'] == tag and meta.get('draft') is False and meta.get('prerelease') is False,
+            'Expected a published stable release for '+tag)
     assets = meta['assets']
     for suffix, limit in (('.zip', MAX_ARCHIVE),('.zip.sha256', 512)):
         filename = name+suffix

@@ -2,7 +2,7 @@
 
 Install **one app at a time** on your UniFi gateway. Already installed? [Update from the menu](#update-unifi-app-store).
 
-[1.5.2 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.2)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+[1.5.3 · Stable](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.3)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
 
 ## Quick start
 
@@ -13,7 +13,7 @@ Back up UniFi and [check compatibility](COMPATIBILITY.md) first. UniFi Network m
 **2.** Paste this command and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.2/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.3/install.sh) && bash -c "$installer" )
 ```
 
 **3.** Choose an app, review its options and select **Continue → Install**.
@@ -33,6 +33,8 @@ Use **↑ ↓** to move, **Space** to toggle, **Tab** to jump to Continue and **
 
 ## Update UniFi App Store
 
+New installations automatically install stable updates for apps and the manager every 24 hours. Existing installations keep their settings.
+
 Reopen the menu from **Debug** or SSH on your gateway.
 
 ```sh
@@ -41,11 +43,8 @@ unifistore
 
 If the shortcut is unavailable, run `/data/ucg-fiber/current/open`.
 
-Choose **Updates → Manager updates**.
-
-- **Stable release** — Select **Check for stable updates**, then **Update** if a newer version is available.
-- **Pre-release** — If [GitHub](https://github.com/jcastro/unifi-app-store/releases) marks the version as **Pre-release**, select **Advanced · install a newer pre-release → Update**.
-- **Automatic updates** — Select **Automatically install stable updates every 24 hours → Enable**. Pre-releases are skipped.
+- **Update now** — Choose **Updates → Manager updates → Check for stable updates → Update**.
+- **Enable daily updates on an older installation** — Choose **Updates → Manager updates → Automatically install stable updates every 24 hours → Enable**.
 
 Your apps and settings stay in place. Services may restart briefly. [See the update menu](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md#update-the-manager).
 

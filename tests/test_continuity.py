@@ -261,6 +261,21 @@ class ManagerUpdates(unittest.TestCase):
         with patch.object(up,'get',self.fetch),self.assertRaisesRegex(ValueError,'published version changed'):
             up.manager('manager-apply','1.4.16')
 
+    def test_manager_can_switch_to_manual_without_changing_app_updates(self):
+        import wizard
+        from test_options import facts
+        site=facts()
+        site.manager_updates=site.manager_auto=site.app_auto=True
+        for answer in ('1','2',''):
+            with self.subTest(answer=answer), \
+                 patch.object(wizard,'maintenance_choice',return_value=('Manager updates','manager','')), \
+                 patch.object(wizard.ucg,'execute') as cmd, patch('builtins.input',side_effect=['3',answer]), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                wizard.maintenance([],None,site,'10.24.0.1')
+                self.assertIn('Switch to manual updates',output.getvalue())
+                if answer=='1':cmd.assert_called_once_with([],'manager-off')
+                else:cmd.assert_not_called()
+
     def test_automatic_schedule_is_independent(self):
         with patch.object(up.time,'time',return_value=1000):
             up.record(True,'no releases',up.MANAGER_LOG)

@@ -705,7 +705,8 @@ def status_line(line):
         tone='gold'
     elif (line in ('· AdGuard Home · DNS blocking verified over UDP and TCP · private dashboard HTTP 401',
                    '· DNS rules verified on all selected networks', '· Tailscale · Running',
-                   '· Updates every 24 hours · active') or
+                   '· Updates every 24 hours · active','· App updates every 24 hours · active',
+                   '· Manager updates every 24 hours · active') or
           re.fullmatch(r'ucgf-\S+ active / enabled',line)):
         tone='green'
     elif re.fullmatch(r'(?:udp|tcp) [0-9.]+(?:%[a-zA-Z0-9_.-]+)?:[0-9]+',line):
@@ -715,9 +716,8 @@ def status_line(line):
 def display_status(output, *, preparing=False):
     """Render a successful status check. Keep unknown lines and warnings visible."""
     for line in output.splitlines():
-        if preparing and line in ('ucgf-dns.service inactive / disabled',
-                                  '· Manual app updates'):
-            # At this point neither the DNS rules nor the update policy has been applied.
+        if preparing and line=='ucgf-dns.service inactive / disabled':
+            # The installer applies the DNS rules after this status check.
             continue
         if re.fullmatch(r'UCG_LINK=(yes|unknown) (yes|unknown) (?:[0-9a-f]{64}|unknown) (?:[0-9a-f]{64}|unknown)',line):
             tcp,web=line.partition('=')[2].split()[:2]
@@ -1168,7 +1168,9 @@ class Setup:
             note('Install downloads, verifies and installs Tailscale.'+
                  (' Then open the private sign-in link.' if self.link_name else ''))
         if updates and vendor_updates(self.apps,self.registry):
-            note('Stable app updates every 24 hours. Manager updates are manual.',tone='muted')
+            local=self.registry.local.keys() & set(self.registry.members(self.apps))
+            target='apps' if local else 'apps and manager'
+            note('Automatic updates · On for '+target+' · Stable releases every 24 hours',tone='muted')
         if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
         return actions('Install')
 
@@ -1339,7 +1341,7 @@ def store_actions(facts,offline):
     advanced=[('Repair after a reboot or update','repair','REPAIR')]
     if not facts.custom:
         if facts.updates and vendor_updates(facts.apps):
-            updates.append(('Update apps and choose frequency','apps',''))
+            updates.append(('Update apps and choose frequency · '+('automatic' if facts.app_auto else 'manual'),'apps',''))
         if facts.manager_updates and not REGISTRY.local.keys() & set(REGISTRY.members(facts.apps)):
             updates.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
         if not offline:
@@ -1586,8 +1588,7 @@ def wizard(host,port,apps,ssh):
         note('Save this password now. It appears only once.',tone='gold')
     wizard_status(ssh,preparing=True)
     ensure_link(facts,run('doctor'))
-    stage(3,'Updates and network settings')
-    if not adding and facts.gateway_python and vendor_updates(apps):run('updates-on')
+    stage(3,'Network settings')
     if REGISTRY.has(apps,'adguard'):
         heading('AdGuard Home','DASHBOARD CHECK')
         verify_https(ssh,host)
@@ -1608,6 +1609,7 @@ def main(argv=None):
             profile=args[1] if len(args)>1 else 'both'
             demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,ts_options=True,panel_access=True,can_add=True)
             demo.manager_updates=True
+            demo.manager_auto=demo.app_auto=True
             demo.remove_one=True
             demo.edit_dns=REGISTRY.has(profile,'adguard')
             label,_,_=maintenance_choice(demo,offline=True,can_activate=False)

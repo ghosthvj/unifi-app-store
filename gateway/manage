@@ -256,7 +256,10 @@ doctor() {
             printf 'UCG_MANAGER_UPDATES=1\n'
             if [[ -f $D/manager-auto ]]; then printf 'UCG_MANAGER_AUTO=1\n'; fi
         fi
-        if [[ -f $C/updates.py ]]; then printf 'UCG_UPDATES=1\n'; fi
+        if [[ -f $C/updates.py ]]; then
+            printf 'UCG_UPDATES=1\n'
+            if [[ -f $D/autoupdate ]]; then printf 'UCG_APP_AUTO=1\n'; fi
+        fi
         if [[ $exists == 1 && -f $D/tsdns.json ]]; then printf 'UCG_LEGACY_FILTER=1\n'; fi
     else
         printf 'UCG_PYTHON=0\n'
@@ -419,7 +422,7 @@ show() {
         python3 -IB "$C/ts_options.py" report || log 'Cannot read public node preferences.'
     fi
     if [[ -f $D/autoupdate ]]; then
-        log "Updates every 24 hours · $(systemctl is-active "$UPD" || true)"
+        log "App updates every 24 hours · $(systemctl is-active "$UPD" || true)"
         python3 -IB "$C/updates.py" status || true
     else log 'Manual app updates'; fi
     if [[ -f $D/manager-auto ]]; then
@@ -1213,6 +1216,12 @@ deploy() {
         fi
         if has_ts; then mkdir "$D/ts"; fi
         if has_ag; then initialize_adguard; fi
+        # Set the schedule only in a new data directory. Both channels share one service.
+        if [[ $TEST = 0 ]] && { has_ag || has_ts; }; then
+            touch "$D/autoupdate"
+            # Public manager releases cannot replace a custom build with local apps.
+            if (( ${#EXTRAS[@]} == 0 )); then touch "$D/manager-auto"; fi
+        fi
     else
         if ! marked || [[ ! -f $D/enabled ]]; then die 'No active installation'; fi
         [[ $(load_apps "$C"; echo "$APPS") == "$APPS" ]] || die 'Keep the same app selection when updating'
@@ -1289,6 +1298,9 @@ deploy() {
         fi
         touch "$D/enabled"
         restore_units
+        if [[ $mode == install && -f $D/autoupdate ]]; then
+            systemctl is-active --quiet "$UPD" || die 'The automatic update service did not start'
+        fi
     fi
     check
     if [[ $mode == install && $TEST == 0 ]]; then wait_lists; fi

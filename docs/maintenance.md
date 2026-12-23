@@ -47,11 +47,15 @@ Keep a management device on the list. Reserve its IP and test from both allowed 
 
 ## Update the manager
 
-Open **Updates → Manager updates**. Updates are manual by default.
+Open **Updates** to see the current schedule for apps and the manager. New installations check for and install stable updates every 24 hours. Upgrading, adding an app or running Repair preserves your choices.
+
+Choose **Manager updates** to change the store schedule.
 
 - **Check for stable updates** — Choose **Update** to install or **Cancel** to keep your version.
-- **Automatically install stable updates every 24 hours** — Choose **Enable**. Use **Switch to manual updates** to turn this off.
+- **Switch to manual updates → Disable** — Turn off automatic manager updates. To resume, choose **Automatically install stable updates every 24 hours → Enable**.
 - **Advanced** — Install a newer pre-release once. Daily updates skip pre-releases.
+
+To change the app schedule separately, open **Updates → Update apps and choose frequency** and select **Manual only** or **Automatic every 24 hours**.
 
 Apps keep their settings but may restart briefly. Check DNS, dashboard access, Tailscale and Site Manager afterward. Major changes require review. Rollback pauses automatic manager updates.
 

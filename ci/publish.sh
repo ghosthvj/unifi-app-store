@@ -11,7 +11,7 @@ if ! gh release view "$tag" --json id >/dev/null; then
     name="UniFi-App-Store-${tag#v}"
     # Recheck the archive and regenerate notes from the tagged changelog.
     python3 -IB ci/verify.py package --tag "$tag"
-    gh release create "$tag" --verify-tag --prerelease \
+    gh release create "$tag" --verify-tag \
         --title "UniFi App Store ${tag#v}" --notes-file dist/notes.md \
         "dist/$name.zip" "dist/$name.zip.sha256"
 fi

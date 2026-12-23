@@ -122,6 +122,64 @@ recover_local(){ echo local; }
         self.assertNotIn('Unexpected systemctl',p.stderr)
         return p.stdout+p.stderr
 
+    def test_new_install_enables_one_watcher_for_both_schedules(self):
+        # Exercise the actual install and unit selection without touching systemd.
+        script=r'''
+cd "$D"
+mkdir units ui
+ARCH=arm64
+echo arm64 > architecture
+touch on-boot versions manage SHA256SUMS updates.py updates.service open abrir
+touch tailscale tailscaled tailscale.service ts_options.py
+touch adguard.service dns.service panel.service panel.socket lan.py ucg-helper
+printf '#!/bin/sh\nexit 0\n' > AdGuardHome
+chmod +x AdGuardHome
+preflight(){ :; }
+check_local(){ :; }
+check_addresses(){ :; }
+check_ports(){ :; }
+initialize_adguard(){ :; }
+install_recovery(){ :; }
+enable_recovery(){ :; }
+install_menu_link(){ :; }
+verify_release(){ :; }
+link_release(){ ln -s "$1" "$C"; }
+render_adguard(){ :; }
+panel_status(){ :; }
+place(){ cp "$1" "$2"; }
+check(){ :; }
+multi_dns(){ :; }
+uninstall(){ echo rollback; }
+systemctl(){
+    echo "$*" >>events
+    if [[ $1 == is-active && $3 == "$UPD" && $FAIL == yes ]]; then return 1; fi
+}
+D=$PWD/data
+C=$D/current
+if has_ag; then echo init >init.yaml; echo '1053 13000 13443' >ports.conf; fi
+echo "$APPS" >components
+deploy install
+if [[ $TEST = 1 ]]; then
+    [[ ! -e $D/autoupdate && ! -e $D/manager-auto && ! -e $UNITS/$UPD ]]
+else
+    [[ -f $D/autoupdate && -f $D/manager-auto && -f $UNITS/$UPD ]]
+    [[ $(grep -Fxc -- "--quiet enable --now $UPD" events) == 1 ]]
+    rm "$D/manager-auto"
+    restore_units
+    [[ -f $D/autoupdate && ! -e $D/manager-auto ]]
+    rm "$D/autoupdate"
+    restore_units
+    [[ ! -e $D/autoupdate && ! -e $D/manager-auto ]]
+fi
+'''
+        for app in ('adguard','tailscale','both'):
+            with self.subTest(app=app):
+                self.check_script('APPS='+app+'; FAIL=no\n'+script)
+        self.check_script('APPS=both; TEST=1; FAIL=no\n'+script)
+        failure=self.check_script('APPS=tailscale; FAIL=yes\n'+script,False)
+        self.assertIn('automatic update service did not start',failure)
+        self.assertIn('rollback',failure)
+
     def test_watch_configuration_checks_use_shell_builtins(self):
         self.check_script(r'''
 mkdir "$C"

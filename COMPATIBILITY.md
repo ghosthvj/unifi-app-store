@@ -1,4 +1,4 @@
-# Gateway compatibility · 1.5.2
+# Gateway compatibility · 1.5.3
 
 **Reference hardware** · UCG Fiber (ARM64). The installer checks each gateway’s capabilities before making changes.
 

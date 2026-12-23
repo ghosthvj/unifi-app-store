@@ -9,7 +9,7 @@ Back up UniFi first. On your local network, open **UniFi Network → Devices →
 Paste the [installer](../install.sh) command on the **gateway** and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.2/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.3/install.sh) && bash -c "$installer" )
 ```
 
 If the line ends before `"$installer" )`, press **Ctrl+C** and paste it again.
@@ -36,6 +36,8 @@ Keep **Link my account** checked. Leave network sharing and the exit node off fo
 ## 3. Check and confirm
 
 Press **Tab** to highlight **Continue**, then **Enter**. Review the settings and choose **Install** or **Cancel**. Keep the console open until setup finishes.
+
+Stable app and manager updates are on by default every 24 hours. [Change either schedule](maintenance.md#update-the-manager) after setup.
 
 ![Review before installing](screenshots/review.png)
 

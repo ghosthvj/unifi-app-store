@@ -345,6 +345,7 @@ class Facts:
     os_version: str = ''
     network_version: str = ''
     compatibility: str = 'Compatible'
+    app_auto: bool = False
 
     @classmethod
     def parse(cls, output):
@@ -400,7 +401,7 @@ class Facts:
                    values("LEGACY_FILTER")==["1"],values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")),
                    values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"],
                    values("SAVED_ONLY")==["1"],os_version,network_version,
-                   'Verified' if verified else 'Compatible')
+                   'Verified' if verified else 'Compatible',app_auto=values("APP_AUTO")==["1"])
 
     def resolve(self, value, host):
         if value == "auto":

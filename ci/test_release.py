@@ -73,7 +73,7 @@ class Published(unittest.TestCase):
 
     def fixture(self):
         data=[self.path.read_bytes(),self.path.with_suffix('.zip.sha256').read_bytes()]
-        meta={'tag_name':'v1.4.11','draft':False,'body':self.body,'assets':[
+        meta={'tag_name':'v1.4.11','draft':False,'prerelease':False,'body':self.body,'assets':[
             {'id':i,'state':'uploaded','size':len(data[i]),'digest':'sha256:'+ci.pack.digest(data[i]),
              'name':self.name+ext} for i,ext in enumerate(('.zip','.zip.sha256'))]}
         def api(path,binary):
@@ -93,6 +93,7 @@ class Published(unittest.TestCase):
 
     def test_bad_metadata_or_attachment(self):
         for change in (lambda m:m.update(draft=True),lambda m:m.update(tag_name='v1.4.10'),
+                       lambda m:m.update(prerelease=True),lambda m:m.pop('prerelease'),
                        lambda m:m.update(body=None),lambda m:m['assets'].pop(),
                        lambda m:m['assets'].append(m['assets'][1]),
                        lambda m:m['assets'][0].update(state='new'),

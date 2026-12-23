@@ -276,8 +276,7 @@ def wizard(installed=False,add=False,new=None):
         w.wizard_status([],preparing=True)
         after=run('doctor')
         w.ensure_link(facts,after)
-        w.stage(3,'Updates and network settings')
-        if not adding and w.vendor_updates(apps):run('updates-on')
+        w.stage(3,'Network settings')
         if scopes:
             w.heading('AdGuard Home','DNS CHECK')
             after=apply_dns(scopes,facts,run)

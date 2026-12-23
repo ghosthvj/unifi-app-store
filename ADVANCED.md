@@ -34,7 +34,9 @@ python3 ucg.py --host 192.168.1.1 --apps adguard plan --lan auto --panel-from 19
 
 Choose a list preset or an import. New installs use their own administrator, upstreams, clients, limits and network settings. Imported lists are downloaded by the gateway. Keep backups private.
 
-The low-level `install` action provisions services. The wizard also handles checks, DNS activation and scheduling. Use `lan-preview` before `lan-on`. For example, preview a single device with `python3 ucg.py --host 192.168.1.1 lan-preview 192.168.1.1/24=192.168.1.20/32`. The source must already be allowed by AdGuard. Use `--shared-listener` only if a shared listener already covers the intended sources.
+The low-level `install` action provisions services and enables daily stable updates for apps and the manager. Use `updates-off` for apps or `manager-off` for the manager. The matching commands to resume are `updates-on` and `manager-on`. Custom builds with local services keep manager updates manual.
+
+The wizard also handles checks and DNS activation. Use `lan-preview` before `lan-on`. For example, preview a single device with `python3 ucg.py --host 192.168.1.1 lan-preview 192.168.1.1/24=192.168.1.20/32`. The source must already be allowed by AdGuard. Use `--shared-listener` only if a shared listener already covers the intended sources.
 
 ## Tailscale and maintenance
 

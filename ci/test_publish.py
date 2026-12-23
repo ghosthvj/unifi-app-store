@@ -41,7 +41,9 @@ if [ "$3" = package ]; then exit "$INVALID"; fi''',
         calls = self.launch()
         self.assertIn('run download 42 --name release-testcommit-1', calls)
         self.assertLess(calls.index('package --tag'), calls.index('release create'))
-        self.assertIn('release create v1.5.0 --verify-tag --prerelease', calls)
+        self.assertIn('release create v1.5.0 --verify-tag', calls)
+        self.assertNotIn('--prerelease', calls)
+        self.assertNotIn('--draft', calls)
         self.assertIn('--notes-file dist/notes.md dist/UniFi-App-Store-1.5.0.zip dist/UniFi-App-Store-1.5.0.zip.sha256', calls)
         self.assertTrue(calls.endswith('release --tag v1.5.0\n'))
 

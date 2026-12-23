@@ -98,7 +98,7 @@ class Interactive(unittest.TestCase):
             with patch('builtins.input',side_effect=['?bad',exc]),self.assertRaises(exc):
                 w.node_name('gateway')
 
-    def test_daily_still_active_if_dns_fails(self):
+    def test_install_sets_schedule_before_optional_dns_setup(self):
         f=facts()
         f.existing=False
         actions=[]
@@ -106,7 +106,9 @@ class Interactive(unittest.TestCase):
             actions.append(argv[4])
             return f
         def fail(*args):
-            self.assertEqual(actions[-1],'updates-on')
+            self.assertIn('install',actions)
+            self.assertNotIn('updates-on',actions)
+            self.assertNotIn('manager-on',actions)
             raise ValueError('bad upstream')
         with tempfile.TemporaryDirectory() as d,patch.object(router,'D',Path(d)/'state'), \
           patch.object(ucg,'execute',return_value=f),patch.object(ucg,'main',side_effect=execute), \
@@ -114,6 +116,7 @@ class Interactive(unittest.TestCase):
           self.assertRaisesRegex(ValueError,'bad upstream'):
             router.wizard()
         self.assertIsNone(ucg.generated_password)
+        self.assertIn('Automatic updates · On for apps and manager',self.log.getvalue())
         self.assertNotIn('Installation complete',self.log.getvalue())
 
     def test_concurrent_install_does_not_print_wrong_password(self):
