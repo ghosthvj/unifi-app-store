@@ -17,7 +17,9 @@ Restart=on-failure
 RestartSec=10s
 UMask=0077
 MemoryMax=230M
-Environment=GOMEMLIMIT=145MiB
+# Large filter sets can exceed a 145 MiB Go target while still fitting in the unit.
+# Leave 30 MiB of headroom under the service cap. This does not reserve memory.
+Environment=GOMEMLIMIT=200MiB
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

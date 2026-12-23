@@ -18,7 +18,7 @@ Startup recovery uses local files. It retries after 90 seconds of uptime and eve
 
 ## Restore an installation
 
-Run `/data/ucg-fiber/current/open` locally. If missing, repeat [Quick start](../README.md#quick-start) with a compatible release.
+Run `unifistore` on the gateway. If the shortcut is missing, use `/data/ucg-fiber/current/open`. If both are missing, repeat [Quick start](../README.md#quick-start) with a compatible release.
 
 Choose **Advanced → Repair after a reboot or update → Repair**. Recovery checks saved files, restores missing services and respects paused DNS. Review any network changes, conflicting services or missing identity before proceeding.
 

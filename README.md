@@ -2,7 +2,7 @@
 
 Install **one app at a time** on your UniFi gateway.
 
-[1.5.0 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.0)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+[1.5.1 · Pre-release](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.1)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
 
 ## Quick start
 
@@ -13,7 +13,7 @@ Back up UniFi and [check compatibility](COMPATIBILITY.md) first. UniFi Network m
 **2.** Paste this command and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.0/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.1/install.sh) && bash -c "$installer" )
 ```
 
 **3.** Choose an app, review its options and select **Continue → Install**.
@@ -33,10 +33,12 @@ Use **↑ ↓** to move, **Space** to toggle, **Tab** to jump to Continue and **
 
 ## Reopen the menu
 
-Run this in Debug to install another app, change settings, update or uninstall.
+After setup, reopen the menu from Debug or SSH on the gateway.
 
 ```sh
-/data/ucg-fiber/current/open
+unifistore
 ```
+
+On older versions or if the shortcut is unavailable, run `/data/ucg-fiber/current/open`.
 
 [Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [Test results](TESTING.md#ucg-fiber-results) · [Report a result](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md)

@@ -24,6 +24,16 @@ from gateway.lan import probe
 D=Path('/data/ucg-fiber')
 OFFLINE=D/'current'/'open'
 
+def reopen_command():
+    """Recommend the short command only if it resolves to our offline menu."""
+    command=shutil.which('unifistore')
+    if command:
+        try:
+            if Path(command).readlink()==OFFLINE:return 'unifistore'
+        except OSError:
+            pass
+    return str(OFFLINE)
+
 def select_admin(facts):
     """Select the gateway address, independent of the browser and DNS selection."""
     candidates=w.panel_access.available(facts)
@@ -297,7 +307,7 @@ def wizard(installed=False,add=False,new=None):
         if (D/'enabled').is_file():
             if password:panel_details(password if installed_here else None)
             print()
-            w.note('Reopen with '+str(OFFLINE),tone='muted')
+            w.note('Reopen with '+reopen_command(),tone='muted')
 
 def installed_paths():
     # Rollback removes the release that launched this menu. Stay in the

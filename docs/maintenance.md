@@ -3,8 +3,10 @@
 Open Debug or local SSH and run the installed menu. It works offline.
 
 ```sh
-/data/ucg-fiber/current/open
+unifistore
 ```
+
+If the name is taken, the gateway is read-only or you have an older version, run `/data/ucg-fiber/current/open` instead. Setup and manager updates leave existing commands alone.
 
 ## Add another app
 
@@ -72,6 +74,6 @@ Back up first. Select the app and confirm **Delete**. This erases its active dat
 
 Deleting the last app removes the manager. The catalog stays open until you quit. Afterward use [Quick start](../README.md#quick-start).
 
-To keep all settings, choose **Advanced → Uninstall and keep data** instead. Select **Saved data → Restore saved apps and settings** to restore all apps.
+To keep all settings, choose **Advanced → Uninstall and keep data**. This removes the shortcut. Run `/data/ucg-fiber/current/open` and select **Saved data → Restore saved apps and settings** to bring it back with your apps.
 
 [Recovery](recovery.md) · [Visual guide](README.md)

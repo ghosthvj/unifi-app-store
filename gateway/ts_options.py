@@ -75,12 +75,21 @@ def public(state,prefs):
     return dict(state=state, hostname=name, incoming=not prefs['ShieldsUp'],
                 subnets=[str(n) for n in routes], exit_node=bool(exit_routes), protected=protected)
 
+def local_status():
+    # Only BackendState and Self are consumed. Older clients may lack the flag.
+    try:
+        raw=ts('status','--json','--peers=false')
+    except ValueError:
+        raw=ts('status','--json')
+    return json.loads(raw)
+
+
 def info():
-    status=json.loads(ts('status','--json'))
+    status=local_status()
     return public(status.get('BackendState'),json.loads(ts('debug','prefs')))
 
 def check():
-    status=json.loads(ts('status','--json'))
+    status=local_status()
     cur=public(status.get('BackendState'),json.loads(ts('debug','prefs')))
     node=status.get('Self') or {}
     primary=node.get('PrimaryRoutes') or []
@@ -92,7 +101,7 @@ def check():
 
 def report():
     """Separate what we advertise from the access seen by this node. Avoid peer data."""
-    status=json.loads(ts('status','--json'))
+    status=local_status()
     prefs=json.loads(ts('debug','prefs'))
     cur=public(status.get('BackendState'),prefs)
     print(json.dumps(cur))

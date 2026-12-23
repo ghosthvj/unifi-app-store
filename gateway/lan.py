@@ -36,10 +36,18 @@ def command(*args, absent=False):
 def ipt(table,*args,absent=False):
     return command('iptables','-w','3','-t',table,*args,absent=absent)
 
-def rules(table,chain):
+def tokens(line):
+    """Match shlex.split for bare iptables fields. Delegate all quoting and escaping."""
+    if line.isascii() and '"' not in line and "'" not in line and '\\' not in line:
+        return line.split()
+    return shlex.split(line)
+
+
+def rules(table,chain,entries=None):
     results=[]
-    for line in ipt(table,'-S',chain).splitlines():
-        r=shlex.split(line)
+    if entries is None:
+        entries=map(tokens,ipt(table,'-S',chain).splitlines())
+    for r in entries:
         if r[:2]!=['-A',chain]:
             continue
         r=r[2:]
@@ -50,14 +58,16 @@ def rules(table,chain):
         results.append(r)
     return results
 
-def zone(dev):
-    choices=[r[3] for r in rules('filter',HOOK) if len(r)==4 and r[:3]==['-i',dev,'-j']]
+def zone(dev,entries=None):
+    if entries is None:entries=rules('filter',HOOK)
+    choices=[r[3] for r in entries if len(r)==4 and r[:3]==['-i',dev,'-j']]
     require(len(choices)==1 and re.fullmatch(ZONES,choices[0]),f'Unknown UniFi zone or external interface · {dev}')
     return choices[0]
 
-def privilege(chain,proto):
+def privilege(chain,proto,entries=None):
     # Only a plain permit for DNS qualifies. Never jump ahead of a block.
-    for i,r in enumerate(rules('filter',chain),1):
+    if entries is None:entries=rules('filter',chain)
+    for i,r in enumerate(entries,1):
         if (len(r)>2 and r[-2]=='-j' and r[-1].startswith('UCGF_ACL_')
                 and '-p' in r and r[r.index('-p')+1]==proto):
             raise ValueError(f'Managed rule precedes the UniFi DNS allowance · {chain}')
@@ -95,8 +105,10 @@ def validate(rows):
     require(isinstance(rows,list) and 1<=len(rows)<=16,'Select one to sixteen networks')
     devs=set()
     networks=[]
+    parsed=[]
     for r in rows:
-        a,_=parse_row(r)
+        a,n=parse_row(r)
+        parsed.append((a,n))
         require(r['dev'] not in devs and not any(a.network.overlaps(n) for n in networks),
                 'Overlapping networks or multiple aliases on the same interface')
         networks.append(a.network)
@@ -105,6 +117,7 @@ def validate(rows):
         primary=str(ip.IPv4Interface(rows[0]['addr']).ip)
         require(all(r.get('target')==primary for r in rows),
                 'Shared destination must match the first selected LAN')
+    return parsed
 
 def plan(args):
     addresses=(D/'address').read_text().split()
@@ -133,8 +146,8 @@ def plan(args):
     validate(rows)
     return rows
 
-def actions(row,proto,port):
-    a,n=parse_row(row)
+def actions(row,proto,port,parsed=None):
+    a,n=parsed if parsed is not None else parse_row(row)
     require(1024<=port<=65535,'Invalid port')
     gw=str(a.ip)
     target=row.get('target',gw)
@@ -165,13 +178,24 @@ def exact(rule):
     return ipt(table, '-C', chain, *opts, absent=True) is not None
 
 
-def inventory(table):
+def inventory(table, chains=None):
     """Collect just the definitions and references in our own namespace."""
     state = {}
     for line in ipt(table, '-S').splitlines():
+        # Collect only the requested parent chains for this pass. Retain all
+        # exact kernel checks before trusting or modifying a managed rule.
+        row = None
+        if chains is not None and line.startswith('-A '):
+            parts = line.split(None, 2)
+            require(len(parts) == 3, 'Incomplete rule listing')
+            parent = parts[1]
+            if parent in chains:
+                row = tokens(line)
+                chains[parent].append(row)
         if 'UCGF_' not in line:
             continue
-        row = shlex.split(line)
+        if row is None:
+            row = tokens(line)
         if len(row) < 2:
             continue
         if row[0] == '-N' and row[1].startswith('UCGF_'):
@@ -285,17 +309,22 @@ def clean(rows,port):
     require(not failures,'Could not remove all managed DNS rules')
 
 def check_policy(rows,port,apply=False,verify=False):
-    validate(rows)
+    parsed=validate(rows)
     if 'target' in rows[0]:
         require((D/'address').read_text().strip()==rows[0]['addr'],'The LAN serving DNS has changed')
     devs=available()
-    nat=ipt('nat','-S','PREROUTING').splitlines()
-    require(not any(OLD_TAG in l for l in nat),'Rules from a previous manager remain. Check DNS before continuing.')
-    order=[shlex.split(line) for line in nat]
+    parents={'PREROUTING':[]}
+    zones={row['zone']:[] for row in rows}
+    zones[HOOK]=[]
+    data={'nat':inventory('nat',parents),'filter':inventory('filter',zones)}
+    order=parents['PREROUTING']
+    require(not any(OLD_TAG in token for rule in order for token in rule),'Rules from a previous manager remain. Check DNS before continuing.')
     own=[i for i,r in enumerate(order) if len(r)>=4 and r[-2]=='-j' and r[-1].startswith('UCGF_LAN_')]
-    allowed={chain_id(actions(row,proto,port)[1]) for row in rows for proto in PROTOS}
+    # Build exactly the same actions for validation and application, per pass only.
+    pairs={(r['dev'],p):actions(r,p,port,addr) for r,addr in zip(rows,parsed) for p in PROTOS}
+    allowed={chain_id(redirect) for _,redirect in pairs.values()}
     require(all(order[i][-1] in allowed for i in own),'DNS rules from another selection remain. Check the sources before continuing.')
-    data={table:inventory(table) for table in ('nat','filter')}
+    permissions={name:rules('filter',name,lines) for name,lines in zones.items()}
     # Ignore comment text that merely mentions a native jump.
     native=[i for i,r in enumerate(order) if r[:2]==['-A','PREROUTING'] and
             r[-2:]==['-j','UBIOS_PREROUTING_JUMP'] and
@@ -304,14 +333,19 @@ def check_policy(rows,port,apply=False,verify=False):
     require(not own or min(own)>native[0],'Native UniFi rules must take priority')
     for row in rows:
         dev=row['dev']
-        require([d for d,v in devs if v==row['addr']]==[dev] and zone(dev)==row['zone'],
+        require([d for d,v in devs if v==row['addr']]==[dev] and zone(dev,permissions[HOOK])==row['zone'],
                 f'The LAN or its zone has changed · {dev}')
         for proto in PROTOS:
-            pos=privilege(row['zone'],proto)
-            allow,nat_rule=actions(row,proto,port)
+            chain=row['zone']
+            pos=privilege(chain,proto,permissions.get(chain))
+            allow,nat_rule=pairs[dev,proto]
             if apply:
+                # An insertion or removal shifts the following rule numbers.
+                # Re-read this zone for subsequent protocols and LANs.
+                linked=bool(data['filter'].get(chain_id(allow),(0,0,0))[2])
                 if pos: ensure(allow,pos,data['filter'])
                 else: remove(allow,data['filter'])
+                if linked!=bool(pos):permissions.pop(chain,None)
                 ensure(nat_rule,state=data['nat'])
             elif verify:
                 present = exists(allow,data['filter']) if pos else chain_id(allow) not in data['filter']
@@ -421,7 +455,7 @@ def healthy(rows,port):
         if len(cols)>=5:
             listeners.add((cols[0],cols[4]))
     for r in rows:
-        host=r.get('target',str(parse_row(r)[0].ip))
+        host=r.get('target') or str(parse_row(r)[0].ip)
         require(all((p,f'{host}:{port}') in listeners for p in PROTOS),'AdGuard is not listening on the selected LAN')
     # In single-client mode the gateway's LAN address is not an allowed client.
     # Check filtering via loopback, then confirm port 53 from the actual client.
@@ -596,12 +630,39 @@ def write_private(path,data):
     try:
         with staging.open('xb') as f:
             os.fchmod(f.fileno(),0o600)
-            f.write(data)
+            if isinstance(data,bytes):
+                f.write(data)
+            else:
+                f.writelines(data)
             f.flush()
             os.fsync(f.fileno())
         os.replace(staging,path)
     finally:
         staging.unlink(missing_ok=True)
+
+
+def snapshot_parts(path,binding,expected=None):
+    """Emit the existing JSON format without keeping three copies of the YAML."""
+    digest=hashlib.sha256()
+    size=0
+    yield b'{"config": "'
+    # Keep CRLF and split at character boundaries, including multi-byte names.
+    with path.open('r',encoding='utf-8',newline='') as src:
+        for text in iter(lambda:src.read(65536),''):
+            block=text.encode('utf-8')
+            size+=len(block)
+            require(size<=16*1024**2,'Check AdGuard settings manually')
+            digest.update(block)
+            yield json.dumps(text,ensure_ascii=False)[1:-1].encode('utf-8')
+    pin=digest.hexdigest()
+    require(size and (expected is None or pin==expected),'Settings changed or invalid')
+    metadata=json.dumps(dict(binding=binding,digest=pin)).encode()
+    yield b'", '+metadata[1:]
+
+
+def snapshot_matches(snapshot,parts):
+    with snapshot.open('rb') as current:
+        return all(current.read(len(block))==block for block in parts) and not current.read(1)
 
 
 def config_snapshot(save):
@@ -611,17 +672,18 @@ def config_snapshot(save):
     require(not path.parent.is_symlink() and path.is_file() and not path.is_symlink()
             and 0<path.stat().st_size<=16*1024**2,'Check AdGuard settings manually')
     require(not snapshot.is_symlink(),'Unexpected recovery file')
-    raw=path.read_bytes()
     binding=config_binding()
     if save:
-        # Called after a successful DNS and HTTP check. Avoid flash writes
-        # and spawning a second binary when the snapshot has not changed.
-        data=json.dumps(dict(config=raw.decode(),binding=binding,
-                             digest=hashlib.sha256(raw).hexdigest()),ensure_ascii=False).encode()
-        if snapshot.exists() and snapshot.read_bytes()==data:return
-        require(config_valid(path) and path.read_bytes()==raw,'Settings changed or invalid')
-        write_private(snapshot,data)
+        # The normal, unchanged path does not write or start a second binary.
+        if snapshot.is_file() and snapshot_matches(snapshot,snapshot_parts(path,binding)):return
+        digest=hashlib.sha256()
+        with path.open('rb') as src:
+            for chunk in iter(lambda:src.read(65536),b''):digest.update(chunk)
+        require(config_valid(path),'Settings changed or invalid')
+        # A concurrent edit aborts the atomic write before os.replace.
+        write_private(snapshot,snapshot_parts(path,binding,digest.hexdigest()))
         return
+    raw=path.read_bytes()
     if config_valid(path):return
     require(snapshot.is_file(),'No validated AdGuard backup')
     obj=json.loads(snapshot.read_bytes())

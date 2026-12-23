@@ -134,6 +134,12 @@ class NetworkTests(unittest.TestCase):
         self.assertIn("ucgf-adguard.service", config["Unit"]["BindsTo"].split())
         self.assertIn("ucgf-adguard.service", config["Unit"]["After"].split())
 
+    def test_adguard_runtime_target_preserves_service_cap(self):
+        unit=configparser.ConfigParser(interpolation=None)
+        unit.read(ucg.GATEWAY/"adguard.service",encoding="utf-8")
+        self.assertEqual(unit["Service"]["MemoryMax"],"230M")
+        self.assertEqual(unit["Service"]["Environment"],"GOMEMLIMIT=200MiB")
+
     def test_https_socket_only_enabled_by_interface(self):
         config = configparser.ConfigParser(interpolation=None)
         config.read(ucg.GATEWAY / "panel.socket", encoding="utf-8")

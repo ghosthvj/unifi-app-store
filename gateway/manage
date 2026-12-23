@@ -7,6 +7,7 @@ D=/data/ucg-fiber
 C=$D/current
 UNITS=/etc/systemd/system
 HOOK=/data/on_boot.d/61-ucg-fiber.sh
+MENU_LINK=/usr/local/bin/unifistore
 AG=ucgf-adguard.service
 TS=ucgf-tailscale.service
 LAN=ucgf-dns.service
@@ -103,21 +104,30 @@ lan_records() {
         {print dev,$4}'
 }
 lan_dev() {
-    local dev
-    dev=$(lan_records | awk -v a="$1" '$2==a {print $1}')
-    [[ $dev =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || die "IP $1 does not match exactly one available LAN"
+    local records dev='' iface addr
+    if (( $# == 2 )); then records=$2; else records=$(lan_records) || die 'Cannot read LAN addresses'; fi
+    while read -r iface addr; do
+        [[ $addr == "$1" ]] || continue
+        [[ -z $dev && $iface =~ ^[a-zA-Z0-9_.-]{1,15}$ ]] || die "IP $1 does not match exactly one available LAN"
+        dev=$iface
+    done <<< "$records"
+    [[ -n $dev ]] || die "IP $1 does not match exactly one available LAN"
     printf '%s\n' "$dev"
 }
 check_addresses() {
-    local base=$1 addr
-    if [[ -s $base/address ]]; then lan_dev "$(cat "$base/address")" >/dev/null; fi
+    local base=$1 addr records
+    [[ -s $base/address || -s $base/extra-lans || -s $base/panel.conf ]] || return 0
+    # All listeners in this check must belong to the same live LAN inventory.
+    # Do not reuse it for another app, a later check or a socket activation.
+    records=$(lan_records) || die 'Cannot read LAN addresses'
+    if [[ -s $base/address ]]; then lan_dev "$(<"$base/address")" "$records" >/dev/null; fi
     if [[ -s $base/extra-lans ]]; then
         [[ -s $base/address ]] || die 'Primary LAN missing'
-        while read -r addr; do lan_dev "$addr" >/dev/null; done < "$base/extra-lans"
+        while read -r addr; do lan_dev "$addr" "$records" >/dev/null; done < "$base/extra-lans"
     fi
     if [[ -s $base/panel.conf ]]; then
         need openssl systemd-escape
-        lan_dev "$(awk '{print $1}' "$base/panel.conf")" >/dev/null
+        lan_dev "$(awk '{print $1}' "$base/panel.conf")" "$records" >/dev/null
     fi
 }
 platform() {
@@ -295,8 +305,10 @@ dns_check() {
 ts() { "$C/tailscale" --socket="$SOCK" "$@"; }
 state() {
     [[ -S $SOCK ]] || return 1
-    timeout 4 "$C/tailscale" --socket="$SOCK" status --json 2>/dev/null |
-        sed -n 's/^ *"BackendState": *"\([^"]*\)".*/\1/p'
+    local data
+    data=$(timeout 4 "$C/tailscale" --socket="$SOCK" status --json --peers=false 2>/dev/null) ||
+        data=$(timeout 4 "$C/tailscale" --socket="$SOCK" status --json 2>/dev/null) || return 1
+    sed -n 's/^ *"BackendState": *"\([^"]*\)".*/\1/p' <<< "$data"
 }
 ts_policy() {
     # Before registration the daemon discards prefs on restart. After login,
@@ -694,14 +706,23 @@ enable_recovery() {
 
 # Check only the relevant payload so a damaged app cannot disable its peers.
 verify_files() {
-    local file pin
+    local file checks
     [[ -f $C/SHA256SUMS && ! -L $C/SHA256SUMS ]] || die 'Missing local checksums'
     for file in "$@"; do
         [[ -f $C/$file && ! -L $C/$file ]] || die "Missing local file · $file"
-        pin=$(awk -v path="$file" '$2==path {print $1}' "$C/SHA256SUMS")
-        [[ $pin =~ ^[0-9a-f]{64}$ ]] && (cd "$C"; printf '%s  %s\n' "$pin" "$file" | sha256sum --quiet -c -) ||
-            die "Local file changed · $file"
     done
+    # Select only this service's known paths. Reject missing or duplicate pins
+    # before hashing every requested file in a single sha256sum invocation.
+    checks=$(awk -v files="$*" '
+        BEGIN { n=split(files,names," "); for(i=1;i<=n;i++) wanted[names[i]]=1 }
+        $2 in wanted {
+            if (NF!=2 || seen[$2]++ || length($1)!=64 || $1 !~ /^[0-9a-f]+$/) exit 1
+            printf "%s  %s\n", $1, $2
+            count++
+        }
+        END { if (count!=n) exit 1 }
+    ' "$C/SHA256SUMS") || die "Missing or invalid checksum · $*"
+    (cd "$C" && sha256sum --quiet -c - <<< "$checks") || die "Local file changed · $*"
 }
 
 boot_base() {
@@ -834,6 +855,51 @@ link_release() {
 verify_release() {
     (cd "$1"; sha256sum --quiet -c SHA256SUMS)
 }
+
+# The optional shortcut must never block a deployment or service recovery.
+# Only use existing, administrator-owned directories and never edit shell profiles.
+menu_directory() {
+    local dir=${MENU_LINK%/*} part
+    for part in "${dir%/*}" "$dir"; do
+        [[ -d $part && ! -L $part && $(stat -c '%u:%a' "$part") =~ ^0:[0-7][0145][0145]$ ]] || return 1
+    done
+}
+menu_record() {
+    local file=$D/.unifistore-link id
+    [[ -f $file && ! -L $file ]] && read -r id < "$file" &&
+        [[ $id =~ ^[0-9]+:[0-9]+$ ]] && printf '%s\n' "$id"
+}
+install_menu_link() {
+    [[ $TEST == 0 && $D == /data/ucg-fiber && -f $D/enabled ]] || return 0
+    [[ ! -e $MENU_LINK && ! -L $MENU_LINK ]] || return 0
+    if type -P unifistore >/dev/null 2>&1; then return 0; fi
+    local record=$D/.unifistore-link
+    [[ -x $C/open && ! -L $C/open && ! -L $record ]] || return 0
+    menu_directory || return 0
+    (verify_files open) || return 0
+    if [[ -e $record ]]; then
+        # A previous link may have disappeared during a firmware update.
+        menu_record >/dev/null && rm -- "$record" || return 0
+    fi
+    # -T prevents a concurrent directory or symlink from redirecting creation.
+    if ln -sT "$C/open" "$MENU_LINK" 2>/dev/null; then
+        if ! (set -C; stat -c '%d:%i' "$MENU_LINK" > "$record"); then
+            log "Could not record the shortcut. Use $C/open."
+        fi
+    fi
+}
+remove_menu_link() {
+    local record=$D/.unifistore-link id
+    [[ $TEST == 0 && $D == /data/ucg-fiber ]] || return 0
+    id=$(menu_record) || return 0
+    menu_directory || return 0
+    # Never remove a pre-existing link, even when it points at our menu.
+    if [[ -L $MENU_LINK && $(readlink "$MENU_LINK") == "$C/open" ]] &&
+       [[ $(stat -c '%d:%i' "$MENU_LINK") == "$id" ]]; then
+        rm -- "$MENU_LINK" || { log 'Could not remove the menu shortcut.'; return 0; }
+    fi
+    rm -- "$record" || log 'Could not remove the shortcut record.'
+}
 wait_lists() {
     local id ok
     [[ -s expected-lists ]] || return 0
@@ -899,6 +965,9 @@ restore_previous() {
     fi
     restore_units
     check
+    # Older managers would not know to remove the shortcut during uninstall.
+    if grep -Fxq 'install_menu_link() {' "$C/manage"; then install_menu_link
+    else remove_menu_link; fi
     if [[ $backup == "$D/pending" ]]; then
         # Commit the recovery before discarding any of its evidence. A
         # second interruption must never leave a half-empty pending folder.
@@ -1051,6 +1120,7 @@ add_application() {
     # normal update rollback across two different app selections.
     mv -T "$D/pending" "$snapshot"
     trap - EXIT
+    install_menu_link
     log "Added $app. Existing apps and settings kept."
 }
 
@@ -1164,6 +1234,7 @@ deploy() {
             log 'Identical package. Checking service'
             verify_release "$C"
             check
+            install_menu_link
             return
         fi
         if [[ $TEST = 0 && -f $C/updates.py ]] && command -v python3 >/dev/null; then
@@ -1241,6 +1312,7 @@ deploy() {
     if [[ $TEST = 0 ]] && has_ag; then
         multi_dns save-config || log 'Check the AdGuard recovery snapshot'
     fi
+    install_menu_link
     log 'Installation verified'
     # Keep one working fallback. Only delete releases created by this tool.
     for rel in "$D"/rel.*; do
@@ -1338,6 +1410,7 @@ uninstall() {
     rm -f "$D/enabled"
     dns_off
     remove_units
+    remove_menu_link
     if [[ $1 == purge ]]; then
         rm -r -- "$D"
     else
@@ -1400,6 +1473,7 @@ case "${1:-}" in
         boot_base
         verify_files on-boot
         source "$C/on-boot"
+        if [[ ! -e $D/pending && ! -L $D/pending ]]; then install_menu_link; fi
         recover ;;
     check-lan) check_addresses "$D" ;;
     lan-preview) platform; multi_dns preview "${@:2}" ;;
@@ -1500,7 +1574,8 @@ case "${1:-}" in
         verify_release "$C"
         touch "$D/enabled"
         restore_units
-        check ;;
+        check
+        install_menu_link ;;
     rollback) lock; preflight
         if ! marked || [[ ! -s $D/previous || ! -f $D/enabled || -e $D/pending ]]; then die 'No previous version available. Check status or use repair'; fi
         check_addresses "$D"

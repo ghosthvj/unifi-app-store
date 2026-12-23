@@ -167,3 +167,84 @@ class Package(unittest.TestCase):
             for names,data in [(path+['./node/cli'],body),(path[:1],body),(path,b'?'+body[1:]),(path,body[:23])]:
                 with self.subTest(paths=names,length=len(data)),self.assertRaises(ValueError):
                     self.bundle(Path(d),names,data)
+
+
+class LocalPerformance(unittest.TestCase):
+    def test_staged_files_match_transfer_and_reject_changes(self):
+        def download(args,check):
+            Path(args[-2]).write_bytes(b"||sample.test^\n"*12000)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(ucg,"fetch"), \
+                patch.object(ucg,"selected_sources",return_value={}),contextlib.redirect_stdout(io.StringIO()):
+            path=Path(tmp).resolve()
+            stage=path/"stage"
+            stage.mkdir(mode=0o700)
+            local=ucg.LocalPayload(stage)
+            archive=path/"pack.tgz"
+            with patch.object(ucg.sp,"run",side_effect=download):
+                for out in (local,archive):
+                    ucg.package(out,b"example",apps="adguard",expected=[1],seed=True)
+            with tarfile.open(archive) as src:
+                self.assertEqual(set(src.getnames()),set(local.checks))
+                for member in src:
+                    f=stage/member.name
+                    self.assertEqual(f.stat().st_mode & 0o777,member.mode)
+                    self.assertEqual(f.read_bytes(),src.extractfile(member).read())
+            with patch.object(ucg.sp,"run") as run:
+                ucg.upload([],"update",local,retire_filter=True)
+                self.assertEqual(run.call_args_list,[
+                    call(["sha256sum","--quiet","-c","SHA256SUMS"],cwd=stage,check=True),
+                    call(["./manage","update","","retire-filter"],cwd=stage,stdin=ucg.sp.DEVNULL,check=True)])
+                run.reset_mock()
+                with self.assertRaises(ValueError):ucg.upload(["ssh"],"install",local)
+                (stage/"init.yaml").write_bytes(b"changed")
+                with self.assertRaises(ValueError):ucg.upload([],"install",local)
+                run.assert_not_called()
+
+    def test_seed_validation_works_across_chunk_boundaries(self):
+        body=b"||sample.test^\n"*12000
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/"list"
+            for data in (b"<HTML>"+body,body+b"\0",body[:1000],b"x"*4096):
+                src.write_bytes(data)
+                out=Mock()
+                with self.assertRaises(ValueError):ucg.add_list(out,"list",src,seed=True)
+                out.addfile.assert_not_called()
+
+    def test_update_rejects_late_duplicate_and_removes_only_new_files(self):
+        from gateway import updates as up
+        body=b"\x7fELF\x02\x01"+b"\0"*12+b"\xb7\0"+b"x"*256789
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Path(tmp)
+            archive=d/"update.tgz"
+            out=d/"out"
+            out.mkdir()
+            (out/"other").write_bytes(b"keep")
+            with tarfile.open(archive,"w:gz") as src:
+                for name in ("node/cli","node/daemon","./node/cli"):
+                    entry=tarfile.TarInfo(name)
+                    entry.size=len(body)
+                    src.addfile(entry,io.BytesIO(body))
+            update=up.Artifact("tailscale","1.0.0","",up.sha(archive),
+                               {"tailscale":"node/cli","tailscaled":"node/daemon"})
+            with self.assertRaises(ValueError):up.unpack(update,"arm64",archive,out)
+            self.assertEqual(list(out.iterdir()),[out/"other"])
+            self.assertEqual((out/"other").read_bytes(),b"keep")
+
+    def test_copy_switch_does_not_print_the_temporary_command(self):
+        import command
+        with patch("sys.argv",["command.py","--copy"]),patch.object(command,"private_asset",return_value=("","")), \
+                patch.object(command,"command",return_value="fixture-command"),patch.object(command.sp,"run") as run, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            command.main()
+            run.assert_called_once_with(["pbcopy"],input="fixture-command",text=True,check=True)
+            self.assertNotIn("fixture-command",output.getvalue())
+
+    def test_streamed_helper_rejects_modified_file(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(ucg,"fetch"), \
+                patch.object(ucg,"selected_sources",return_value={}):
+            d=Path(tmp).resolve()
+            (d/"helper").mkdir()
+            with (ucg.ROOT/"helper/ucg-arm64").open("rb") as helper:
+                (d/"helper/ucg-arm64").write_bytes(helper.read(64)+b"x"*256789)
+            with patch.object(ucg,"ROOT",d),self.assertRaisesRegex(ValueError,"helper checksum"):
+                ucg.package(ucg.LocalPayload(d/"stage"),apps="adguard")

@@ -30,6 +30,15 @@ class SafeRelease(unittest.TestCase):
         for name in ('ui/router.py','ui/install.sh','manage','updates.py','ts_options.py','open'):
             self.replace(name,'checked change')
             self.assertTrue(up.menu_only(self.old,self.new),name)
+    def test_menu_check_hashes_each_file_once_per_pass(self):
+        with patch.object(up,"sha",wraps=up.sha) as digest:
+            self.assertTrue(up.menu_only(self.old,self.new))
+            self.assertCountEqual([c.args[0] for c in digest.call_args_list],
+                                  [p/name for p in (self.old,self.new) for name in self.names])
+        (self.new/"tailscale").write_text("new contents")
+        with self.assertRaisesRegex(ValueError,"modified"):
+            up.menu_only(self.old,self.new)
+
     def test_service_changes_need_restart(self):
         for name in ('tailscaled','tailscale','AdGuardHome','ucg-helper','components','architecture','lan.py',
                      'adguard.service','tailscale.service','updates.service','dns.service','panel.socket','panel.service','on-boot'):
@@ -70,6 +79,17 @@ class SafeRelease(unittest.TestCase):
             self.assertTrue(up.due(45,obj))
 
 class Routing(unittest.TestCase):
+    def test_local_status_omits_peers_and_falls_back_on_older_clients(self):
+        status={"BackendState":"Running","Self":{"Online":True,"ExitNodeOption":True}}
+        for legacy in (False,True):
+            responses=([ValueError("old client")] if legacy else [])+[json.dumps(status),json.dumps(prefs())]
+            with patch.object(ts,"ts",side_effect=responses) as run:
+                result=ts.check()
+                self.assertTrue(result["online"] and result["exit_ready"])
+                expected=[("status","--json","--peers=false")]
+                if legacy:expected.append(("status","--json"))
+                self.assertEqual([x.args for x in run.call_args_list],expected+[("debug","prefs")])
+
     def test_both_connector_formats(self):
         for k,v in [('AdvertiseConnector',True),('AppConnector',{'Advertise':True}),('AppConnector','unknown'),
                     ('AppConnector',{'Advertise':'false'}),('NetfilterMode',False)]:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import getpass
 import hashlib
@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -242,7 +242,7 @@ schema_version: 35
 """.encode()
 
 
-def seed_list(fid):
+def seed_list(fid, out):
     """Only download built-in public lists. Never follow URLs from an imported profile here."""
     if fid not in {i for i,_ in FILTERS}:
         raise ValueError("Unexpected filter ID")
@@ -252,12 +252,32 @@ def seed_list(fid):
         sp.run(["curl","-q","--proto","=https","--proto-redir","=https","-fsSL",
                 "--max-time","60","--retry","1","--max-filesize","33554432",
                 "-o",str(f),url],check=True)
-        if not 1024<=f.stat().st_size<=32*1024*1024:
+        return add_list(out, f'initial-filters/{fid}.txt', f, seed=True)
+
+
+def add_list(out, name, path, *, seed=False):
+    """Bound memory independently of list size. Use one file handle throughout."""
+    with path.open('rb') as src:
+        size = os.fstat(src.fileno()).st_size
+        low, high = (1024, 32 << 20) if seed else (1000, 16 << 20)
+        if not low <= size <= high:
             raise ValueError("Invalid filter size")
-        data=f.read_bytes()
-        if b'\x00' in data or b'<html' in data[:512].lower() or data.count(b'\n')<100:
-            raise ValueError("Invalid filter contents")
-        return data
+        if seed:
+            lines = 0
+            remaining = size
+            while remaining:
+                chunk = src.read(min(128 * 1024, remaining))
+                if not chunk or b'\0' in chunk or (remaining == size and b'<html' in chunk[:512].lower()):
+                    raise ValueError("Invalid filter contents")
+                lines += chunk.count(b'\n')
+                remaining -= len(chunk)
+            if lines < 100:
+                raise ValueError("Invalid filter contents")
+            src.seek(0)
+        info = tarfile.TarInfo(name)
+        info.size, info.mode = size, 0o600
+        out.addfile(info, src)
+        return size
 
 
 class CheckedBinary:
@@ -300,6 +320,49 @@ def local_payload(apps, answers):
         yield key, service.card.version, body, unit, json.dumps(values,sort_keys=True).encode()+b'\n'
 
 
+class LocalPayload:
+    """Write the same regular files directly inside the gateway's private staging folder."""
+    def __init__(self, path):
+        self.path = path
+        self.checks = {}
+
+    def addfile(self, info, src):
+        # The paths come from the compiled app catalog, never from upstream tar names.
+        if (not info.isreg() or not re.fullmatch(r'[a-zA-Z0-9_./-]+', info.name)
+                or any(part in ('', '.', '..') for part in info.name.split('/'))):
+            raise ValueError('Invalid staging path')
+        dst = self.path / info.name
+        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if dst.parent.resolve() != dst.parent:
+            raise ValueError('Unexpected staging directory link')
+        # CheckedBinary hashes the bytes during read. Do not feed the same
+        # input to SHA-256 twice. The staged file is checked again on disk.
+        digest = None if isinstance(src, CheckedBinary) else hashlib.sha256()
+        with dst.open('xb') as f:
+            os.fchmod(f.fileno(), info.mode)
+            remaining = info.size
+            while remaining:
+                chunk = src.read(min(128 * 1024, remaining))
+                if not chunk:
+                    raise ValueError('Truncated local file')
+                f.write(chunk)
+                if digest is not None:
+                    digest.update(chunk)
+                remaining -= len(chunk)
+        self.checks[info.name] = (src.digest if digest is None else digest).hexdigest()
+
+    def verify(self):
+        # The archive checksum normally protects untracked inputs such as init.yaml.
+        # Cover those inputs and the manifest as well as the executable files.
+        if not {'manage', 'SHA256SUMS'}.issubset(self.checks):
+            raise ValueError('Incomplete local package')
+        for name, digest in self.checks.items():
+            path = self.path / name
+            if path.resolve() != path or not path.is_file():
+                raise ValueError('Local staging file changed')
+            verified(path, digest)
+
+
 def package(destination, initial=None, address=None, panel=None, lists=None, *,
             arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False, existing=None):
     """Build only from checked regular members, never unpack upstream paths."""
@@ -313,13 +376,28 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         raise ValueError("Package does not include AdGuard")
     fetch(arch, apps)
     hashes = []
-    with tarfile.open(destination, "w:gz", compresslevel=2) as out:
+    with (nullcontext(destination) if isinstance(destination, LocalPayload)
+          else tarfile.open(destination, "w:gz", compresslevel=2)) as out:
         def add(name, body, mode=0o600, track=True):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(body), mode
             out.addfile(info, io.BytesIO(body))
             if track:
                 hashes.append(hashlib.sha256(body).hexdigest() + "  " + name + "\n")
+
+        def add_executable(name, stream, size, pin=None):
+            if not 52 <= size <= 128 << 20:
+                raise ValueError(f"Unrecognized contents · {name}")
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = size, 0o700
+            binary = CheckedBinary(stream, arch, name)
+            out.addfile(info, binary)
+            if binary.seen != size:
+                raise ValueError(f"Incomplete executable · {name}")
+            digest = binary.digest.hexdigest()
+            if pin is not None and digest != pin:
+                raise ValueError("HTTPS helper checksum mismatch")
+            hashes.append(digest + "  " + name + "\n")
 
         for file, (_, pin, members) in selected_sources(arch, apps).items():
             verified(CACHE/file,pin)
@@ -330,16 +408,10 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     name = expected_paths.get(member.name.removeprefix("./"))
                     if name is None:
                         continue
-                    if name in found or not member.isreg() or not 52 <= member.size <= 128 << 20:
+                    if name in found or not member.isreg():
                         raise ValueError(f"Unrecognized contents · {name}")
-                    info = tarfile.TarInfo(name)
-                    info.size, info.mode = member.size, 0o700
                     with src.extractfile(member) as stream:
-                        binary = CheckedBinary(stream, arch, name)
-                        out.addfile(info, binary)
-                    if binary.seen != info.size:
-                        raise ValueError(f"Incomplete executable · {name}")
-                    hashes.append(binary.digest.hexdigest() + "  " + name + "\n")
+                        add_executable(name, stream, member.size)
                     found.add(name)
                 if found != set(members):
                     raise ValueError(f"Missing executables in {file}")
@@ -348,11 +420,9 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         if 'adguard' in selected:
             files += ["adguard.service","dns.service","panel.service","panel.socket","lan.py"]
             versions.append(f"AdGuard Home {AGH}")
-            helper = (ROOT / "helper" / f"ucg-{arch}").read_bytes()
-            if hashlib.sha256(helper).hexdigest() != PLATFORMS[arch].helper_digest:
-                raise ValueError("HTTPS helper checksum mismatch")
-            check_binary(helper, arch, "ucg-helper")
-            add("ucg-helper", helper, 0o700)
+            with (ROOT / "helper" / f"ucg-{arch}").open("rb") as helper:
+                add_executable("ucg-helper", helper, os.fstat(helper.fileno()).st_size,
+                               PLATFORMS[arch].helper_digest)
         if 'tailscale' in selected:
             files += ["tailscale.service","ts_options.py"]
             versions.append(f"Tailscale {TS}")
@@ -382,9 +452,8 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             if expected:
                 if seed:
                     for fid in expected:
-                        body=seed_list(fid)
-                        add(f"initial-filters/{fid}.txt",body,track=False)
-                        print(f"Filter {fid} downloaded over HTTPS · {len(body)//1024} KiB")
+                        size=seed_list(fid,out)
+                        print(f"Filter {fid} downloaded over HTTPS · {size//1024} KiB")
                 add("expected-lists", "".join(f"{fid}\n" for fid in expected).encode(), track=False)
             if extra:
                 add("extra-lans", "".join(str(a) + "\n" for a in extra).encode(), track=False)
@@ -397,10 +466,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         if lists:
             add("exercise", (GATEWAY / "exercise").read_bytes(), 0o700, track=False)
             for fid, _ in FILTERS:
-                body = (lists / f"{fid}.txt").read_bytes()
-                if not 1000 <= len(body) <= 16*1024*1024:
-                    raise ValueError(f"Unexpected size for filter {fid}")
-                add(f"list-{fid}.txt", body, track=False)
+                add_list(out, f"list-{fid}.txt", lists / f"{fid}.txt")
 
 
 def transport(ssh,cmd):
@@ -494,6 +560,14 @@ def upload(ssh, action, archive, *, retire_filter=False):
     if retire_filter and action!='update':
         raise ValueError('Legacy removal is only available during a confirmed upgrade')
     # Only the confirmed interactive upgrade may retire a legacy gateway redirect.
+    if isinstance(archive, LocalPayload):
+        if ssh != [] or action == 'exercise':
+            raise ValueError('Direct staging is only available on the gateway')
+        archive.verify()
+        sp.run(['sha256sum', '--quiet', '-c', 'SHA256SUMS'], cwd=archive.path, check=True)
+        args = ['', 'retire-filter'] if retire_filter else []
+        sp.run(['./manage', action, *args], cwd=archive.path, stdin=sp.DEVNULL, check=True)
+        return
     suffix=" '' retire-filter" if retire_filter else ''
     digest=hashlib.sha256()
     with archive.open('rb') as src:
@@ -732,7 +806,10 @@ def main(argv=None, connection=None):
         elif action == "trial":
             first = config(credentials(True), trial=True)
         with tempfile.TemporaryDirectory() as d:
-            filename = Path(d) / "bundle.tar.gz"
+            # router.py sets tempfile.tempdir to a private directory on /data.
+            # Remote installs and the isolated exercise retain the archive protocol.
+            filename = (LocalPayload(Path(d).resolve()) if ssh == [] and action != "exercise"
+                        else Path(d) / "bundle.tar.gz")
             package(filename, first, address, panel=panel, lists=getattr(opts, "lists", None),
                     arch=facts.arch, ports=ports, extra=extra, origins=getattr(opts, "dns_from", ()),
                     expected=expected if action in ("install","add") else (), apps=apps,

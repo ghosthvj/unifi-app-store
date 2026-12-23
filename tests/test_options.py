@@ -409,6 +409,30 @@ class DNSChains(unittest.TestCase):
                 lan.check_policy([{k:v for k,v in self.row.items() if k!="target"}],1053,apply=True)
             self.assertFalse(any(x.args[1] in ("-I","-D","-A","-N","-X") for x in self.ipt.call_args_list))
 
+    def test_rule_tokens_preserve_quotes_escapes_and_comments(self):
+        import shlex
+        for line in ('-A ZONE -i br1 -j ACCEPT', '-A ZONE -m comment --comment "a -j DROP" -j ACCEPT',
+                     "-A ZONE --comment 'quoted name' -j DROP", r'-A ZONE --comment a\ b -j ACCEPT',
+                     '-A ZONE --comment café -j ACCEPT', '-A ZONE -m comment --comment "" -j DROP'):
+            self.assertEqual(lan.tokens(line),shlex.split(line))
+        with self.assertRaises(ValueError):lan.tokens('-A ZONE --comment "unterminated')
+
+    def test_two_lans_reuse_one_snapshot_per_table_until_the_next_pass(self):
+        zone=self.row["zone"]
+        rows=[dict(dev=f"br{i}",addr=f"172.22.{i}.1/24",src=f"172.22.{i}.0/24",zone=zone) for i in range(2)]
+        self.rules[lan.HOOK]=[["-i",r["dev"],"-j",zone] for r in rows]
+        self.rules[zone]=[["-p",p,"-m",p,"--dport","53","-j","ACCEPT"] for p in lan.PROTOS]+[["-j","DROP"]]
+        with patch.object(lan,"available",return_value=[(r["dev"],r["addr"]) for r in rows]):
+            lan.check_policy(rows,1053,apply=True)
+            lan.check_policy(rows,1053,verify=True)
+            self.ipt.reset_mock()
+            lan.check_policy(rows,1053,apply=True)
+            ops=[c.args[1] for c in self.ipt.call_args_list]
+            self.assertCountEqual(ops,["-S"]*2+["-C"]*16)
+            self.rules[zone].insert(0,["-j","DROP"])
+            with self.assertRaisesRegex(ValueError,"deny policy"):
+                lan.check_policy(rows,1053,apply=True)
+
 class SharedDNS(unittest.TestCase):
     rows=[dict(dev='br0',addr='10.24.0.1/23',src='10.24.0.0/23',zone='UBIOS_LAN_LOCAL_USER',target=HOST),
           dict(dev='br4',addr='172.30.0.17/28',src='172.30.0.16/28',zone='UBIOS_GUEST_LOCAL_USER',target=HOST)]

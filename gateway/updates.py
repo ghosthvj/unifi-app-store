@@ -114,25 +114,37 @@ def metadata(app,arch):
 
 def unpack(artifact,arch,archive,out):
     require(sha(archive)==artifact.pin,'Download checksum mismatch')
-    with tarfile.open(archive,mode='r:gz') as package:
-        members=package.getmembers()
-        require(len(members)<512,'Too many archive entries')
-        for executable,source in artifact.members.items():
-            options=[m for m in members if m.name.removeprefix('./')==source]
-            require(len(options)==1 and options[0].isreg() and 52<=options[0].size<=128*1024**2,
-                    'Unrecognized entry in the official package')
-            member=package.extractfile(options[0])
-            header=member.read(64)
-            check_binary(header,arch,executable)
-            dest=out/executable
-            with dest.open('xb') as f:
-                f.write(header)
-                shutil.copyfileobj(member,f,1024*1024)
-            require(dest.stat().st_size==options[0].size,'Incomplete executable')
-            dest.chmod(0o700)
+    # Consume each executable while the reader is already at its header.
+    # getmembers() first would inflate the archive again on the next seek.
+    wanted={name:key for key,name in artifact.members.items()}
+    require(len(wanted)==len(artifact.members),'Duplicate executable path')
+    created=[]
+    try:
+        with tarfile.open(archive,mode='r:gz') as package:
+            for index,entry in enumerate(package,1):
+                require(index<512,'Too many archive entries')
+                key=wanted.get(entry.name.removeprefix('./'))
+                if key is None:continue
+                dest=out/key
+                require(dest not in created and entry.isreg() and 52<=entry.size<=128*1024**2,
+                        'Unrecognized entry in the official package')
+                with package.extractfile(entry) as member:
+                    header=member.read(64)
+                    check_binary(header,arch,key)
+                    with dest.open('xb') as f:
+                        created.append(dest)
+                        f.write(header)
+                        shutil.copyfileobj(member,f,128*1024)
+                require(dest.stat().st_size==entry.size,'Incomplete executable')
+        require(len(created)==len(wanted),'Missing executable in the official package')
+        for path in created:path.chmod(0o700)
+    except BaseException:
+        for path in created:path.unlink(missing_ok=True)
+        raise
 
-def inventory(base):
-    items=[]
+def verified_entries(base):
+    """Build a digest map for one comparison. Always hash both trees on each call."""
+    items={}
     for line in (base/'SHA256SUMS').read_text().splitlines():
         digest,sep,name=line.partition('  ')
         require(sep and re.fullmatch(r'[A-Za-z0-9_./-]+',name) and name not in items and
@@ -140,9 +152,12 @@ def inventory(base):
         f=base/name
         require(f.resolve().is_relative_to(base.resolve()) and not f.is_symlink() and f.is_file() and
                 sha(f)==validate_pin(digest),'Local file modified. Update canceled')
-        items.append(name)
+        items[name]=digest
     require(all(x in items for x in ('manage','versions','architecture')),'Incomplete manifest')
     return items
+
+def inventory(base):
+    return list(verified_entries(base))
 
 def refresh_manifest(base,names):
     body=''.join(f'{sha(base/k)}  {k}\n' for k in names)
@@ -233,8 +248,9 @@ def extend(installed, incoming, target):
 
 def menu_only(installed,target):
     """Only update administration files live. A daemon, unit or network change needs a restart."""
-    old=set(inventory(installed))
-    new=set(inventory(target))
+    prior=verified_entries(installed)
+    incoming=verified_entries(target)
+    old,new=prior.keys(),incoming.keys()
     before=(installed/'versions').read_text()
     after=(target/'versions').read_text()
     if versions(before)!=versions(after):return False
@@ -254,7 +270,7 @@ def menu_only(installed,target):
         required.update({'ucg-helper','adguard.service','dns.service','panel.socket','panel.service','lan.py'}
                         if app=='adguard' else {'tailscale.service','ts_options.py'})
     if not required.issubset(old):return False
-    return all(sha(installed/p)==sha(target/p) for p in old-management)
+    return all(prior[p]==incoming[p] for p in old-management)
 
 def drop_retired_files(target):
     """Old updaters stage every filename from the previous manifest, including two obsolete files."""

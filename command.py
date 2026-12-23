@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 
 REPO='jcastro/unifi-app-store'
-VERSION='1.5.0'
+VERSION='1.5.1'
 NAME='UniFi-App-Store-'+VERSION
 HOSTS={'release-assets.githubusercontent.com','objects.githubusercontent.com'}
 API='https://api.github.com/repos/'+REPO
@@ -69,7 +69,7 @@ def main():
     parser.add_argument('--copy',action='store_true',help='copy to the macOS clipboard')
     args=parser.parse_args()
     line=command(*private_asset())
-    if args.copiar:
+    if args.copy:
         sp.run(['pbcopy'],input=line,text=True,check=True)
         print('Temporary command copied. Paste it into Debug or SSH on the gateway. Keep it private.')
     else:

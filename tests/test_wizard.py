@@ -157,9 +157,9 @@ class Wizard(unittest.TestCase):
         def fake_curl(argv,check):
             Path(argv[-2]).write_bytes(b'<html>'+b'X\n'*2000)
         with patch.object(ucg.sp,'run',side_effect=fake_curl) as curl:
-            with self.assertRaises(ValueError):ucg.seed_list(987654321)
+            with self.assertRaises(ValueError):ucg.seed_list(987654321,None)
             curl.assert_not_called()
-            with self.assertRaises(ValueError):ucg.seed_list(1)
+            with self.assertRaises(ValueError):ucg.seed_list(1,None)
 
 class DNSPolicy(unittest.TestCase):
     entry={'dev':'br22','addr':'172.21.9.33/27','src':'172.21.9.32/27','zone':'UBIOS_GUEST_LOCAL_USER'}

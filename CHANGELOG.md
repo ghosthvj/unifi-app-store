@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## [1.5.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.1) · 2026-12-23
 
+**Faster installation and a shorter menu command · Pre-release**
+
+- Reopen the installed menu with `unifistore` in Debug or SSH. Keep the full path available and leave existing commands untouched.
+- Stream app downloads and verify files in a single pass to reduce installation time and peak memory use.
+- Read firewall rules fewer times during DNS checks. Skip peer details when checking local Tailscale status.
+- Raise AdGuard Home's Go memory target from 145 to 200 MiB for large filter lists. Keep the service limit at 230 MiB.
 - Simplify setup and maintenance guides. Retire the separate installer website workflow and keep downloads on GitHub.
 - Add a single-device test guide, UCG Fiber reboot results and a [gateway feedback form](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml).
 

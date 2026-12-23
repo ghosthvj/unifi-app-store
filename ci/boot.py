@@ -20,6 +20,8 @@ def run(*args,check=True):
 def test(source):
     prefix='uas-'+secrets.token_hex(7)+'-'
     data=Path('/var/lib')/(prefix+'boot')
+    local_bin=data.with_name(prefix+'bin')
+    shortcut=local_bin/'unifistore'
     units=Path('/run/systemd/system')
     service=prefix+'recovery.service'
     timer=prefix+'recovery.timer'
@@ -52,15 +54,18 @@ connectivity() { echo 'Test network offline'; }
     def adapt(name):
         return (ROOT/'gateway'/name).read_text().replace('ucgf-',prefix).replace(
             '/data/ucg-fiber',str(data)).replace('/data/on_boot.d',str(data/'no-hooks')).replace(
+            '/usr/local/bin/unifistore',str(shortcut)).replace(
             '/etc/systemd/system',str(units)).replace(' /data ',f' {data} ').replace(' -T /data)',f' -T {data})')
     body=adapt('manage').replace('LOCAL_KEYS=()','LOCAL_KEYS=(summary)')
     split=body.index('\ncase "${1:-}" in\n    trial|exercise|')
     script.write_text(body[:split]+overrides+body[split:])
     script.chmod(0o700)
+    (release/'open').write_text('#!/bin/sh\necho offline-test\n')
+    (release/'open').chmod(0o700)
     (release/'on-boot').write_text(adapt('on-boot'))
     (release/'local/summary.service').write_text(adapt('local.service').replace('@APP@','summary'))
     (release/'local/summary.py').write_bytes((ROOT/'examples/summary.py').read_bytes())
-    refresh_manifest(release,['manage','on-boot','components','architecture','versions','local/summary.service','local/summary.py'])
+    refresh_manifest(release,['manage','open','on-boot','components','architecture','versions','local/summary.service','local/summary.py'])
     (source/'firmware').write_text('7.1.3')
     src=data/'current/manage'
     def ctl(*args,check=True):
@@ -76,16 +81,19 @@ connectivity() { echo 'Test network offline'; }
         raise RuntimeError('Recovery failed or timed out')
     run('mkdir','-m','700',data)
     try:
+        run('mkdir','-m','700',local_bin)
         run('cp','-R',source/'rel.test',source/'apps',source/'current',source/'owner',source/'enabled',source/'firmware',data)
         run('chmod','700',src)
         run(src,'recover')
         finished()
+        assert run(shortcut).stdout.strip()=='offline-test'
         ctl('is-active',timer,app)
         pid=ctl('show',app,'-p','MainPID','--value').stdout
         ctl('start',service)
         finished()
         assert ctl('show',app,'-p','MainPID','--value').stdout==pid
         # Simulate a firmware image dropping an app unit, plus delayed /data.
+        run('unlink',shortcut)
         ctl('disable','--runtime','--now',app)
         run('rm','--',units/app)
         ctl('daemon-reload')
@@ -104,9 +112,11 @@ connectivity() { echo 'Test network offline'; }
         ctl('start',service)
         finished()
         ctl('is-active',app,timer)
+        assert run(shortcut).stdout.strip()=='offline-test'
         assert ctl('show',app,'-p','MainPID','--value').stdout!=pid
         assert run('cat',data/'apps/summary.json').stdout=='{"interval":"60"}'
         run(src,'purge')
+        assert run('test','-L',shortcut,check=False).returncode==1
         assert not data.exists() and all(not (units/n).exists() for n in (app,timer,service))
         print('Actual systemd · offline recovery, app restart, firmware drift and uninstall passed')
     except BaseException:
@@ -118,6 +128,7 @@ connectivity() { echo 'Test network offline'; }
             run('rm','-f','--',units/unit)
         ctl('daemon-reload')
         if data.exists():run('rm','-r','--',data)
+        if local_bin.exists():run('rm','-r','--',local_bin)
 
 
 if __name__=='__main__':

@@ -68,6 +68,34 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(),self.good[:-2])
 
 
+    def test_backup_utf8_newlines_and_chunk_boundaries_match_original_format(self):
+        import hashlib
+        import json
+        self.good=(b"z"*65535+"á🌲".encode()+b"\r\n\\\"\t\n"+b"1"*120000)
+        self.path.write_bytes(self.good)
+        lan.config_snapshot(True)
+        expected=json.dumps(dict(config=self.good.decode(),binding=lan.config_binding(),
+                                 digest=hashlib.sha256(self.good).hexdigest()),ensure_ascii=False).encode()
+        self.assertEqual(self.backup.read_bytes(),expected)
+        with patch.object(lan,"config_valid",side_effect=AssertionError), \
+                patch.object(lan,"write_private",side_effect=AssertionError):
+            lan.config_snapshot(True)
+        self.backup.write_bytes(expected+b"x")
+        lan.config_snapshot(True)
+        self.assertEqual(self.backup.read_bytes(),expected)
+
+    def test_edited_during_validation_keeps_the_last_known_backup(self):
+        previous=self.backup.read_bytes()
+        self.path.write_bytes(self.good+b"# pending")
+        def concurrent_edit(path):
+            path.write_bytes(self.good+b"# changed")
+            return True
+        with patch.object(lan,"config_valid",side_effect=concurrent_edit):
+            with self.assertRaises(ValueError):lan.config_snapshot(True)
+        self.assertEqual(self.backup.read_bytes(),previous)
+        self.assertFalse(list(self.root.glob(".save-*")))
+
+
 class Recovery(unittest.TestCase):
     def check_script(self,action,success=True):
         source=(ucg.GATEWAY/'manage').read_text()
@@ -156,3 +184,42 @@ recover
 ''',False)
         self.assertIn('Missing Tailscale state',out)
         self.assertNotIn('AdGuard',out)
+
+    def test_address_inventory_is_per_check_and_rejects_ambiguous_or_missing_lans(self):
+        setup=r'''
+need(){ :; }
+printf '%s\n' 172.24.0.1/24 >"$D/address"
+printf '%s\n' 172.24.1.1/24 >"$D/extra-lans"
+printf '%s\n' "172.24.0.1/24 172.24.0.0/24" >"$D/panel.conf"
+printf '%s\n' "br0 172.24.0.1/24" "br1 172.24.1.1/24" >"$D/list"
+lan_records(){ echo inventory; cat "$D/list"; echo read >>"$D/count"; }
+check_addresses "$D"
+[[ $(wc -l < "$D/count") -eq 1 ]]
+'''
+        self.check_script(setup)
+        for change in ('echo "br2 172.24.0.1/24" >>"$D/list"',
+                       'echo "br0 172.24.0.1/24" >"$D/list"',
+                       'lan_records(){ return 1; }'):
+            with self.subTest(change=change):
+                self.check_script(setup+change+'\ncheck_addresses "$D"',False)
+
+    def test_grouped_integrity_checks_strict_and_independent(self):
+        setup=r'''
+mkdir -p "$C/ui"
+cd "$C"
+printf alpha >unit
+printf beta >ui/app.py
+printf gamma >other
+if [[ $(uname) == Darwin ]]; then sha256sum(){ shasum -a 256 "$@"; }; fi
+sha256sum unit ui/app.py other >SHA256SUMS
+printf changed >other
+verify_files unit ui/app.py
+'''
+        self.check_script(setup)
+        for change in ('echo changed >ui/app.py','rm unit','rm unit; ln -s other unit',
+                       'head -1 SHA256SUMS >bad; mv bad SHA256SUMS',
+                       'head -1 SHA256SUMS >>SHA256SUMS',
+                       'echo "broken  unit" >>SHA256SUMS',
+                       'mv SHA256SUMS pins; ln -s pins SHA256SUMS'):
+            with self.subTest(change=change):
+                self.check_script(setup+change+'\nverify_files unit ui/app.py',False)

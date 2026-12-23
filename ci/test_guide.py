@@ -26,6 +26,12 @@ class PublicGuide(unittest.TestCase):
         self.assertLess(text.index('## Quick start'),text.index('## Catalog'))
         self.assertNotIn('1,2',text)
 
+    def test_shortcut_and_fallback(self):
+        for guide in ('README.md','docs/maintenance.md','docs/recovery.md'):
+            with self.subTest(guide=guide):
+                text=(ci.ROOT/guide).read_text(encoding='utf-8')
+                self.assertLess(text.index('unifistore'),text.index('/data/ucg-fiber/current/open'))
+
     def test_gateway_feedback_links(self):
         template = 'gateway-test.yml'
         self.assertTrue((ci.ROOT / '.github' / 'ISSUE_TEMPLATE' / template).is_file())
