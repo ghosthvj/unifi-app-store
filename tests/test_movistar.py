@@ -168,6 +168,7 @@ class Setup(unittest.TestCase):
                 self.assertIn(' serve\n',service)
                 self.assertIn('ExecStopPost=',service)
                 self.assertIn('RuntimeDirectoryPreserve=yes',service)
+                self.assertIn('PrivateTmp=yes',service.splitlines())
                 self.assertNotIn('RuntimeMaxSec',service)
                 self.assertNotIn('movistar-test',(d/'manage').read_text())
                 self.assertIn('doctor) doctor ;;',(d/'manage').read_text())
@@ -179,15 +180,14 @@ class Setup(unittest.TestCase):
 
 
     def test_voice_dhcp_script_is_executable_outside_run(self):
-        self.assertFalse(str(ms.LEASE).startswith(str(ms.RUN)+'/'))
+        self.assertEqual(ms.LEASE.parent,Path('/tmp'))
         with tempfile.TemporaryDirectory() as d, \
                 patch.object(ms,'LEASE',Path(d)/'lease'), patch.object(ms,'command'):
             path=Path(d)
             plan=ms.prepare(ms.validate(selected('voice')),STATE,path)
             program=list(ms.start_programs(plan))[0]
             self.assertEqual(program[program.index('-s')+1],str(ms.LEASE))
-            self.assertTrue(ms.LEASE.stat().st_mode & 0o100)
-            self.assertEqual(ms.LEASE.stat().st_mode & 0o077,0)
+            self.assertEqual(ms.LEASE.stat().st_mode & 0o777,0o700)
 
 
 
@@ -202,6 +202,28 @@ class Lifecycle(unittest.TestCase):
         lease=patch.object(ms,'LEASE',self.folder/'lease')
         lease.start()
         self.addCleanup(lease.stop)
+
+    def test_repair_only_cleans_the_service_journal(self):
+        # Manual recovery runs outside the unit's private /tmp namespace.
+        with tempfile.TemporaryDirectory() as shared:
+            unrelated=Path(shared)/'ucgf-movistar-lease'
+            unrelated.write_text('leave alone')
+            state=self.folder/'state.json'
+            state.write_text('{}')
+            with patch.object(ms,'LEASE',unrelated):
+                ms.down()
+            self.assertFalse(state.exists())
+            self.assertEqual(unrelated.read_text(),'leave alone')
+
+    def test_noexec_tmp_blocks_voice_before_network_changes(self):
+        with patch.object(ms.os,'access',return_value=False) as executable, \
+                patch.object(ms,'command') as cmd:
+            with self.assertRaisesRegex(ValueError,'executable private temporary storage'):
+                ms.prepare(ms.validate(selected('voice')),STATE,self.folder)
+            executable.assert_called_once_with(ms.LEASE,ms.os.X_OK)
+            ms.prepare(ms.validate(selected('tv')),STATE,self.folder)
+            self.assertEqual(executable.call_count,1)
+            cmd.assert_not_called()
 
     def test_firewall_and_routing_are_scoped(self):
         for dev,service in ms.devices(SETTINGS).items():

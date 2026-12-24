@@ -263,8 +263,12 @@ def prepare(config, state, folder):
         others = state['links'] + ([VOICE] if 'voice' in config else [])
         write(folder/'proxy.conf', proxy_config(config['tv'], proxy, others))
     if 'voice' in config:
+        # The service owns a private temporary directory. systemd removes
+        # it when the unit stops, including after a forced stop.
         plan['dhcp'] = ['udhcpc'] if 'udhcpc' in state['tools'] else ['busybox', 'udhcpc']
         write(LEASE, f'#!/bin/sh\nexec /usr/bin/python3 -IB {SCRIPT} lease "$1"\n', 0o700)
+        require(os.access(LEASE, os.X_OK),
+                'Phone DHCP requires executable private temporary storage')
     write(folder/'plan.json', json.dumps(plan, indent=2)+'\n')
     return plan
 
@@ -476,7 +480,6 @@ def locked():
 
 def down():
     """Don't discard the journal until all our network objects have been removed."""
-    LEASE.unlink(missing_ok=True)
     if not RUN.exists():
         return
     with locked():
