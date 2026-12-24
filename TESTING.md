@@ -70,7 +70,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 
 ## What GitHub tests
 
-[Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml) run on Linux ARM64 and x86-64 on pushes, pull requests, version tags, release events and manual runs. Publishing depends on the Linux tests and package checks. No hosted Mac is required.
+[Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml) run on Linux ARM64 for pushes, pull requests, tags, releases and manual runs. Python 3.9 checks minimum compatibility. Python 3.12 also runs the service tests. The package and publishing jobs use ARM64.
 
 | Area | Coverage |
 | --- | --- |
@@ -80,7 +80,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 | Install another app | All six installation orders in the ARM64 lab, saved data, update preferences, duplicate choices, conflicting files and recovery after a failed switch or interrupted installation. Filesystem tests simulate systemd and gateway connectivity. |
 | DHCP DNS check | Read-only access, tagged IPv4 pools, manual and mixed DNS, missing or external DHCP, non-default gateway IPs, single-device mode, SSH and repeat checks. |
 | Independent apps | Per-app menus and service files, DNS preferences on startup, route changes, resume and rollback, plus cancellation and upgrade checks for legacy redirects. |
-| Linux ARM64 and x86-64 | Verified app binaries on loopback in disposable network and process namespaces, both separately and together. DNS blocking, a positive UDP/TCP response and an unauthenticated Tailscale node. |
+| Linux ARM64 | Verified app binaries on loopback in disposable network and process namespaces, both separately and together. DNS blocking, a positive UDP/TCP response and an unauthenticated Tailscale node. |
 | Dashboard | Real HTTPS helper with authorized and excluded clients on three isolated networks. Tests cover reordered sockets, missing listeners, permission failures and a launcher that exits early. |
 | Extensibility | Sample service, stable app numbers, isolated settings and removal, restricted permissions, saved configuration, restart and invalid data. |
 | Distribution | Quick start commands, incomplete downloads, links, screenshots, release metadata, ZIP contents, permissions, checksum and published assets. |

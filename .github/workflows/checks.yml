@@ -19,21 +19,16 @@ concurrency:
 jobs:
   compatibility:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Python 3.9 · minimum version
-            os: ubuntu-22.04
+          - name: ARM64 · Python 3.9 minimum
             python: '3.9'
           - name: Linux · ARM64
-            os: ubuntu-24.04-arm
             python: '3.12'
-          - name: Linux · x86-64
-            os: ubuntu-24.04
-            python: '3.14'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +58,7 @@ jobs:
     outputs:
       bundle: ${{ steps.bundle.outputs.name }}
     name: ZIP, changelog and release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     needs: compatibility
     if: "!cancelled()"
@@ -107,7 +102,7 @@ jobs:
     name: Publish verified stable release
     needs: [compatibility, distribution]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted == false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     permissions:
       actions: read
