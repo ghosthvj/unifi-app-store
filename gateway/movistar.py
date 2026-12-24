@@ -24,6 +24,8 @@ from contextlib import contextmanager
 ROOT = Path('/data/ucg-fiber')
 CONFIG = ROOT / 'apps/movistar.json'
 RUN = Path('/run/ucgf-movistar')
+# /run is mounted noexec on UniFi OS, so udhcpc cannot run a script there.
+LEASE = Path('/tmp/ucgf-movistar-lease')
 UNIT = 'ucgf-app-movistar.service'
 SCRIPT = ROOT / 'current/local/movistar.py'
 TV = 'wan-mstv'
@@ -262,7 +264,7 @@ def prepare(config, state, folder):
         write(folder/'proxy.conf', proxy_config(config['tv'], proxy, others))
     if 'voice' in config:
         plan['dhcp'] = ['udhcpc'] if 'udhcpc' in state['tools'] else ['busybox', 'udhcpc']
-        write(folder/'lease', f'#!/bin/sh\nexec /usr/bin/python3 -IB {SCRIPT} lease "$1"\n', 0o700)
+        write(LEASE, f'#!/bin/sh\nexec /usr/bin/python3 -IB {SCRIPT} lease "$1"\n', 0o700)
     write(folder/'plan.json', json.dumps(plan, indent=2)+'\n')
     return plan
 
@@ -474,6 +476,7 @@ def locked():
 
 def down():
     """Don't discard the journal until all our network objects have been removed."""
+    LEASE.unlink(missing_ok=True)
     if not RUN.exists():
         return
     with locked():
@@ -537,7 +540,7 @@ def start_programs(plan):
         args = ['improxy', '-c'] if plan['proxy'] == 'improxy' else ['igmpproxy', '-n']
         yield args+[str(RUN/'proxy.conf')]
     if 'dhcp' in plan:
-        yield plan['dhcp']+['-f', '-R', '-i', VOICE, '-s', str(RUN/'lease'), '-O', 'staticroutes']
+        yield plan['dhcp']+['-f', '-R', '-i', VOICE, '-s', str(LEASE), '-O', 'staticroutes']
 
 
 def external_rules(lines):
