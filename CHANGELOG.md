@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.2](https://github.com/jcastro/unifi-app-store/releases/tag/v1.7.2) · 2026-12-24
+
+**Movistar phone setup on UniFi OS and fewer writes during updates**
+
+- **Movistar Triple VLAN 0.2.2** runs its phone DHCP handler in the service's private temporary directory. This fixes `No valid phone lease` on gateways that block execution under `/run`. Thanks to [Heriberto (@ghosthvj)](https://github.com/ghosthvj) for [reporting the failure](https://github.com/jcastro/unifi-app-store/issues/5) and [contributing the fix](https://github.com/jcastro/unifi-app-store/pull/6). TV and phone remain [experimental](https://github.com/jcastro/unifi-app-store/blob/v1.7.2/docs/movistar.md).
+- **Updates** reuse identical executables when the filesystem allows it and verify the full package before stopping services. Dashboard changes restart only AdGuard. Text consoles now show every eligible network.
+- **AdGuard Home** checks fragmented DNS replies correctly and skips redundant work between list updates. **Tailscale** checks the actual settings after a failed change and attempts to restore the previous settings if needed.
+- **StopLiga 0.1.2** retries checks interrupted by an update and processes repeated provider names more efficiently.
+- **How to update.** With Movistar or StopLiga installed, rerun the [installer](https://github.com/jcastro/unifi-app-store/blob/v1.7.2/README.md#quick-start) and choose **Updates → Update and keep selected apps and data**. Updated services may briefly restart. During an AdGuard restart, UniFi can resolve DNS without filtering.
+
 ## [1.7.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.7.1) · 2026-12-24
 
 **Keep unaffected apps running during manager updates**
