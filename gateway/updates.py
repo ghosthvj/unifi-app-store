@@ -20,7 +20,7 @@ D=Path('/data/ucg-fiber')
 C=D/'current'
 RETIRED_FILES={'tsdns.py','tsdns.service'}
 sys.path.insert(0,str(Path(__file__).resolve().parent/'ui'))
-from compat import PLATFORMS,check_binary,REGISTRY,sha256_file as sha
+from compat import PLATFORMS,check_binary,REGISTRY,APP_TEMPLATES,sha256_file as sha
 AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
@@ -241,6 +241,30 @@ def extend(installed, incoming, target):
     return combined
 
 
+def vendor_scope(installed, target):
+    """Allow a narrow restart only for a verified, binary-only vendor upgrade."""
+    before, after = verified_entries(installed), verified_entries(target)
+    require(before.keys() == after.keys() and {'components', 'updates.py'} <= before.keys(),
+            'Unexpected files in app update')
+    previous = (installed/'versions').read_text()
+    actual = (target/'versions').read_text()
+    old, new = versions(previous), versions(actual)
+    require(old.keys() == new.keys(), 'Unexpected app selection')
+    members = REGISTRY.members((installed/'components').read_text().strip())
+    changed = [key for key in old if old[key] != new[key]]
+    require(changed and all(key in NAMES and key in members for key in changed),
+            'Expected an update for installed vendor apps only')
+    allowed = {'versions'}
+    for key in changed:
+        require(available(old[key], new[key]), 'Expected a newer stable app version')
+        require(set(NAMES[key]) <= before.keys(), 'Incomplete vendor update')
+        allowed.update(NAMES[key])
+        previous = previous.replace(KEYS[key]+old[key], KEYS[key]+new[key])
+    require(actual == previous and all(before[name] == after[name] for name in before.keys()-allowed),
+            'App update would replace unrelated files')
+    return REGISTRY.encode(changed)
+
+
 def menu_only(installed,target):
     """Only update administration files live. A daemon, unit or network change needs a restart."""
     prior=verified_entries(installed)
@@ -255,7 +279,7 @@ def menu_only(installed,target):
     a,b=(re.match(prefix,v) for v in (before,after))
     if not a or not b:return False
     previous,candidate=version(a[1]),version(b[1])
-    if previous[:2] not in ((1,4),(1,5)) or candidate[:2]!=previous[:2] or candidate<previous:return False
+    if previous[:2] not in ((1,4),(1,5),(1,6)) or candidate[:2]!=previous[:2] or candidate<previous:return False
     if old!=new or new & RETIRED_FILES:return False
     management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
                 'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
@@ -467,6 +491,12 @@ def stage_manager(current,archive,number,target):
                 'version='+number in read('install.sh').decode().splitlines(),'Manager version mismatch')
         # The candidate manager checks the actual gateway before deployment.
         read('compat.py')
+        # A previous installation may predate the embedded setup templates.
+        for group in APP_TEMPLATES.values():
+            for template in group:
+                member='gateway/'+template
+                if member in pins and 'ui/'+member not in files:
+                    files.append('ui/'+member)
         for name in files:
             dest=target/name
             dest.parent.mkdir(parents=True,exist_ok=True)
@@ -485,7 +515,8 @@ def stage_manager(current,archive,number,target):
             else:
                 body=read('gateway/'+('open' if name=='abrir' else name))
             dest.write_bytes(body)
-            dest.chmod(stat.S_IMODE((current/name).stat().st_mode))
+            mode=stat.S_IMODE((current/name).stat().st_mode) if (current/name).exists() else 0o600
+            dest.chmod(mode)
     refresh_manifest(target,files)
     inventory(target)
 
@@ -538,13 +569,17 @@ def manager(action,expected=None):
 
 
 def next_delay():
-    delays=[remaining(time.time(),last(name)) for flag,name in
-            [('autoupdate','last-update.json'),('manager-auto',MANAGER_LOG)] if (D/flag).is_file()]
+    flags=[('autoupdate','last-update.json')]
+    components=D/'current/components'
+    if not components.is_file() or 'movistar' not in components.read_text().strip().split('+'):
+        flags.append(('manager-auto',MANAGER_LOG))
+    delays=[remaining(time.time(),last(name)) for flag,name in flags if (D/flag).is_file()]
     return min([900,*delays]) or 60
 
 
-def check(action):
+def check(action, selected=None):
     require(action in ('check','apply','daily'),'Unknown action')
+    require(selected is None or (selected in NAMES and action != 'daily'), 'Unknown update target')
     if action=='daily' and (not (D/'autoupdate').is_file() or not due(time.time(),last())):return
     require((D/'enabled').is_file() and not (D/'pending').exists() and not (D/'site-dns').exists(),
             'Pending operation or unmigrated local integration')
@@ -555,24 +590,40 @@ def check(action):
     installed=versions((here/'versions').read_text())
     require(arch in PLATFORMS,'Unsupported architecture')
     inventory(here)
+    if selected:
+        require(selected in installed and selected in REGISTRY.members((here/'components').read_text().strip()),
+                'App is not installed')
+        installed={selected:installed[selected]}
     changes=[]
+    errors=[]
     for app,prev in installed.items():
         if app.startswith('local:'):
             print(f'{app[6:]} · {prev} · updated with the manager',flush=True)
             continue
-        art=metadata(app,arch)
-        update=available(prev,art.release)
+        try:
+            art=metadata(app,arch)
+            update=available(prev,art.release)
+        except (ValueError,TypeError,KeyError,OSError,sp.SubprocessError,AttributeError,IndexError):
+            if selected:raise
+            errors.append(app)
+            print(f'{app} · could not check this release', flush=True)
+            continue
         print(f'{app} · local {prev} · stable {art.release} · '+('update available' if update else 'up to date'),flush=True)
         if update:changes.append(art)
-    if action=='check':return
+    if action=='check':
+        require(not errors,'Check updates for '+', '.join(errors))
+        return
     if changes:
         require(shutil.disk_usage(D).free>560*1024**2,'Not enough space for a recovery copy')
         with tempfile.TemporaryDirectory(prefix='.ucgf-update.',dir=D.parent) as tmp:
             stage(here,changes,arch,Path(tmp))
             require(os.readlink(C)==old,'The installation changed during download')
             if action=='daily':require((D/'autoupdate').is_file(),'Daily updates disabled')
-            sp.run(['./manage','update',old],cwd=tmp,check=True)
-    record(True,','.join(f'{x.app} {x.release}' for x in changes) or 'up to date')
+            scope=REGISTRY.encode([item.app for item in changes])
+            sp.run(['./manage','update',old,'',scope],cwd=tmp,check=True)
+    require(not errors,'Check updates for '+', '.join(errors))
+    if not selected:
+        record(True,','.join(f'{x.app} {x.release}' for x in changes) or 'up to date')
 
 if __name__=='__main__':
     os.umask(0o077)
@@ -580,6 +631,8 @@ if __name__=='__main__':
         if sys.argv[1]=='retain':retain_newer(C,Path.cwd())
         elif sys.argv[1]=='without':without_app(C,sys.argv[2],Path(sys.argv[3]))
         elif sys.argv[1]=='extend':extend(C,Path.cwd(),Path(sys.argv[2]))
+        elif sys.argv[1]=='vendor-scope':
+            print(vendor_scope(C,Path.cwd()))
         elif sys.argv[1]=='menu-only':
             print('yes' if menu_only(C,Path.cwd()) else 'no')
         elif sys.argv[1]=='delay':
@@ -596,10 +649,10 @@ if __name__=='__main__':
             if entry:
                 print('Last check ·',time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(entry['time'])),
                       '·',entry.get('summary','no details'))
-        else:check(sys.argv[1])
+        else:check(*sys.argv[1:])
     except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,sp.SubprocessError,tarfile.TarError,zipfile.BadZipFile) as err:
         if sys.argv[1]=='manager-daily' and D.is_dir():record(False,'check manager update',MANAGER_LOG)
-        if sys.argv[1] in ('apply','daily') and D.is_dir():record(False,'check update')
+        if len(sys.argv)==2 and sys.argv[1] in ('apply','daily') and D.is_dir():record(False,'check update')
         if isinstance(err,ValueError) and not isinstance(err,json.JSONDecodeError):
             sys.exit('Update stopped · '+str(err))
         sys.exit('Update stopped. Check connectivity, free space and service status.')

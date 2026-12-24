@@ -47,7 +47,8 @@ def select_admin(facts):
 
 def local_host(facts):
     if facts.existing and (D/'address').is_file():
-        return str(ucg.lan((D/'address').read_text().strip()).ip)
+        try:return str(ucg.lan((D/'address').read_text().strip()).ip)
+        except (ValueError,OSError):pass  # A broken dashboard address must not lock out other apps.
     for k in facts.addresses:
         if len(facts.addresses[k])==1 and facts.zones.get(facts.addresses[k][0])=='UBIOS_LAN_LOCAL_USER':
             return str(ucg.lan(k).ip)
@@ -217,7 +218,7 @@ def maintenance(run,facts,host,installed):
 
 
 @ucg.interactive(brief=True)
-def wizard(installed=False,add=False,new=None):
+def wizard(installed=False,add=False,new=None,*,restart_files=None):
     exists=D.exists() or D.is_symlink()
     if (installed or add) and not exists:raise ValueError('Saved installation missing.')
     if new is not None and (exists or new not in w.REGISTRY.keys):
@@ -233,6 +234,8 @@ def wizard(installed=False,add=False,new=None):
     def run(*args):
         if args==('status',):return w.wizard_status([])
         if args==('panel-info',):return panel_details()
+        if args[0]=='purge' and restart_files is not None:
+            restart_files.update(verified_menu_files())
         return ucg.main(['--host',host,'--apps',apps,*args],connection=[])
     adding=facts.existing
     if adding:
@@ -246,22 +249,24 @@ def wizard(installed=False,add=False,new=None):
             if apps is None:return
         else:
             apps=w.addition_key('add:'+add,facts)
-        if installed:
-            w.note('Downloading the matching installer from GitHub. You will review the app before installation.')
-            return sp.run(['bash',str(D/'current/ui/install.sh'),'--add',apps],check=True)
-        w.note('Keeping '+w.REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
+        # Updaters through 1.5.4 copied only paths in the old inventory.
+        # Let the matching verified release supply the missing templates once.
+        if installed and not (ucg.ROOT/'gateway/movistar.py').is_file():
+            w.note('Downloading the matching setup files for this gateway upgrade.')
+            return sp.run(['bash',str(ucg.ROOT/'install.sh'),'--add',apps],check=True)
+        w.note('Existing apps keep their settings and update schedule.')
     if w.REGISTRY.has(apps,'adguard'):
         host=select_admin(facts)
     else:
         host=local_host(facts)
-    plan=w.configure(apps,facts,host)
+    plan=w.configure(apps,facts,host,ssh=[])
     if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
     if not plan.summary(updates=not adding,ssh=[]):
         print('Canceled before installation.')
         return 'again'
-    w.stage(1,'Download, verify and test in isolation')
+    w.stage(1,'Verify settings and test in isolation' if apps=='movistar' else 'Download, verify and test in isolation')
     if w.REGISTRY.has(apps,'tailscale'):
         print('The netfilter=off message is expected. UniFi manages the firewall.',flush=True)
     run('trial',*plan.local_options,*(['--repeat'] if adding else []))
@@ -273,7 +278,7 @@ def wizard(installed=False,add=False,new=None):
         run('add' if adding else 'install',*opts)
         installed_here=True
         ucg.generated_password=None
-        w.wizard_status([],preparing=True)
+        if not adding:w.wizard_status([],preparing=True)
         after=run('doctor')
         w.ensure_link(facts,after)
         w.stage(3,'Network settings')
@@ -298,6 +303,10 @@ def wizard(installed=False,add=False,new=None):
                 w.show_dhcp([],scopes)
             else:
                 w.note('Local DNS only. Client DNS is unchanged.',tone='muted')
+        elif 'movistar' in plan.steps:
+            w.next_page()
+            w.heading('Movistar Triple VLAN','STAGED')
+            plan.steps['movistar'].show()
         else:
             w.note('Installation complete on the gateway.',tone='green')
         return 'again'
@@ -314,19 +323,51 @@ def installed_paths():
     os.chdir(D)
     ucg.GATEWAY=D/'current'
 
-def detached_catalog(launcher):
-    """The local menu was deleted. Browsing and quitting still work offline."""
+def verified_menu_files():
+    """Keep the current catalog in memory only for a confirmed last-app removal."""
+    release=ucg.ROOT.parent
+    manifest=release/'SHA256SUMS'
+    if not manifest.is_file() or manifest.is_symlink():
+        raise ValueError('Missing menu checksums. Reopen the installer.')
+    pins={name:digest for digest,name in (line.split('  ',1) for line in manifest.read_text().splitlines())}
+    if 'ui/gateway/tailscale.service' in pins:
+        sources={name:'ui/'+name for name in ucg.menu_files()}
+        for name in (*ucg.CORE_FILES,'open'):
+            sources['gateway/'+name]=name
+    else:
+        # Legacy releases only carried a verified bootstrap script.
+        sources={'install.sh':'ui/install.sh'}
+    saved={}
+    for dest,name in sources.items():
+        path=release/name
+        if name not in pins or path.resolve()!=path or not path.is_file():
+            raise ValueError('Setup files changed. Reopen the installer.')
+        body=path.read_bytes()
+        if hashlib.sha256(body).hexdigest()!=pins[name]:
+            raise ValueError('Unverified setup file. Reopen the installer.')
+        saved[dest]=body
+    return saved
+
+
+def detached_catalog(files):
+    """Offer the same catalog after removing the last app."""
     os.chdir(D.parent)
     while True:
         key=w.catalog()
         if key is None:return
         if D.exists() or D.is_symlink():
             raise ValueError('Installation changed. Reopen the catalog.')
-        w.note('Downloading the matching installer from GitHub…')
         with tempfile.TemporaryDirectory() as tmp:
-            path=Path(tmp)/'install.sh'
-            path.write_bytes(launcher)
-            result=sp.run(['bash',str(path),'--new',key])
+            for name,body in files.items():
+                path=Path(tmp)/name
+                path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+                path.write_bytes(body)
+            if 'router.py' in files:
+                cmd=[sys.executable,'-EsB',str(Path(tmp)/'router.py')]
+            else:
+                w.note('Downloading the matching installer from GitHub…')
+                cmd=['bash',str(Path(tmp)/'install.sh')]
+            result=sp.run([*cmd,'--new',key])
         if not result.returncode:return
         if result.returncode<0 or D.exists() or D.is_symlink():result.check_returncode()
         w.next_page()
@@ -334,12 +375,10 @@ def detached_catalog(launcher):
 
 
 def session(installed,add,new=None):
-    # The installed UI is part of the tree deleted by purge. Keep only the
-    # verified launcher in memory, never the old installation or credentials.
-    launcher=(ucg.ROOT/'install.sh').read_bytes() if installed else None
+    restart_files={} if installed else None
     while True:
         release=(D/'current').resolve()
-        result=wizard(installed,add,new)
+        result=wizard(installed,add,new,restart_files=restart_files)
         add,new=False,None
         if not w.return_to_catalog(result):return
         if result=='purged':
@@ -347,7 +386,7 @@ def session(installed,add,new=None):
                 raise ValueError('Installation still present. Reopen the catalog to check its status.')
             w.next_page()
             w.note('All apps and the manager were removed.',tone='green')
-            if installed:return detached_catalog(launcher)
+            if installed:return detached_catalog(restart_files)
             continue
         if installed and release!=(D/'current').resolve():
             return 'reload'

@@ -10,13 +10,13 @@ If the name is taken, the gateway is read-only or you have an older version, run
 
 ## Add another app
 
-Choose an **Available** app, review its settings and select **Install**. Existing apps keep their settings. Downloads need internet access.
+Choose an **Available** app, review its settings and select **Install**. The local menu sets up one app at a time. Existing apps keep running. AdGuard Home and Tailscale downloads need internet access.
 
 ![Add an app](screenshots/add.png)
 
 ## Manage installed apps
 
-Select an **Installed** app to open its settings. Use **Back** to return to the catalog.
+Select an **Installed** app to open its settings. Use **Back** to return to the catalog. Deleting the last app also removes the manager.
 
 ![Installed apps](screenshots/menu.png)
 
@@ -27,6 +27,7 @@ Select an **Installed** app to open its settings. Use **Back** to return to the 
 | Pause filtering and keep the dashboard | **AdGuard Home → Remove DNS rules from port 53** |
 | Resume filtering | **AdGuard Home → Enable DNS for configured networks** |
 | Check routes | [Tailscale](screenshots/tailscale-menu.png) → **View status and advertised routes** |
+| Update one app | **AdGuard Home** or **Tailscale** → **Check for updates** → **Update** |
 | Update apps or change the daily schedule | **Updates → Update apps and choose frequency** |
 
 Update AdGuard blocklists in the dashboard. Use the gateway menu to update the app itself.
@@ -47,7 +48,7 @@ Keep a management device on the list. Reserve its IP and test from both allowed 
 
 ## Update the manager
 
-Open **Updates** to see the current schedule for apps and the manager. New installations check for and install stable updates every 24 hours. Upgrading, adding an app or running Repair preserves your choices.
+Open **Updates** to see the current schedule for apps and the manager. New installations default to stable updates every 24 hours. The Movistar preview pauses manager updates until removed. Upgrading, adding an app or running Repair preserves your choices.
 
 Choose **Manager updates** to change the store schedule.
 
@@ -57,7 +58,7 @@ Choose **Manager updates** to change the store schedule.
 
 To change the app schedule separately, open **Updates → Update apps and choose frequency** and select **Manual only** or **Automatic every 24 hours**.
 
-Apps keep their settings but may restart briefly. Check DNS, dashboard access, Tailscale and Site Manager afterward. Major changes require review. Rollback pauses automatic manager updates.
+Apps keep their settings but may restart briefly. Check DNS, dashboard access, Tailscale and Site Manager afterward. Major changes require review. Rolling back the manager pauses automatic manager updates. Rolling back an individual app leaves the manager schedule unchanged.
 
 ![Manager updates](screenshots/manager-updates.png)
 

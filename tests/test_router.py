@@ -211,7 +211,7 @@ class Native(unittest.TestCase):
     def test_no_implicit_update(self):
         before=facts();before.updates=True
         go=Mock()
-        with patch('builtins.input',side_effect=['4']):router.w.maintenance([],go,before,'10.24.0.1',True)
+        with patch('builtins.input',side_effect=[str(len(ucg.REGISTRY.keys)+2)]):router.w.maintenance([],go,before,'10.24.0.1',True)
         go.assert_called_once_with('status')
     def test_restart_notice_before_confirmation(self):
         for key, word in [('2', 'REPAIR'), ('3', 'UPDATE'), ('4', 'ROLLBACK')]:
@@ -261,6 +261,7 @@ class RemovalNavigation(unittest.TestCase):
         self.ui=self.state/'current/ui'
         self.ui.mkdir(parents=True)
         (self.ui/'install.sh').write_bytes(b'# verified test launcher')
+        up.refresh_manifest(self.ui.parent,['ui/install.sh'])
         (self.state/'current/open').touch()
         (self.state/'current/manage').write_text('remove-app) lock;')
         (self.state/'enabled').touch()
@@ -302,7 +303,7 @@ class RemovalNavigation(unittest.TestCase):
         self.resume.assert_not_called()
         empty=self.out.getvalue().split('All apps and the manager were removed.')[-1]
         self.assertIn('Choose one app',empty)
-        self.assertEqual(empty.count('Available'),2)
+        self.assertEqual(empty.count('Available'),len(ucg.REGISTRY.keys))
         self.assertNotIn('Installed',empty)
 
     def test_local_shortcut_survives_deleting_its_own_directory(self):
@@ -312,6 +313,42 @@ class RemovalNavigation(unittest.TestCase):
         self.assertEqual(Path.cwd(),self.base)
         self.download.assert_not_called()
         self.resume.assert_not_called()
+
+    def populate_menu(self):
+        for name in ucg.menu_files():
+            path=self.ui/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(ucg.ROOT/name,path)
+        for name in (*ucg.CORE_FILES,'open'):
+            shutil.copyfile(ucg.GATEWAY/name,self.ui.parent/name)
+        (self.ui.parent/'private-data').write_text('must stay out')
+        up.refresh_manifest(self.ui.parent,[*('ui/'+key for key in ucg.menu_files()),
+                                             *ucg.CORE_FILES,'open','private-data'])
+
+    def test_reinstall_preview_without_falling_back_to_public_release(self):
+        self.populate_menu()
+        directories=[]
+        def start(cmd):
+            self.assertFalse(self.state.exists())
+            self.assertEqual(cmd[:2],[sys.executable,'-EsB'])
+            self.assertEqual(cmd[3:],['--new','movistar'])
+            directory=Path(cmd[2]).parent
+            directories.append(directory)
+            expected=set(ucg.menu_files())|{'gateway/'+f for f in (*ucg.CORE_FILES,'open')}
+            self.assertEqual({str(f.relative_to(directory)) for f in directory.rglob('*') if f.is_file()},expected)
+            return sp.CompletedProcess(cmd,0)
+        self.download.side_effect=start
+        self.play(['1','3','1','3'],True)
+        self.assertEqual(len(directories),1)
+        self.assertFalse(directories[0].exists())
+
+    def test_changed_menu_file_stops_before_purge(self):
+        self.populate_menu()
+        (self.ui/'gateway/movistar.py').write_text('modified')
+        with self.assertRaisesRegex(ValueError,'Unverified'):
+            self.play(['1','3','1'],True)
+        self.run.assert_not_called()
+        self.assertTrue(self.state.exists())
 
     def test_saved_data_purge_allows_reselection_and_cleans_up_launcher(self):
         self.site.saved_only=True
@@ -365,7 +402,7 @@ class RemovalNavigation(unittest.TestCase):
         self.resume.return_value=True
         with patch.object(router.w,'configure',return_value=None) as configure:
             self.play(['q'],new='adguard')
-        configure.assert_called_once_with('adguard',self.site,'10.24.0.1')
+        configure.assert_called_once_with('adguard',self.site,'10.24.0.1',ssh=[])
 
 
 class ScreenOutput(unittest.TestCase):

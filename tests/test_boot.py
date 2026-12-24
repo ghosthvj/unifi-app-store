@@ -180,6 +180,24 @@ fi
         self.assertIn('automatic update service did not start',failure)
         self.assertIn('rollback',failure)
 
+    def test_update_watcher_follows_the_installation_during_single_app_changes(self):
+        self.check_script(r'''
+mkdir "$C"
+touch "$D/autoupdate"
+APPS=tailscale
+echo movistar > "$C/components"
+if updates_needed; then exit 91; fi
+APPS=movistar
+echo movistar+tailscale > "$C/components"
+updates_needed
+[[ $APPS == movistar ]]
+rm "$D/autoupdate"
+touch "$D/manager-auto"
+if updates_needed; then exit 91; fi
+echo tailscale > "$C/components"
+updates_needed
+''')
+
     def test_watch_configuration_checks_use_shell_builtins(self):
         self.check_script(r'''
 mkdir "$C"

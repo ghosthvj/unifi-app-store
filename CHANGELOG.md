@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.0) · 2026-12-24
+
+**Movistar Triple VLAN preview and independent app management**
+
+- Choose **Movistar Triple VLAN** to prepare TV, phone or both on a Movistar Spain line with working Internet on VLAN 6. Thanks to [Heriberto (@ghosthvj)](https://github.com/ghosthvj/unifi_triple_vlan) for the original project.
+- **Experimental.** Installation saves a plan. Running a network test requires separate confirmation and lasts up to five minutes. There is no permanent activation. [Read the field test guide](https://github.com/jcastro/unifi-app-store/blob/v1.6.0/docs/movistar.md) before trying this on a spare connection. Real Movistar service remains unverified.
+- Stable manager updates pause while this preview is installed. AdGuard Home and Tailscale can still update. Select either app and choose **Check for updates** to update just that app.
+- Add or remove one app while keeping the others running. Return to the catalog after removing the last app. Give the AdGuard HTTPS dashboard time to finish starting before reporting a failure.
+
+Already installed? Run `unifistore` and choose **Updates → Manager updates → Check for stable updates → Update**. The first addition after an upgrade from 1.5.4 can download the matching setup files. Triple VLAN stays off until you explicitly select and test it.
+
 ## [1.5.4](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.4) · 2026-12-23
 
 **Adaptive memory and staged filter updates for AdGuard Home**

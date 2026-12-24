@@ -24,7 +24,7 @@ import textwrap
 import ucg
 from gateway.lan import dhcp_records, probe, validate as validate_dns
 
-from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE
+from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE, BUILTINS
 import selector
 
 # Dark and light 256-colour palettes, then the terminal's own basic colours.
@@ -1124,7 +1124,95 @@ class LocalStep:
 
 
 # Network integrations have their own dialogs. Local services share the form above.
-STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep}
+def movistar_inventory(ssh):
+    if ssh is None:
+        raise ValueError('Check the gateway connection before choosing a WAN.')
+    source = (ucg.ROOT/'gateway/movistar.py').read_bytes()
+    result = sp.check_output(ucg.transport(ssh, ['python3','-IB','-','inspect']), input=source, timeout=30)
+    return json.loads(result)
+
+
+@dataclass
+class MovistarStep:
+    answers: dict
+
+    @classmethod
+    def collect(cls, apps, facts, host, registry, *, ssh, sample, previous=None):
+        from gateway import movistar as ms
+        note('Spain · Preview · Original project by Heriberto (@ghosthvj)', tone='muted')
+        note('Keep working Internet on VLAN 6. This saves a plan only.')
+        if not facts.gateway_python:
+            raise ValueError('Movistar requires Python 3.9 or later on the gateway.')
+        state = sample if sample is not None else movistar_inventory(ssh)
+        parents = state['parents']
+        if not parents or not state['defaults']:
+            note('No active Internet port with VLAN 6 detected. Check the WAN in UniFi.', tone='gold')
+            return None
+        lans = {dev:addr for dev,addr in state['lans'].items()
+                if facts.addresses.get(addr)==[dev] and 'GUEST' not in (facts.zones.get(dev) or '')}
+        if not lans:
+            note('No eligible LAN bridges. Check network settings in UniFi.',tone='gold')
+            return None
+        previous = previous or {}
+        initial = 3 if 'tv' in previous and 'voice' in previous else 2 if 'voice' in previous else 1
+        mode = choice('Which services do you use?', ['TV only', 'Phone only', 'TV and phone', 'Back'],initial)
+        if mode == 4:return None
+        if len(parents)>1:
+            initial = parents.index(previous['parent'])+1 if previous.get('parent') in parents else len(parents)+1
+            port = choice('Which port carries Movistar Internet?', parents+['Back'],initial)
+            if port>len(parents):return None
+            parent = parents[port-1]
+        else:
+            parent = parents[0]
+        values = {'parent':parent}
+        labels = [str(ip.IPv4Interface(addr).network)+'  ·  '+name for name,addr in lans.items()]
+        for key,title in [('tv','TV · VLAN 2'), ('voice','Phone · VLAN 3')]:
+            if (mode == 1 and key == 'voice') or (mode == 2 and key == 'tv'):continue
+            app_heading(apps, 'movistar', registry=registry)
+            detail('Internet port',parent+' · VLAN 6 unchanged')
+            heading(title)
+            fields = {}
+            saved = previous.get(key,{})
+            if key == 'tv':
+                note('Use the IPTV settings from your Movistar router. Never enter your Internet address.')
+                address = ask_valid('IPTV address / prefix', saved.get('address',''), lambda s:str(ms.private_host(s)))
+                fields['address'] = address
+                fields['gateway'] = ask_valid('IPTV gateway', saved.get('gateway',''), lambda s:ms.pair(address,s)[1])
+                note('Select only networks with a TV decoder.',tone='accent')
+            else:
+                note('Voice uses DHCP on VLAN 3. Keep your SIP login on the phone or adapter.')
+                note('Select only networks with a phone or adapter.',tone='accent')
+            initial = [i for i,(name,addr) in enumerate(lans.items()) if saved.get('lans',{}).get(name)==addr]
+            if not saved and len(labels)==1:initial=[0]
+            picks = selector.network_picker(labels, ink, initial=initial)
+            if picks is None:return None
+            fields['lans'] = dict(list(lans.items())[i] for i in picks)
+            values[key] = fields
+        try:
+            settings = ms.validate(values)
+            ms.check(settings, state)
+        except ValueError as exc:
+            note(str(exc)+'. No changes made.',tone='gold')
+            return None
+        return cls(settings)
+
+    def show(self):
+        detail('Original project','Heriberto (@ghosthvj) · unifi_triple_vlan')
+        detail('Internet',self.answers['parent']+' · VLAN 6 unchanged')
+        for key,title in [('tv','TV · VLAN 2'), ('voice','Phone · VLAN 3')]:
+            if key not in self.answers:continue
+            data = self.answers[key]
+            detail(title,', '.join(data['lans']))
+            if key == 'tv':
+                detail('IPTV',data['address']+' via '+data['gateway'])
+                note('Decoder DNS · 172.26.23.3. Set on the decoder only if needed.',tone='muted')
+            else:
+                detail('Voice','DHCP · SIP 10.31.255.134 UDP 5070 · telefonica.net')
+        note('Staged only. The optional five-minute test is a separate action.',tone='gold')
+        note('Public manager updates pause while this preview is installed.',tone='muted')
+
+
+STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep,'movistar':MovistarStep}
 
 
 @dataclass
@@ -1136,7 +1224,7 @@ class Setup:
 
     @property
     def local_options(self):
-        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local}
+        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local or k=='movistar'}
         return ['--app-settings',json.dumps(settings,separators=(',',':'))] if settings else []
 
     @property
@@ -1167,8 +1255,10 @@ class Setup:
         if 'tailscale' in self.steps and not preview:
             note('Install downloads, verifies and installs Tailscale.'+
                  (' Then open the private sign-in link.' if self.link_name else ''))
+        if 'movistar' in self.steps:
+            note('Manager updates pause until you remove this preview. Other apps keep their update schedule.',tone='gold')
         if updates and vendor_updates(self.apps,self.registry):
-            local=self.registry.local.keys() & set(self.registry.members(self.apps))
+            local=(self.registry.local.keys() | {'movistar'}) & set(self.registry.members(self.apps))
             target='apps' if local else 'apps and manager'
             note('Automatic updates · On for '+target+' · Stable releases every 24 hours',tone='muted')
         if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
@@ -1180,13 +1270,15 @@ class Setup:
         self.steps['tailscale'].link(run,facts)
 
 
-def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False):
+def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False,ssh=None,sample=None):
     """The router, the SSH client and the local preview share the same sequence."""
     plan=Setup(apps,registry)
     for position,key in enumerate(registry.members(apps)):
         if position or not first_heading:app_heading(apps,key,registry=registry)
         if key in registry.local:
             step=LocalStep.collect(registry.local[key],apps,facts,registry)
+        elif key=='movistar':
+            step=STEPS[key].collect(apps,facts,host,registry,ssh=ssh,sample=sample)
         else:
             step=STEPS[key].collect(apps,facts,host,registry)
         if step is None:
@@ -1198,7 +1290,7 @@ def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False):
 
 def preview_setup(three=False):
     brand('PREVIEW',preview=True)
-    registry=Registry((SAMPLE_SERVICE,)) if three else REGISTRY
+    registry=Registry((SAMPLE_SERVICE,),builtins=BUILTINS[:2]) if three else REGISTRY
     apps=catalog(registry)
     if apps is None:
         note('Preview complete. No changes were made.')
@@ -1208,9 +1300,13 @@ def preview_setup(three=False):
                    zones={'br0':'UBIOS_LAN_LOCAL_USER','br10':'UBIOS_CUSTOM1_LOCAL_USER'},
                    neighbours=('br0 10.73.0.2','br0 10.73.0.3','br10 10.73.10.7'))
     note('Sample networks and devices. Press Enter to accept the option in brackets.',tone='muted')
-    plan=configure(apps,demo,'10.73.0.1',registry=registry)
+    sample=dict(parents=['eth4'],defaults=['ppp0'],lans={names[0]:addr for addr,names in demo.addresses.items()},
+                vlans=[['eth4',6]], links=['br0','br10','eth4'], addresses={'br0':['10.73.0.1/24'],'br10':['10.73.10.1/24']},
+                tools=['improxy','iptables','iptables-save','udhcpc'], sip=True, proxy_busy=False, forwarding=True,
+                tables=[],priorities=[],conflicts=[],routes=['10.73.0.0/24','10.73.10.0/24'])
+    plan=configure(apps,demo,'10.73.0.1',registry=registry,sample=sample)
     if plan and plan.summary(preview=True):
-        note('On the gateway, downloads and checks would start now.')
+        note('The gateway would save this plan now.' if apps=='movistar' else 'On the gateway, downloads and checks would start now.')
         if plan.link_name:note('Tailscale would ask you to approve a private link.')
     note('Preview complete. No changes were made.')
 
@@ -1310,7 +1406,12 @@ def tailscale_actions(facts,can_activate):
 
 # Like STEPS, only dedicated network integrations need custom actions.
 # Local services get their own settings page directly from the registry.
-APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions}
+def movistar_actions(facts,can_activate):
+    return [('Review saved plan','movistar-info',''),('Check compatibility','movistar-check',''),
+            ('Test on a Movistar line for 5 minutes','movistar-test',''),('Change services or LANs','movistar-edit','')]
+
+
+APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions,'movistar':movistar_actions}
 
 
 def app_actions(key,facts,can_activate):
@@ -1328,6 +1429,8 @@ def app_actions(key,facts,can_activate):
     if not items:
         items.append(('Status and diagnostics','status',''))
     if not facts.custom:
+        if facts.app_update and key in ('adguard','tailscale') and not facts.legacy_filter:
+            items.append(('Check for updates','app-update',key))
         if len(installed)==1:
             items.append(('Delete '+REGISTRY.labels[key]+' and the manager','purge','DELETE'))
         elif getattr(facts,'remove_one',False):
@@ -1342,7 +1445,7 @@ def store_actions(facts,offline):
     if not facts.custom:
         if facts.updates and vendor_updates(facts.apps):
             updates.append(('Update apps and choose frequency · '+('automatic' if facts.app_auto else 'manual'),'apps',''))
-        if facts.manager_updates and not REGISTRY.local.keys() & set(REGISTRY.members(facts.apps)):
+        if facts.manager_updates and not (REGISTRY.local.keys() | {'movistar'}) & set(REGISTRY.members(facts.apps)):
             updates.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
         if not offline:
             updates.append(('Update and keep selected apps and data','update','UPDATE'))
@@ -1389,7 +1492,7 @@ def maintenance_choice(facts,offline,can_activate):
         sections={}
         groups={'dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
                 'activate':'DNS filtering','dns-off':'DNS filtering','ts-info':'Connection',
-                'ts':'Connection','remove-app':'Removal',
+                'ts':'Connection','app-update':'Updates','remove-app':'Removal',
                 'purge':'Removal','uninstall':'Removal'}
         for i,(_,action,_) in enumerate(items,1):
             group=groups.get(action)
@@ -1437,6 +1540,36 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='exit':return 'exit'
     if act=='add':return 'add:'+word
     next_page()
+    if act in ('movistar-info','movistar-check','movistar-test','movistar-edit'):
+        from gateway.movistar import validate
+        heading('Movistar Triple VLAN','PREVIEW')
+        def cmd(action):
+            return ucg.transport(ssh,[ucg.REMOTE, action])
+        if act in ('movistar-info','movistar-edit'):
+            old=validate(json.loads(sp.check_output(cmd('movistar-info'), timeout=30)))
+            if act=='movistar-info':
+                MovistarStep(old).show()
+                return
+            plan=MovistarStep.collect('movistar',facts,host,REGISTRY,ssh=ssh,sample=None,previous=old)
+            if plan is None or old==plan.answers:
+                note('No changes made.')
+                return
+            next_page()
+            heading('Review Movistar changes','STAGED')
+            plan.show()
+            if actions('Save'):
+                request=json.dumps({'previous':old,'new':plan.answers}).encode()
+                sp.run(cmd(act),input=request,check=True,timeout=45)
+                note('Plan saved. No network changes.',tone='green')
+            return
+        if act=='movistar-test':
+            note('Use only on a test Movistar connection. This temporarily adds the selected VLANs, routes and firewall rules.',tone='gold')
+            note('Keep this window open. The test stops automatically after five minutes.')
+            if not actions('Start test',safe_default=True):return
+        result=sp.run(cmd(act),timeout=450)
+        if result.returncode:
+            note('Check the last Movistar message before retrying.',tone='gold')
+        return
     if act=='dashboard':
         if ssh==[]:return run('panel-info')
         def read(name):
@@ -1478,6 +1611,16 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         if selected==1 and release:
             note('Update the manager to '+release+'?')
             if actions('Update'):ucg.execute(ssh,'manager-apply',(release,))
+        return
+    if act=='app-update':
+        if word not in ('adguard','tailscale') or word not in REGISTRY.members(facts.apps):
+            raise ValueError('Reopen the catalog and select an installed app.')
+        heading(REGISTRY.labels[word],'UPDATES')
+        if ucg.execute(ssh,'updates-check',(word,)):
+            note('Only '+REGISTRY.labels[word]+' will restart.',tone='gold')
+            if actions('Update'):
+                ucg.execute(ssh,'updates-apply',(word,))
+                ensure_link(facts,run('doctor'))
         return
     if act=='apps':
         selected=choice('Installed app updates',
@@ -1560,20 +1703,20 @@ def wizard(host,port,apps,ssh):
         if result in ('purged','removed'):return result
         apps=addition_key(result,facts)
         if not apps:return 'exit' if result=='exit' else 'again'
-        note('Keeping '+REGISTRY.label(facts.apps)+' and its settings. The update schedule stays unchanged.')
+        note('Existing apps keep their settings and update schedule.')
     elif apps is None:
         apps=catalog()
         if apps is None:return
         facts=run('doctor')
         if facts.existing:raise ValueError('Installation changed. Reopen the menu.')
-    plan=configure(apps,facts,host)
+    plan=configure(apps,facts,host,ssh=ssh)
     if plan is None:return 'again'
     opts,scopes=plan.options,plan.scopes
     run('plan',*opts)
     if not plan.summary(updates=facts.gateway_python and not adding,ssh=ssh):
         print('Canceled before installation.')
         return 'again'
-    stage(1,'Download, verify and test in isolation')
+    stage(1,'Verify settings and test in isolation' if apps=='movistar' else 'Download, verify and test in isolation')
     run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     stage(2,'Install and verify services')
     password=secrets.token_urlsafe(21) if REGISTRY.has(apps,'adguard') else None
@@ -1586,7 +1729,7 @@ def wizard(host,port,apps,ssh):
         heading('New AdGuard Home account · admin')
         detail('Password',password)
         note('Save this password now. It appears only once.',tone='gold')
-    wizard_status(ssh,preparing=True)
+    if not adding:wizard_status(ssh,preparing=True)
     ensure_link(facts,run('doctor'))
     stage(3,'Network settings')
     if REGISTRY.has(apps,'adguard'):
@@ -1596,6 +1739,7 @@ def wizard(host,port,apps,ssh):
     if REGISTRY.has(apps,'tailscale'):
         plan.link(run,facts)
         ensure_link(facts,run('doctor'))
+    if 'movistar' in plan.steps:plan.steps['movistar'].show()
     note('Installation verified.',tone='green')
     return 'again'
 
@@ -1604,7 +1748,7 @@ def main(argv=None):
     if args:
         if args in (['--demo-wizard'],['--demo-wizard','3']):
             return preview_setup(len(args)>1)
-        if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale']):
+        if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale'],['--demo-menu','movistar']):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
             demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,ts_options=True,panel_access=True,can_add=True)
@@ -1628,7 +1772,7 @@ def main(argv=None):
         if args in (['--demo'],['--demo','20']):
             return preview_catalog(len(args)>1)
         if args in (['--help'],['-h']):
-            print('Usage · setup.sh [--demo [20] | --demo-wizard [3] | --demo-panel | --demo-menu [adguard|tailscale]]')
+            print('Usage · setup.sh [--demo [20] | --demo-wizard [3] | --demo-panel | --demo-menu [adguard|tailscale|movistar]]')
             print('Use --demo-wizard to try the full setup without installing anything.')
             print('Use --demo-menu to choose a maintenance action without running it.')
             print('Use --demo-panel to try dashboard access settings with sample devices and networks.')

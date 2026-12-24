@@ -2,7 +2,7 @@
 
 Install **one app at a time** on your UniFi gateway. Already installed? [Update from the menu](#update-unifi-app-store).
 
-[1.5.4 · Stable](https://github.com/jcastro/unifi-app-store/releases/tag/v1.5.4)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
+[1.6.0 · Stable](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.0)  [![Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml/badge.svg?branch=main&event=push)](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml)
 
 ## Quick start
 
@@ -13,7 +13,7 @@ Back up UniFi and [check compatibility](COMPATIBILITY.md) first. UniFi Network m
 **2.** Paste this command and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.5.4/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.6.0/install.sh) && bash -c "$installer" )
 ```
 
 **3.** Choose an app, review its options and select **Continue → Install**.
@@ -27,14 +27,19 @@ Use **↑ ↓** to move, **Space** to toggle, **Tab** to jump to Continue and **
 | [UCG Fiber](TESTING.md#ucg-fiber-results) | 6.0.19 | 11.1.61 |
 | [UniFi Express 7 (UX7)](TESTING.md#unifi-express-7-results) | 5.2.17 | 10.6.111 |
 
-The UCG Fiber passed a reboot test. The Express 7 passed isolated tests only.
+These results cover AdGuard Home and Tailscale. The UCG Fiber passed a reboot test. The Express 7 passed isolated tests only.
 
-## Catalog · 2 apps available
+## Catalog · 3 apps available
 
 | App | Type | First test |
 | --- | --- | --- |
 | 🛡️ [AdGuard Home](https://github.com/jcastro/unifi-app-store/blob/main/docs/installation.md#adguard-home) | DNS | Block ads on one device. Type **a**, press **Enter** and choose **Test on this computer only**. |
 | 🔗 [Tailscale](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md) | VPN | Sign in for remote access. Leave network sharing and the exit node off. |
+| 📺 [Movistar Triple VLAN](docs/movistar.md) | ISP | **Experimental · Spain.** Prepare TV and phone settings. Run a separate five-minute test on a spare connection. |
+
+Install one app at a time. Select an installed app to manage its settings or remove it.
+
+[Movistar Triple VLAN](docs/movistar.md) keeps Internet on VLAN 6 and needs testing on a real Movistar line. Installing the preview pauses manager updates. AdGuard Home and Tailscale can still update independently.
 
 **AdGuard defaults** to all eligible networks. Guests can reach the login screen if UniFi allows it. Save the dashboard URL and password during setup.
 
@@ -42,7 +47,7 @@ The UCG Fiber passed a reboot test. The Express 7 passed isolated tests only.
 
 ## Update UniFi App Store
 
-New installations automatically install stable updates for apps and the manager every 24 hours. Existing installations keep their settings.
+AdGuard Home and Tailscale default to daily stable updates. The manager also updates daily unless you install the Movistar preview or choose manual updates.
 
 Reopen the menu from **Debug** or SSH on your gateway.
 

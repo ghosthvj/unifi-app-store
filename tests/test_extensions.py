@@ -22,7 +22,7 @@ from tools import build_package as pack
 import ucg
 
 DEMO = compat.SAMPLE_SERVICE
-THREE = Registry((DEMO,))
+THREE = Registry((DEMO,), builtins=compat.BUILTINS[:2])
 PROFILE = 'adguard+summary+tailscale'
 
 
@@ -60,11 +60,11 @@ class CatalogContract(unittest.TestCase):
 
     def test_twenty_apps_need_no_combination_table(self):
         extras = tuple(service(i) for i in range(18))
-        registry = Registry(extras)
+        registry = Registry(extras, builtins=compat.BUILTINS[:2])
         ids = registry.keys
         self.assertEqual(len(ids),20)
         profile = registry.encode(ids)
-        self.assertEqual(Registry(tuple(reversed(extras))).encode(ids),profile)
+        self.assertEqual(Registry(tuple(reversed(extras)), builtins=compat.BUILTINS[:2]).encode(ids),profile)
         with patch('builtins.input',side_effect=['','1']), redirect_stdout(StringIO()) as view:
             plan = wizard.configure(profile,site(profile),'10.73.0.1',registry=registry)
         self.assertEqual(tuple(plan.steps),ids)
@@ -87,7 +87,7 @@ class CatalogContract(unittest.TestCase):
     def test_dependencies_and_conflicts_can_be_corrected_in_picker(self):
         app = replace(DEMO,requires=('adguard',),conflicts=('tailscale',))
         registry = Registry((app,))
-        keys = ['3','2,1','1']
+        keys = [str(registry.keys.index('summary')+1),'2,1','1']
         with patch('builtins.input',side_effect=keys),redirect_stdout(StringIO()) as view:
             self.assertEqual(wizard.catalog(registry),'adguard')
         self.assertIn('requires AdGuard',view.getvalue())
@@ -223,6 +223,8 @@ class ServiceContract(unittest.TestCase):
                     names=tar.getnames()
                     def read(name):return tar.extractfile(name).read().decode()
                     self.assertIn('LOCAL_KEYS=(summary)',read('manage'))
+                    self.assertEqual(read('ui/apps/summary.py'),self.file.read_text())
+                    self.assertIn('ui/gateway/local.service',names)
                     self.assertEqual('init-summary.json' in names,not update)
                     if not update:
                         self.assertEqual(json.loads(read('init-summary.json')),{'interval':'60'})

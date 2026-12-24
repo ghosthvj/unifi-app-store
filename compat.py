@@ -8,6 +8,12 @@ import re
 
 TS = "1.106.6"
 AGH = "v1.0.3"
+# Passive setup files in the local menu. Only a selected app gets a live unit.
+APP_TEMPLATES = {
+    'adguard': ('adguard.service', 'dns.service', 'panel.service', 'panel.socket', 'lan.py'),
+    'tailscale': ('tailscale.service', 'ts_options.py'),
+    'movistar': ('movistar.py', 'movistar.service'),
+}
 # Reference versions for display and the 1.4 updater protocol, never a runtime gate.
 OS_VERSION = "6.0.19"
 NETWORK_VERSION = "11.1.61"
@@ -29,6 +35,7 @@ class App:
 BUILTINS = (
     App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Block ads and manage local DNS records.'),
     App('tailscale', 'Tailscale', 'VPN', TS, 'Connect to your home network remotely using Tailscale.'),
+    App('movistar', 'Movistar Triple VLAN', 'ISP', '0.1.0', 'TV and phone preview for Spain. Based on research by Heriberto (@ghosthvj).'),
 )
 BUNDLES = {'both': ('adguard', 'tailscale')}
 DEFAULT_PROFILE = 'both'
@@ -130,9 +137,9 @@ class LocalService:
 
 class Registry:
     """One linear catalog. Persist a canonical ID, display in catalog order."""
-    def __init__(self, services=()):
+    def __init__(self, services=(), *, builtins=BUILTINS):
         services = tuple(services)
-        self.cards = BUILTINS + tuple(service.card for service in services)
+        self.cards = tuple(builtins) + tuple(service.card for service in services)
         self.labels = profiles(self.cards)
         self.local = {service.card.key: service for service in services}
         self.keys = tuple(card.key for card in self.cards)
@@ -175,10 +182,14 @@ class Registry:
         return self.labels.get(profile) or ', '.join(self.labels[k] for k in self.members(profile))
 
     def settings(self, profile, answers):
-        selected = [k for k in self.members(profile) if k in self.local]
+        selected = [k for k in self.members(profile) if k in self.local or k == 'movistar']
         if not isinstance(answers, dict) or answers.keys() - set(selected):
             raise ValueError('Settings supplied for an unselected app.')
-        return {k: self.local[k].settings(answers.get(k, {})) for k in selected}
+        result = {k: self.local[k].settings(answers.get(k, {})) for k in selected if k in self.local}
+        if 'movistar' in answers:
+            from gateway.movistar import validate
+            result['movistar'] = validate(answers['movistar'])
+        return result
 
 
 # Inert example used only by --demo-wizard 3 and tests.
@@ -346,6 +357,8 @@ class Facts:
     network_version: str = ''
     compatibility: str = 'Compatible'
     app_auto: bool = False
+    remove_one: bool = False
+    app_update: bool = False
 
     @classmethod
     def parse(cls, output):
@@ -401,7 +414,8 @@ class Facts:
                    values("LEGACY_FILTER")==["1"],values("PANEL_ACCESS")==["1"], tuple(values("PANEL_CLIENT")),
                    values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"],
                    values("SAVED_ONLY")==["1"],os_version,network_version,
-                   'Verified' if verified else 'Compatible',app_auto=values("APP_AUTO")==["1"])
+                   'Verified' if verified else 'Compatible',app_auto=values("APP_AUTO")==["1"],
+                   remove_one=values("REMOVE_ONE")==["1"],app_update=values("APP_UPDATE")==["1"])
 
     def resolve(self, value, host):
         if value == "auto":

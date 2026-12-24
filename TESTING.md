@@ -36,6 +36,10 @@ On December 23, 2026, one UCG Fiber running UniFi OS 6.0.19 and Network 11.1.61 
 
 This run covered one reboot on the same firmware. A physical firmware upgrade, long-term stability and IPv6 exit traffic remain unverified. If a firmware upgrade removes every startup entry, [run Repair locally](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md#after-a-restart-or-firmware-upgrade).
 
+## Movistar Triple VLAN
+
+[Lab coverage](docs/movistar.md#lab-coverage) includes TV, phone, combined setup, cleanup and interrupted trials. Real Movistar service and gateway firmware changes still need field validation.
+
 ## Local checks
 
 Run these from a clean checkout. Use Python 3.9 or later.
@@ -59,7 +63,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 | AdGuard memory | Different RAM sizes, enabled and disabled lists, cache changes, low memory, interrupted writes and recovery. Disposable Linux runners check actual cgroup limits and process continuity using a temporary isolated service. |
 | Boot recovery | Simulated firmware and storage changes, real systemd service loss and re-creation on disposable Linux runners, isolated DNS fallback, offline starts and uninstall. These checks do not replace a real firmware upgrade. |
 | Wizard | One app per run, default and advanced choices, multi-input rejection, cancellation, terminal sizes and interrupted input. |
-| Install another app | Both orders, saved data, update preferences, duplicate choices, conflicting files and recovery after a failed switch or interrupted installation. Filesystem tests simulate systemd and gateway connectivity. |
+| Install another app | All six installation orders in the ARM64 lab, saved data, update preferences, duplicate choices, conflicting files and recovery after a failed switch or interrupted installation. Filesystem tests simulate systemd and gateway connectivity. |
 | DHCP DNS check | Read-only access, tagged IPv4 pools, manual and mixed DNS, missing or external DHCP, non-default gateway IPs, single-device mode, SSH and repeat checks. |
 | Independent apps | Per-app menus and service files, DNS preferences on startup, route changes, resume and rollback, plus cancellation and upgrade checks for legacy redirects. |
 | Linux ARM64 and x86-64 | Verified app binaries on loopback in disposable network and process namespaces, both separately and together. DNS blocking, a positive UDP/TCP response and an unauthenticated Tailscale node. |

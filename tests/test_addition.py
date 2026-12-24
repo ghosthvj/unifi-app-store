@@ -22,11 +22,12 @@ def site(app):
 
 
 class AdditionMenu(unittest.TestCase):
-    def test_only_the_missing_app_is_offered(self):
+    def test_only_missing_apps_are_offered(self):
         for old,new in [('adguard','tailscale'),('tailscale','adguard')]:
             data=site(old)
-            self.assertEqual(wizard.available_apps(data),[new])
-            self.assertEqual(wizard.choose_addition(data),new)
+            self.assertEqual(wizard.available_apps(data),[new,'movistar'])
+            with patch('builtins.input',return_value='1'),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(wizard.choose_addition(data),new)
             data.can_add=False
             self.assertFalse(wizard.available_apps(data))
             data.can_add=True
@@ -35,11 +36,12 @@ class AdditionMenu(unittest.TestCase):
             data.custom=False
             data.gateway_python=False
             self.assertFalse(wizard.available_apps(data))
-        self.assertFalse(wizard.available_apps(site('both')))
+        self.assertEqual(wizard.choose_addition(site('both')),'movistar')
+        self.assertFalse(wizard.available_apps(site('adguard+movistar+tailscale')))
         for profile in ('adguard','tailscale'):
             with patch('builtins.input',return_value='2' if profile=='adguard' else '1'),contextlib.redirect_stdout(io.StringIO()) as view:
                 wizard.main(['--demo-menu',profile])
-            self.assertIn('Option · Install '+ucg.REGISTRY.label(wizard.choose_addition(site(profile))),view.getvalue())
+            self.assertIn('Option · Install '+ucg.REGISTRY.label('tailscale' if profile=='adguard' else 'adguard'),view.getvalue())
 
     def test_existing_installation_keeps_the_first_app(self):
         for old,new in [('adguard','tailscale'),('tailscale','adguard')]:
@@ -75,14 +77,27 @@ class AdditionMenu(unittest.TestCase):
             router.wizard()
             self.assertEqual([x.args[0][4] for x in cli.call_args_list],['plan'])
 
-    def test_offline_menu_launches_the_matching_installer_only_on_request(self):
+    def test_offline_menu_can_plan_an_app_without_replacing_the_installer(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(router,'D',Path(tmp)), \
              patch.object(ucg,'execute',return_value=site('tailscale')),patch.object(ucg,'main') as cli, \
-             patch('builtins.input',return_value='1'),patch.object(router.sp,'run') as download, \
+             patch('builtins.input',side_effect=['1','1','no']),patch.object(router.sp,'run') as download, \
              contextlib.redirect_stdout(io.StringIO()):
             router.wizard(True)
-            download.assert_called_once_with(['bash',str(Path(tmp)/'current/ui/install.sh'),'--add','adguard'],check=True)
-            cli.assert_not_called()
+            download.assert_not_called()
+            self.assertEqual([x.args[0][4] for x in cli.call_args_list],['plan'])
+
+    def test_legacy_manager_downloads_matching_catalog_for_first_addition(self):
+        for old,new in (('both','movistar'),('adguard','tailscale'),('tailscale','adguard')):
+            with self.subTest(old=old,new=new),tempfile.TemporaryDirectory() as tmp:
+                ui=Path(tmp)/'current/ui'
+                (ui/'gateway').mkdir(parents=True)
+                (ui/'install.sh').write_text('fixture')
+                with patch.object(router,'D',Path(tmp)),patch.object(ucg,'ROOT',ui), \
+                     patch.object(ucg,'execute',return_value=site(old)),patch.object(ucg,'main') as cli, \
+                     patch.object(router.sp,'run') as download,contextlib.redirect_stdout(io.StringIO()):
+                    router.wizard(True,add=new)
+                    download.assert_called_once_with(['bash',str(ui/'install.sh'),'--add',new],check=True)
+                    cli.assert_not_called()
 
     def test_duplicate_or_combined_addition_refused_before_download(self):
         for selection in ('both','adguard'):
@@ -246,7 +261,7 @@ sha256sum(){ command shasum -a 256 -c SHA256SUMS >/dev/null; }
         self.assertFalse(updates.RETIRED_FILES.intersection(updates.inventory(self.current)))
         self.assertEqual(updates.versions((self.current/'versions').read_text()),
                          {'adguard':'1.2.3','tailscale':'1.110.0'})
-        self.assertEqual((self.data/'events').read_text().splitlines(),['check '+old,'start '+new,'check both'])
+        self.assertEqual((self.data/'events').read_text().splitlines(),['start '+new,'check '+new])
         self.assertFalse((self.data/'pending').exists())
         self.assertFalse((self.data/'autoupdate').exists())
         self.assertFalse((self.data/'manager-auto').exists())

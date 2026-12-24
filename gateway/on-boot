@@ -163,6 +163,7 @@ recover() {
     [[ ! -e $D/site-dns && ! -e $D/tsdns.json ]] || die 'Manual review required for custom DNS'
     if [[ -e $D/pending || -L $D/pending ]]; then
         [[ -d $D/pending && ! -L $D/pending ]] || die 'Invalid interrupted operation'
+        update_scope "$D/pending"
         check_units
         verify_release "$C"
         # Additions also contain "previous". Resolve the operation type
@@ -170,7 +171,6 @@ recover() {
         if [[ -s $D/pending/addition && ! -L $D/pending/addition && ! -e $D/pending/removal ]]; then
             undo_addition
         elif [[ -s $D/pending/removal && ! -L $D/pending/removal && ! -e $D/pending/addition ]]; then
-            if has_ag; then read_ports "$D/ports.conf"; fi
             finish_removal
         elif [[ -s $D/pending/previous && ! -L $D/pending/previous &&
                 ! -e $D/pending/removal && ! -e $D/pending/addition ]]; then
@@ -188,7 +188,7 @@ recover() {
         if [[ -f $D/panel.conf ]]; then recover_one HTTPS recover_dashboard; fi
     fi
     for key in "${EXTRAS[@]}"; do recover_one "$key" recover_local "$key"; done
-    if [[ -f $D/autoupdate || -f $D/manager-auto ]]; then recover_one updates recover_updates; fi
+    if updates_needed; then recover_one updates recover_updates; fi
     summary="Offline recovery · services checked"
     if (( ${#failed[@]} )); then summary="Check recovery · ${failed[*]}"; fi
     log "$summary"

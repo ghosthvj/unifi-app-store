@@ -24,7 +24,7 @@ class Terminal(io.StringIO):
 
 EXTRA = tuple(App('app'+str(i),'App '+str(i),'Network','1.2.3','Short description.')
               for i in range(1,19))
-MANY = BUILTINS + EXTRA
+MANY = BUILTINS[:2] + EXTRA  # fixed 20-item pagination fixture
 
 
 class Catalog(unittest.TestCase):
@@ -413,9 +413,10 @@ class Catalog(unittest.TestCase):
     def test_menu_preview_never_dispatches_even_on_destructive_option(self):
         with patch.object(w,'maintenance') as dispatch,patch.object(ucg,'execute') as execute, \
                 patch.object(w,'session') as ssh,patch.object(ucg,'main') as cli:
-            for path,label in [(['4'],'Status and diagnostics'),(['1','2'],'Change dashboard access'),
-                               (['3','1'],'Update apps and choose frequency'),(['5','3'],'Uninstall and keep data'),
-                               (['5','4'],'Delete all installed apps and their data'),(['5','5','6'],'Exit')]:
+            updates,status,advanced,quit_app = [str(len(APPLICATIONS)+n) for n in range(1,5)]
+            for path,label in [([status],'Status and diagnostics'),(['1','2'],'Change dashboard access'),
+                               ([updates,'1'],'Update apps and choose frequency'),([advanced,'3'],'Uninstall and keep data'),
+                               ([advanced,'4'],'Delete all installed apps and their data'),([advanced,'5',quit_app],'Exit')]:
                 with redirect_stdout(io.StringIO()) as view,patch('builtins.input',side_effect=path):
                     w.main(['--demo-menu'])
                     self.assertIn('No changes were made',view.getvalue())

@@ -20,7 +20,7 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
-from compat import (AGH, TS, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
+from compat import (AGH, TS, APP_TEMPLATES, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
                     choose_ports, lan, port, sha256_file, source, validate_lans)
 import panel_access
 from profile_import import load_profile, merge, enabled_ids
@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.5.4"
+VERSION = "1.6.0"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -89,9 +89,33 @@ def selected_sources(arch, apps):
     return selected
 
 
+def dashboard_helper(arch):
+    """Fetch only the pinned HTTPS helper when adding AdGuard from the local menu."""
+    name = f"ucg-{arch}"
+    bundled = ROOT / "helper" / name
+    if bundled.is_file() or (ROOT / "helper").is_dir():
+        return bundled
+    # A standalone installation has no reason to carry an AdGuard binary.
+    pin = PLATFORMS[arch].helper_digest
+    cached = CACHE / name
+    if not cached.exists():
+        url = f"https://raw.githubusercontent.com/jcastro/unifi-app-store/v{VERSION}/helper/{name}"
+        with tempfile.TemporaryDirectory(dir=CACHE) as d:
+            temp = Path(d) / name
+            sp.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+                    "-fsSL", "--max-time", "120", "--max-filesize", "16777216",
+                    "--retry", "1", "-o", str(temp), url], check=True)
+            verified(temp, pin)
+            temp.replace(cached)
+    return cached
+
+
 def fetch(arch="arm64", apps="both"):
+    sources = selected_sources(arch, apps)
+    if not sources:
+        return
     CACHE.mkdir(mode=0o700, exist_ok=True)
-    for name, (url, pin, _) in selected_sources(arch, apps).items():
+    for name, (url, pin, _) in sources.items():
         path = CACHE / name
         if not path.exists():
             with tempfile.TemporaryDirectory(dir=CACHE) as d:
@@ -307,11 +331,22 @@ def app_profile(value):
     return value
 
 
-def local_payload(apps, answers):
-    for key, values in REGISTRY.settings(apps, answers).items():
+def local_payload(apps, answers, *, update=False):
+    checked = REGISTRY.settings(apps, answers)
+    if REGISTRY.has(apps, 'movistar'):
+        if 'movistar' not in checked and not update:
+            raise ValueError('Use the Movistar wizard to choose services and networks')
+        card = next(c for c in REGISTRY.cards if c.key == 'movistar')
+        module = (ROOT/'gateway/movistar.py').read_bytes()
+        unit = (ROOT/'gateway/movistar.service').read_bytes()
+        config = json.dumps(checked.get('movistar'), sort_keys=True).encode()+b'\n'
+        yield card.key, card.version, module, unit, config
+    for key, values in checked.items():
+        if key == 'movistar':
+            continue
         service = REGISTRY.local[key]
         body = service.source(ROOT)
-        template = (GATEWAY / 'local.service').read_bytes()
+        template = (ROOT / 'gateway' / 'local.service').read_bytes()
         unit = template.replace(b'@APP@',key.encode('ascii'))
         yield key, service.card.version, body, unit, json.dumps(values,sort_keys=True).encode()+b'\n'
 
@@ -359,6 +394,22 @@ class LocalPayload:
             verified(path, digest)
 
 
+CORE_FILES = ("manage", "on-boot", "updates.py", "updates.service")
+
+
+def menu_files():
+    """Only passive setup files. Never include a live daemon, identity or user configuration."""
+    yield from ('install.sh','router.py','wizard.py','selector.py','panel_access.py','compat.py',
+                'profile_import.py','ucg.py','gateway/manage','gateway/__init__.py')
+    for templates in APP_TEMPLATES.values():
+        for name in templates:
+            yield 'gateway/'+name
+    if REGISTRY.local:
+        yield 'gateway/local.service'
+        for key in REGISTRY.local:
+            yield f'apps/{key}.py'
+
+
 def package(destination, initial=None, address=None, panel=None, lists=None, *,
             arch="arm64", ports=(1053, 13000, 13443), extra=(), origins=(), expected=(), apps="both", seed=False, settings=None, update=False, existing=None):
     """Build only from checked regular members, never unpack upstream paths."""
@@ -367,7 +418,7 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
         if len(selected) != 1 or update:
             raise ValueError("Add one new app at a time")
         REGISTRY.encode((*REGISTRY.members(existing), *selected))
-    payload = list(local_payload(apps, {} if settings is None else settings))
+    payload = list(local_payload(apps, {} if settings is None else settings, update=update))
     if 'adguard' not in selected and any([initial,address,panel,lists,extra,origins,expected]):
         raise ValueError("Package does not include AdGuard")
     fetch(arch, apps)
@@ -411,16 +462,16 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
                     found.add(name)
                 if found != set(members):
                     raise ValueError(f"Missing executables in {file}")
-        files = ["manage", "on-boot", "updates.py", "updates.service"]
+        files = list(CORE_FILES)
         versions = [f"UniFi Gateway {VERSION}", arch]
         if 'adguard' in selected:
-            files += ["adguard.service","dns.service","panel.service","panel.socket","lan.py"]
+            files.extend(APP_TEMPLATES['adguard'])
             versions.append(f"AdGuard Home {AGH}")
-            with (ROOT / "helper" / f"ucg-{arch}").open("rb") as helper:
+            with dashboard_helper(arch).open("rb") as helper:
                 add_executable("ucg-helper", helper, os.fstat(helper.fileno()).st_size,
                                PLATFORMS[arch].helper_digest)
         if 'tailscale' in selected:
-            files += ["tailscale.service","ts_options.py"]
+            files.extend(APP_TEMPLATES['tailscale'])
             versions.append(f"Tailscale {TS}")
         for key, version, body, unit, config_json in payload:
             versions.append(f"Local {key} {version}")
@@ -429,13 +480,15 @@ def package(destination, initial=None, address=None, panel=None, lists=None, *,
             if not update:
                 add(f"init-{key}.json", config_json, track=False)
         for file in files:
-            add(file, manager_source() if file=="manage" else (GATEWAY / file).read_bytes(), 0o700 if "." not in file else 0o600)
+            base = GATEWAY if file in CORE_FILES else ROOT / "gateway"
+            add(file, manager_source() if file=="manage" else (base / file).read_bytes(), 0o700 if "." not in file else 0o600)
         # Keep the original offline entry point for existing shortcuts.
         for entry in ('open', 'abrir'):
             add(entry,(GATEWAY/'open').read_bytes(),0o700)
-        for file in ('install.sh','router.py','wizard.py','selector.py','panel_access.py','compat.py','profile_import.py','ucg.py',
-                     'gateway/manage','gateway/__init__.py','gateway/lan.py'):
-            add('ui/'+file,(ROOT/file).read_bytes())
+        for file in menu_files():
+            body = (REGISTRY.local[Path(file).stem].source(ROOT) if file.startswith('apps/')
+                    else (ROOT/file).read_bytes())
+            add('ui/'+file,body)
         add("architecture", (arch + "\n").encode())
         add("components", (apps + "\n").encode())
         add("versions", (" · ".join(versions)+"\n").encode())
@@ -487,6 +540,11 @@ def ts_info(output):
 
 def execute(ssh, action, args=(), data=None, *, status_view=None):
     cmd = ["bash", "-s", "--", "doctor", *args] if action == "doctor" else [REMOTE, action, *args]
+    if action=='updates-check' and args:
+        output=sp.check_output(transport(ssh,cmd),text=True,timeout=140)
+        print(output,end='',flush=True)
+        return any(line.startswith(args[0]+' · ') and line.endswith(' · update available')
+                   for line in output.splitlines())
     if action=='manager-check':
         output=sp.check_output(transport(ssh,cmd),text=True,timeout=140)
         print(output,end='',flush=True)
@@ -585,7 +643,7 @@ sha256sum --quiet -c SHA256SUMS
 
 
 def main(argv=None, connection=None):
-    p = argparse.ArgumentParser(description="Tailscale and AdGuard Home for supported UniFi gateways with local Network")
+    p = argparse.ArgumentParser(description="UniFi App Store for supported gateways with local Network")
     p.add_argument("--host", default="192.168.1.1", help="private LAN IP of the gateway (default 192.168.1.1)")
     p.add_argument("--ssh-port", type=int, default=22, help="console SSH port")
     p.add_argument("--identity", type=Path, help="local private key for SSH")
@@ -758,7 +816,8 @@ def main(argv=None, connection=None):
             raise ValueError("Local services require Python 3.9 or later")
         if action == "plan":
             for key, version, *_ in local_payload(apps,settings):
-                report(("service",key),f"{REGISTRY.labels[key]} · {version} · no network access")
+                scope = 'staged only, network test requires confirmation' if key == 'movistar' else 'no network access'
+                report(("service",key),f"{REGISTRY.labels[key]} · {version} · {scope}")
         if not REGISTRY.has(apps, "adguard"):
             if REGISTRY.has(apps, "tailscale"):
                 report("ts-default","Tailscale · Incoming connections blocked, advertised routes ignored, Tailscale firewall off.")
@@ -789,7 +848,7 @@ def main(argv=None, connection=None):
             if panel:
                 report('panel',f"HTTPS dashboard · https://{host}:{ports[2]} · source {allow}")
             if action == "plan":
-                if facts.existing:
+                if facts.existing and REGISTRY.has(facts.apps, "adguard"):
                     print("An existing installation requires the Add or Update action.")
                 report("planned","Dry run completed without changes.")
                 return facts

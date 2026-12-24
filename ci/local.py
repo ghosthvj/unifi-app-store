@@ -23,6 +23,8 @@ def exercise(root):
     source.mkdir(mode=0o700)
     shutil.copyfile(ROOT/'examples/summary.py',source/'summary.py')
     ucg.REGISTRY = compat.Registry((sample,))
+    (root/'gateway').mkdir()
+    shutil.copyfile(ROOT/'gateway/local.service',root/'gateway/local.service')
     ucg.ROOT = root
     (key, _, code, unit, answers), = ucg.local_payload('summary',{'summary':{'interval':'60'}})
     folder = root/'current/local'

@@ -1,0 +1,278 @@
+"""Offline regression tests. Never call host networking commands or contact a gateway."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import itertools
+import json
+from pathlib import Path
+import subprocess as sp
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+
+from gateway import movistar as ms, updates
+import ucg
+import wizard as w
+
+SETTINGS = dict(parent='eth4',
+                tv=dict(address='10.64.1.2/10',gateway='10.64.0.1',lans={'br10':'10.73.10.1/24'}),
+                voice=dict(lans={'br0':'10.73.0.1/24'}))
+STATE = dict(parents=['eth4'], defaults=['ppp0'], lans={'br0':'10.73.0.1/24','br10':'10.73.10.1/24'},
+             vlans=[['eth4',6]], links=['br0','br10','eth4','lo','ppp0','eth4.6','br20'],
+             addresses={'br0':['10.73.0.1/24'],'br10':['10.73.10.1/24']}, tools=['improxy','iptables','iptables-save','udhcpc'],
+             sip=True,proxy_busy=False,forwarding=True,tables=['main'],priorities=[0,32766],conflicts=[],
+             routes=['10.73.0.0/24','10.73.10.0/24'])
+LEASE = dict(interface=ms.VOICE,ip='10.42.1.2',subnet='255.255.0.0',router='10.42.0.1')
+
+
+def selected(*keys):
+    return {k:deepcopy(v) for k,v in SETTINGS.items() if k in ('parent',*keys)}
+
+
+class Setup(unittest.TestCase):
+    def test_demo_menu(self):
+        for inputs, present, absent in [
+                (['1','10.64.1.2/10','10.64.0.1','2'],'TV · VLAN 2','SIP 10.31.'),
+                (['2','1'],'Phone · VLAN 3','IPTV gateway'),
+                (['3','bad','10.64.1.2/10','10.64.1.2','10.64.0.1','2','1'],'Try again','AdGuard settings')]:
+            with self.subTest(inputs=inputs), patch('builtins.input',side_effect=['3',*inputs,'1']), \
+                    patch.object(w,'movistar_inventory') as probe, patch.object(ucg,'fetch') as fetch, redirect_stdout(StringIO()) as out:
+                w.main(['--demo-wizard'])
+                probe.assert_not_called()
+                fetch.assert_not_called()
+                for word in ('Heriberto (@ghosthvj)','No changes were made','VLAN 6 unchanged',present):
+                    self.assertIn(word,out.getvalue())
+                self.assertNotIn(absent,out.getvalue())
+
+    def test_cancel_and_choose_second_wan(self):
+        site=ucg.Facts('arm64',{'10.73.0.1/24':['br0']},set(),False)
+        sample=dict(STATE, parents=['eth1','eth4'])
+        for answers in [['4'],['2','3'],['2','2','q'],['2','2','1']]:
+            with patch('builtins.input',side_effect=answers),redirect_stdout(StringIO()):
+                result=w.configure('movistar',site,'',sample=sample)
+                if answers[-1]=='1':
+                    self.assertEqual(json.loads(result.options[1]),{'movistar':selected('voice')})
+                else:self.assertIsNone(result)
+
+    def test_all_subsets_and_separate_settings(self):
+        registry=ucg.REGISTRY
+        self.assertEqual(registry.members('both'),('adguard','tailscale'))
+        for size in (1,2,3):
+            for ids in itertools.combinations(('adguard','tailscale','movistar'),size):
+                profile=registry.encode(ids)
+                self.assertEqual(set(registry.members(profile)),set(ids))
+                expected=set(ids)-{'movistar'}
+                plain=ucg.selected_sources('arm64',registry.encode(expected)) if expected else {}
+                self.assertEqual(ucg.selected_sources('arm64',profile),plain)
+                if 'movistar' in ids:
+                    site=ucg.Facts('arm64',{},set(),True,apps=profile)
+                    site.remove_one=True
+                    items={item[1] for item in w.app_actions('movistar',site,False)}
+                    self.assertEqual(items,{'movistar-info','movistar-test','movistar-check','movistar-edit','remove-app' if size>1 else 'purge'})
+                else:
+                    with self.assertRaises(ValueError):registry.settings(profile,{'movistar':SETTINGS})
+
+    def test_test_needs_separate_confirmation(self):
+        with patch.object(w,'maintenance_choice',return_value=('Test','movistar-test','')), \
+                patch.object(w,'actions',return_value=False) as confirm, patch.object(w.sp,'run') as execute, redirect_stdout(StringIO()):
+            w.maintenance([],None,None,'')
+            confirm.assert_called_once_with('Start test',safe_default=True)
+            execute.assert_not_called()
+
+    def test_phone_and_tv_do_not_require_each_other(self):
+        ms.check(selected('tv'),dict(STATE,sip=False,tools=['iptables','iptables-save','igmpproxy']))
+        ms.check(selected('voice'),dict(STATE,proxy_busy=True,tools=['iptables','iptables-save','busybox']))
+
+    def test_block_conflicts(self):
+        for change in (dict(parents=[]),dict(defaults=[]),dict(vlans=[['eth4',3]]),dict(vlans=[['eth4',2]]),
+                       dict(links=[ms.TV]),dict(forwarding=False),dict(lans={}),dict(conflicts=[ms.VOICE]),
+                       dict(routes=['10.31.1.0/24']),dict(routes=['10.0.0.0/8']),dict(routes=['172.26.23.3']),
+                       dict(sip=False),dict(tools=[]),dict(proxy_busy=True),dict(tables=['20603']),
+                       dict(priorities=[20602]),dict(addresses={'br0':['10.64.1.1/24']})):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                ms.check(SETTINGS,dict(STATE,**change))
+
+    def test_invalid_inputs(self):
+        for bad in [None,{},dict(parent='eth1'),dict(SETTINGS,parent='eth4; reboot'),dict(SETTINGS,tag=6),
+                    dict(SETTINGS,voice={'lans':{'eth1':'10.0.0.1/24'}}),dict(SETTINGS,voice={'lans':{}}),
+                    dict(SETTINGS,tv=dict(SETTINGS['tv'],address='8.8.8.8/8')),
+                    dict(SETTINGS,tv=dict(SETTINGS['tv'],gateway='10.64.1.2')),
+                    dict(SETTINGS,tv=dict(SETTINGS['tv'],gateway='10.128.0.1'))]:
+            with self.subTest(bad=bad),self.assertRaises(ValueError):ms.validate(bad)
+
+    def test_dhcp_does_not_import_dns_or_external_routes(self):
+        self.assertEqual(ms.lease_pair(dict(LEASE,dns='1.1.1.1',staticroutes='0.0.0.0/0 10.42.0.6 10.31.0.0/16 10.42.0.2')),
+                         ('10.42.1.2/16','10.42.0.2'))
+        for change in (dict(interface='br0'),dict(subnet=''),dict(router='192.0.2.1'),
+                       dict(router='10.42.0.1 10.42.0.2'),dict(staticroutes='10.31.1.0/24')):
+            with self.subTest(change=change),self.assertRaises(ValueError):ms.lease_pair(dict(LEASE,**change))
+
+    def test_files_are_private_and_service_specific(self):
+        for keys in [('tv',),('voice',),('tv','voice')]:
+            with self.subTest(services=keys),tempfile.TemporaryDirectory() as d,patch.object(ms,'command') as cmd:
+                path=Path(d)
+                plan=ms.prepare(ms.validate(selected(*keys)),STATE,path)
+                cmd.assert_not_called()
+                self.assertEqual(json.loads((path/'plan.json').read_text())['parent'],'eth4')
+                self.assertEqual((path/'proxy.conf').exists(),'tv' in keys)
+                self.assertEqual((path/'lease').exists(),'voice' in keys)
+                self.assertEqual(len(list(ms.start_programs(plan))),len(keys))
+                self.assertTrue(all(not p.stat().st_mode & 0o077 for p in path.iterdir()))
+                if 'tv' in keys:
+                    body=(path/'proxy.conf').read_text()
+                    self.assertIn('downstream br10',body)
+                    self.assertNotIn('downstream br0',body)
+                    self.assertNotIn('eth4',body)
+        text=ms.proxy_config(SETTINGS['tv'],'igmpproxy',STATE['links'])
+        self.assertIn('phyint eth4.6 disabled',text)
+        self.assertNotIn('quickleave',text)
+
+    def test_offline_package_and_upgrade(self):
+        with tempfile.TemporaryDirectory() as name,patch.object(ucg.sp,'run') as cmd:
+            base=Path(name).resolve()
+            for update in (False,True):
+                d=base/str(update)
+                d.mkdir()
+                ucg.package(ucg.LocalPayload(d),apps='movistar',settings={} if update else {'movistar':SETTINGS},update=update)
+                files=updates.inventory(d)
+                self.assertIn('local/movistar.service',files)
+                self.assertIn('local/movistar.py',files)
+                self.assertFalse(set(files)&{'AdGuardHome','ucg-helper','tailscale','tailscaled'})
+                self.assertEqual((d/'init-movistar.json').exists(),not update)
+                self.assertIn(' stage\n',(d/'local/movistar.service').read_text())
+                self.assertNotIn(' test\n',(d/'local/movistar.service').read_text())
+            cmd.assert_not_called()
+        with self.assertRaises(ValueError):list(ucg.local_payload('movistar',{}))
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder=Path(temp.name).resolve()
+        target=patch.object(ms,'RUN',self.folder)
+        target.start()
+        self.addCleanup(target.stop)
+
+    def test_firewall_and_routing_are_scoped(self):
+        for dev,service in ms.devices(SETTINGS).items():
+            for rule in ms.forwarding(dev,service,'owner'):
+                self.assertIn('owner',rule)
+                self.assertFalse(set(rule)&{'-F','-P','-X','OUTPUT','DNAT','REDIRECT'})
+                if 'ACCEPT' in rule and 'FORWARD' in rule:
+                    self.assertIn(dev,rule)
+                    self.assertIn('-i',rule)
+                    self.assertIn('-o',rule)
+                    self.assertIn(next(iter(service['lans'])),rule)
+                if 'MASQUERADE' in rule:
+                    self.assertIn(rule[rule.index('-d')+1],ms.RANGES[dev])
+                    self.assertEqual(rule[rule.index('-o')+1], dev)
+                if 'CT' in rule:
+                    self.assertEqual(rule[rule.index('--dport')+1],'5070')
+            for rule in ms.policies(dev,service):
+                self.assertEqual(rule[rule.index('iif')+1],next(iter(service['lans'])))
+                self.assertIn(rule[rule.index('to')+1],ms.RANGES[dev])
+                self.assertEqual(rule[-1],ms.TABLE[dev])
+                self.assertFalse(set(rule)&{'default','main','replace','flush','0.0.0.0/0'})
+
+    def test_identity_change_never_deletes_a_foreign_interface(self):
+        state={ms.TV:dict(parent='eth4',index=18,marker='original',service=SETTINGS['tv'],policies=0,firewall=0)}
+        ms.save(state)
+        current=dict(ifname=ms.TV,ifindex=18,link='eth4',linkinfo=dict(info_kind='vlan',info_data=dict(id=2)))
+        for change,alias in [({'ifindex':19},'original'),({},'foreign'),({'link':'eth9'},'original')]:
+            with patch.object(ms,'links',return_value=[dict(current,**change)]),patch.object(ms,'alias',return_value=alias), \
+                 patch.object(ms,'command') as cmd,self.assertRaises(ValueError):
+                try:ms.down()
+                finally:cmd.assert_not_called()
+        with patch.object(ms,'links',return_value=[]):
+            ms.down()
+            ms.down()
+
+    def test_renewal_identical_then_replaced_then_released(self):
+        ms.save({ms.VOICE:{}})
+        with patch.object(ms,'owner',return_value=True),patch.object(ms,'read',return_value='[]'),patch.object(ms,'command') as cmd:
+            ms.lease('bound',LEASE)
+            count=cmd.call_count
+            self.assertGreaterEqual(count,2)
+            ms.lease('renew',LEASE)
+            self.assertEqual(cmd.call_count,count)
+            ms.lease('renew',dict(LEASE,ip='10.42.1.3'))
+            self.assertEqual(json.loads((self.folder/'state.json').read_text())[ms.VOICE]['lease'][0],'10.42.1.3/16')
+            ms.lease('deconfig',LEASE)
+            self.assertNotIn('lease',json.loads((self.folder/'state.json').read_text())[ms.VOICE])
+            for call in cmd.call_args_list:
+                self.assertIn(ms.VOICE,call.args[0])
+                self.assertNotIn('default',call.args[0])
+                self.assertNotIn('replace',call.args[0])
+
+    def test_aborted_trial_rolls_back_partial_plan(self):
+        def create(dev, config, journal):
+            journal[dev] = dict(parent='eth4',service=ms.devices(config)[dev],marker='marker',policies=1,firewall=1)
+            ms.save(journal)
+            if dev == ms.VOICE:raise OSError('injected')
+        with patch.object(ms,'create',side_effect=create),patch.object(ms,'owner',return_value=True), \
+             patch.object(ms,'inventory',return_value=STATE),patch.object(ms.signal,'signal'),redirect_stdout(StringIO()), \
+             patch.object(ms,'command',return_value=Mock(returncode=0)) as command:
+            with self.assertRaisesRegex(OSError,'injected'):ms.trial(SETTINGS)
+            sequence=[call.args[0] for call in command.call_args_list]
+            self.assertEqual([cmd[-1] for cmd in sequence if cmd[:3]==['ip','link','del']],[ms.VOICE,ms.TV])
+            self.assertEqual(len([cmd for cmd in sequence if '-D' in cmd]),2)
+            self.assertEqual(len([cmd for cmd in sequence if 'rule' in cmd and 'del' in cmd]),2)
+            self.assertFalse((self.folder/'state.json').exists())
+            ms.down()
+            self.assertEqual(command.call_count,len(sequence))
+
+    def test_combined_install_and_remove_preserve_previous_release(self):
+        # Use tiny inert local fixtures for the other apps and the real preview payload.
+        both=self.folder/'original'
+        extra=self.folder/'incoming'
+        merged=self.folder/'merged'
+        restored=self.folder/'restored'
+        for d in (both,extra,merged,restored):d.mkdir()
+        ucg.package(ucg.LocalPayload(extra),apps='movistar',settings={'movistar':SETTINGS},existing='both')
+        files=updates.inventory(extra)
+        import shutil
+        for name in files:
+            if name.startswith('local/'):continue
+            (both/name).parent.mkdir(exist_ok=True,parents=True)
+            shutil.copyfile(extra/name,both/name)
+        (both/'versions').write_text('UniFi Gateway '+ucg.VERSION+' · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6\n')
+        (both/'components').write_text('both\n')
+        for f in ('AdGuardHome','ucg-helper','tailscale','tailscaled'):(both/f).write_text('unchanged '+f)
+        updates.refresh_manifest(both,sorted(str(p.relative_to(both)) for p in both.rglob('*') if p.is_file()))
+        self.assertEqual(updates.extend(both,extra,merged),'adguard+movistar+tailscale')
+        updates.without_app(merged,'movistar',restored)
+        self.assertEqual(updates.verified_entries(both),updates.verified_entries(restored))
+        self.assertFalse((restored/'local/movistar.service').exists())
+
+    def test_edit_is_scoped_and_rejects_stale_input(self):
+        path=self.folder/'settings.json'
+        path.write_text(json.dumps(SETTINGS))
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'inventory',return_value=STATE),patch.object(ms,'command') as cmd:
+            ms.stage(SETTINGS)
+            ms.edit({'previous':SETTINGS,'new':selected('voice')})
+            self.assertEqual(json.loads(path.read_text()),selected('voice'))
+            self.assertFalse((self.folder/'proxy.conf').exists())
+            with self.assertRaisesRegex(ValueError,'plan changed'):
+                ms.edit({'previous':SETTINGS,'new':selected('tv')})
+            ms.edit({'previous':selected('voice'),'new':selected('tv')})
+            self.assertFalse((self.folder/'lease').exists())
+            self.assertTrue((self.folder/'proxy.conf').exists())
+            self.assertEqual(json.loads(path.read_text()),selected('tv'))
+            cmd.assert_not_called()
+
+    def test_one_foreign_link_does_not_prevent_cleanup_of_the_other(self):
+        ms.save({dev:dict(marker='marker',service=s,policies=0,firewall=0) for dev,s in ms.devices(SETTINGS).items()})
+        with patch.object(ms,'owner',side_effect=[ValueError('foreign'),True]),patch.object(ms,'command') as cmd:
+            with self.assertRaisesRegex(ValueError,'foreign'):ms.down()
+            cmd.assert_called_once_with(['ip','link','del','dev',ms.TV])
+            self.assertEqual(list(json.loads((self.folder/'state.json').read_text())),[ms.VOICE])
+
+    def test_paused_manager_does_not_schedule_extra_wakeups(self):
+        (self.folder/'current').mkdir()
+        (self.folder/'current/components').write_text('movistar+tailscale\n')
+        (self.folder/'manager-auto').touch()
+        with patch.object(updates,'D',self.folder):
+            self.assertEqual(updates.next_delay(),900)
+            (self.folder/'autoupdate').touch()
+            self.assertEqual(updates.next_delay(),60)
