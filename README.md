@@ -20,6 +20,15 @@ Back up UniFi and [check compatibility](COMPATIBILITY.md) first. UniFi Network m
 
 Use **↑ ↓** to move, **Space** to toggle, **Tab** to jump to Continue and **Enter** to select.
 
+## Tested gateways
+
+| Gateway | UniFi OS | UniFi Network |
+| --- | --- | --- |
+| [UCG Fiber](TESTING.md#ucg-fiber-results) | 6.0.19 | 11.1.61 |
+| [UniFi Express 7 (UX7)](TESTING.md#unifi-express-7-results) | 5.2.17 | 10.6.111 |
+
+The UCG Fiber passed a reboot test. The Express 7 passed isolated tests only.
+
 ## Catalog · 2 apps available
 
 | App | Type | First test |
@@ -48,4 +57,4 @@ If the shortcut is unavailable, run `/data/ucg-fiber/current/open`.
 
 Your apps and settings stay in place. Services may restart briefly. [See the update menu](https://github.com/jcastro/unifi-app-store/blob/main/docs/maintenance.md#update-the-manager).
 
-[Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [UCG Fiber and Express 7 tests](TESTING.md#gateway-results) · [Report a result](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md)
+[Visual guide](https://github.com/jcastro/unifi-app-store/blob/main/docs/README.md) · [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md) · [Test results](TESTING.md#gateway-results) · [Report a result](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml) · [Changelog](https://github.com/jcastro/unifi-app-store/blob/main/CHANGELOG.md)
