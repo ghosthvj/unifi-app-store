@@ -36,6 +36,7 @@ PROXIES = ('improxy', 'igmpproxy')
 MARK = 'ucgf-movistar-'
 IPT = ['iptables', '-w', '3']
 NET = Path('/sys/class/net')
+PORT = re.compile(r'(?:eth|en|sfp)[A-Za-z0-9_-]{1,12}')
 
 
 def require(condition, message):
@@ -68,7 +69,7 @@ def validate(data):
             set(data) <= {'parent', 'tv', 'voice'} and len(data) >= 2,
             'Choose TV, phone or both')
     parent = data['parent']
-    require(isinstance(parent, str) and re.fullmatch(r'(?:eth|en|sfp)[A-Za-z0-9_-]{1,12}', parent)
+    require(isinstance(parent, str) and PORT.fullmatch(parent)
             and len(parent) <= 15, 'Select a physical Internet port')
     result = {'parent': parent}
     networks = {}
@@ -116,12 +117,17 @@ def routes():
 
 
 def physical(name):
-    """Real port: a NIC device or a switch port (DSA), never a bridge member."""
-    port = NET / name
-    if (port / 'master').exists():
+    """Offer only supported WAN ports, including Fiber switch ports."""
+    if not isinstance(name, str) or not PORT.fullmatch(name) or len(name) > 15:
         return False
+    port = NET / name
+    if any((port / flag).exists() for flag in ('master', 'bridge', 'bonding')):
+        return False
+    # A bridge, bond or ordinary VLAN may also have a lower_* with a device.
     return (port / 'device').exists() or any(
-        (lower / 'device').exists() for lower in port.glob('lower_*'))
+        (lower / 'device').exists() and
+        (re.fullmatch(r'lower_switch[0-9]+', lower.name) or (port / 'dsa').exists())
+        for lower in port.glob('lower_*'))
 
 
 def inventory():
@@ -131,9 +137,17 @@ def inventory():
     table = routes()
     rules = json.loads(read('ip', '-j', '-4', 'rule', 'show'))
     active = {r['ifname'] for r in rows if 'UP' in r.get('flags', ())}
-    vlans = [(r.get('link'), r['linkinfo']['info_data']['id']) for r in rows
-             if r.get('linkinfo', {}).get('info_kind') == 'vlan']
-    parents = sorted({p for p, tag in vlans if p in active and tag == 6 and physical(p)})
+    # A configured backup port can be administratively up with its cable out.
+    # Do not require LOWER_UP on platforms that omit the carrier flags.
+    uplinks = {r['ifname'] for r in rows if r['ifname'] in active
+               and 'NO-CARRIER' not in r.get('flags', ()) and r.get('operstate') != 'DOWN'
+               and not r.get('master') and r.get('linkinfo', {}).get('info_kind') not in ('bridge', 'bond')}
+    tagged = [(r['ifname'], r.get('link'), r['linkinfo']['info_data']['id']) for r in rows
+              if r.get('linkinfo', {}).get('info_kind') == 'vlan']
+    # Keep inactive VLANs for collision checks, even when they cannot carry WAN traffic.
+    vlans = [(p, tag) for _, p, tag in tagged]
+    parents = sorted({p for name, p, tag in tagged if tag == 6 and name in uplinks
+                      and p in uplinks and physical(p)})
     default = {r.get('dev') for r in table if r.get('dst') == 'default'}
     addresses = {r['ifname']: [f"{a['local']}/{a['prefixlen']}" for a in r.get('addr_info', ())
                                if a.get('scope') == 'global'] for r in addrs}

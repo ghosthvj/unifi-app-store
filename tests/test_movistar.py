@@ -397,20 +397,33 @@ class Ports(unittest.TestCase):
             (net/'eth5'/'device').mkdir(parents=True)
             (net/'eth6'/'device').mkdir(parents=True)
             (net/'eth6'/'master').mkdir(parents=True)
-            (net/'br0').mkdir(parents=True)
+            (net/'br0'/'lower_eth5'/'device').mkdir(parents=True)
+            (net/'bond0'/'lower_eth5'/'device').mkdir(parents=True)
+            (net/'eth7'/'lower_eth5'/'device').mkdir(parents=True)
+            (net/'eth8'/'lower_eth5'/'device').mkdir(parents=True)
+            (net/'eth8'/'dsa').mkdir()
             with patch.object(ms, 'NET', net):
                 self.assertTrue(ms.physical('eth4'))   # UCG-Fiber switch port (DSA)
                 self.assertTrue(ms.physical('eth5'))   # direct NIC device
                 self.assertFalse(ms.physical('eth6'))  # bridge member
                 self.assertFalse(ms.physical('br0'))   # virtual bridge
+                self.assertFalse(ms.physical('bond0'))
+                self.assertFalse(ms.physical('eth7'))  # ordinary nested VLAN
+                self.assertTrue(ms.physical('eth8'))   # switch port marked by the kernel
                 self.assertFalse(ms.physical('eth9'))  # missing device
 
     def test_inventory_offers_switch_wan_and_skips_bridged_vlan(self):
         with tempfile.TemporaryDirectory() as tmp:
-            net = Path(tmp)
+            root = Path(tmp)
+            net = root/'sys/class/net'
+            flag = root/'proc/sys/net/ipv4/ip_forward'
+            flag.parent.mkdir(parents=True)
+            flag.write_text('1')
             (net/'eth4'/'lower_switch0'/'device').mkdir(parents=True)
             (net/'eth5'/'device').mkdir(parents=True)
             (net/'eth5'/'master').mkdir(parents=True)
+            (net/'br0'/'lower_eth5'/'device').mkdir(parents=True)
+            (net/'eth6'/'device').mkdir(parents=True)
 
             def dsa(name, tag):
                 return dict(ifname=name, link='switch0', flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
@@ -427,6 +440,10 @@ class Ports(unittest.TestCase):
                     vlan('eth4.6', 'eth4', 6),
                     dsa('eth5', 4091),
                     vlan('eth5.6', 'eth5', 6),
+                    vlan('br0.6', 'br0', 6),
+                    dict(ifname='eth6', flags=['UP']),
+                    dict(vlan('eth6.6', 'eth6', 6), flags=[]),
+                    dict(vlan('eth4.2', 'eth4', 2), flags=[]),
                     dict(ifname='br0', flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
                          linkinfo=dict(info_kind='bridge')),
                 ],
@@ -443,8 +460,20 @@ class Ports(unittest.TestCase):
             def fake_read(*args):
                 return json.dumps(data.get(args, ''))
 
-            with patch.object(ms, 'NET', net), patch.object(ms, 'read', side_effect=fake_read), \
+            with patch.object(ms, 'Path', side_effect=lambda p: root / p.lstrip('/')), \
+                    patch.object(ms, 'NET', net), patch.object(ms, 'read', side_effect=fake_read), \
                     patch.object(ms.shutil, 'which', return_value=None):
                 state = ms.inventory()
+                links = {r['ifname']: r for r in data[('ip', '-j', '-d', 'link', 'show')]}
+                links['eth6.6']['flags'] = ['UP']
+                self.assertEqual(ms.inventory()['parents'], ['eth4', 'eth6'])
+                for port, change in [('eth6', {'flags':['UP','NO-CARRIER']}),
+                                     ('eth6.6', {'operstate':'DOWN'}),
+                                     ('eth6', {'master':'br0'}),
+                                     ('eth6.6', {'master':'br0'})]:
+                    with self.subTest(port=port,change=change), patch.dict(links[port], change):
+                        self.assertEqual(ms.inventory()['parents'], ['eth4'])
             self.assertEqual(state['parents'], ['eth4'])
+            self.assertIn(('eth4', 2), state['vlans'])
+            self.assertTrue(state['forwarding'])
             self.assertEqual(state['lans'], {'br0': '10.73.0.1/24'})
