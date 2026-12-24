@@ -112,8 +112,9 @@ def run(base,uid,gid,stack):
         else:
             verify()
             lan.FILE.unlink()
+    # Skip only the watcher's waits. Socket deadlines and AdGuard startup use real time.
     with patch.object(lan,'available',return_value=[['br8',GW+'/24']]),patch.object(lan,'command',dispatch), \
-         patch.object(lan,'time') as clock:
+         patch.object(lan,'time',wraps=time) as clock:
         clock.sleep.side_effect=tick
         lan.main('watch')
     assert steps==[15,3,15],steps
