@@ -48,7 +48,7 @@ Keep a management device on the list. Reserve its IP and test from both allowed 
 
 ## Update the manager
 
-Open **Updates** to see the current schedule for apps and the manager. New installations default to stable updates every 24 hours. The Movistar preview pauses manager updates until removed. Upgrading, adding an app or running Repair preserves your choices.
+Open **Updates** to see the current schedule for apps and the manager. New installations default to stable updates every 24 hours. Manager updates pause while Movistar is installed. Upgrading, adding an app or running Repair preserves your choices.
 
 Choose **Manager updates** to change the store schedule.
 

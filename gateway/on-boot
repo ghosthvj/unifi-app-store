@@ -134,6 +134,13 @@ recover_local() {
     [[ -s $D/apps/$key.json && ! -L $D/apps/$key.json ]] || die 'Missing app settings'
     ensure_definition "$C/local/$key.service" "ucgf-app-$key.service"
     ensure_running "ucgf-app-$key.service"
+    if [[ $key == movistar ]] && grep -q '^{"active":' "$D/apps/movistar.json"; then
+        # A UniFi reprovision may remove one of our rules while the proxy stays up.
+        if ! python3 -IB "$C/local/movistar.py" check; then
+            systemctl restart ucgf-app-movistar.service
+            python3 -IB "$C/local/movistar.py" check
+        fi
+    fi
 }
 
 recover_updates() {

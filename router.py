@@ -266,10 +266,11 @@ def wizard(installed=False,add=False,new=None,*,restart_files=None):
     if not plan.summary(updates=not adding,ssh=[]):
         print('Canceled before installation.')
         return 'again'
-    w.stage(1,'Verify settings and test in isolation' if apps=='movistar' else 'Download, verify and test in isolation')
+    w.stage(1,'Check Movistar compatibility' if apps=='movistar' else 'Download, verify and test in isolation')
     if w.REGISTRY.has(apps,'tailscale'):
         print('The netfilter=off message is expected. UniFi manages the firewall.',flush=True)
-    run('trial',*plan.local_options,*(['--repeat'] if adding else []))
+    if apps!='movistar':
+        run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     password=secrets.token_urlsafe(21) if w.REGISTRY.has(apps,'adguard') else None
     installed_here=False
     try:
@@ -305,7 +306,7 @@ def wizard(installed=False,add=False,new=None,*,restart_files=None):
                 w.note('Local DNS only. Client DNS is unchanged.',tone='muted')
         elif 'movistar' in plan.steps:
             w.next_page()
-            w.heading('Movistar Triple VLAN','STAGED')
+            w.heading('Movistar Triple VLAN','CONFIGURED')
             plan.steps['movistar'].show()
         else:
             w.note('Installation complete on the gateway.',tone='green')

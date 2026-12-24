@@ -1,8 +1,29 @@
 # Movistar Triple VLAN · experimental
 
-Independent implementation for Movistar Spain, informed by [Heriberto (@ghosthvj)'s project](https://github.com/ghosthvj/unifi_triple_vlan). The installer does not fetch or run that project's scripts. Available in UniFi App Store 1.6.0. There is no permanent activation in this version.
+Independent implementation for Movistar Spain, informed by [Heriberto (@ghosthvj)'s project](https://github.com/ghosthvj/unifi_triple_vlan). The installer does not fetch or run that project's scripts.
 
-Start with [the installer](installation.md), then choose **Movistar Triple VLAN**. You can install it on its own. Leave Internet on VLAN 6 and keep a local way to reach the gateway.
+**Install applies the settings immediately.** The selected services start again after reboot. This feature still needs validation with a real provider, decoder and phone. Use a spare Movistar Spain line with Internet already working on VLAN 6. Back up UniFi and keep local admin access.
+
+## Set up TV or phone
+
+1. Open [the installer](installation.md) and choose **Movistar Triple VLAN**. You can install it on its own.
+2. Select **TV only**, **Phone only** or **TV and phone**. Choose the physical Internet port if prompted.
+3. Enter the TV details if needed and select the LANs for each service. Choose **Continue → Install**.
+4. Check live TV, replay, incoming and outgoing calls, audio in both directions and Internet access. **Check network setup** checks local rules and addresses only.
+
+## Change or remove settings
+
+Run `unifistore` and choose **Movistar Triple VLAN**.
+
+- **Change services or LANs → Apply** replaces the configuration. The selected services may briefly disconnect. If startup fails, the manager tries to restore the previous settings.
+- **Remove configuration** stops TV and phone, removes their VLANs, routes and firewall rules and erases saved settings. The app stays installed. Choose **Configure TV or phone** to start again.
+- **Delete Movistar Triple VLAN** removes the app and its configuration. If it is the only app, the menu also removes the manager. Other installed apps keep their settings.
+
+The app leaves the Internet VLAN, PPPoE, default route, DNS and LAN DHCP settings in place. Manager updates pause while Movistar is installed. AdGuard Home and Tailscale can still update.
+
+## Upgrade a saved 1.6.0 plan
+
+Open the [current installer](installation.md) and choose **Updates → Update and keep selected apps and data**. Then choose **Movistar Triple VLAN → Review and apply saved settings → Apply**. Old plans stay inactive until you apply them. You can also remove the saved configuration.
 
 ## Try the menu offline
 
@@ -12,28 +33,19 @@ Run `sh setup.sh --demo-wizard` from this checkout. Select **Movistar Triple VLA
 - **Phone · VLAN 3** needs the LANs with phones or adapters. The test uses DHCP for voice. Configure your credentials on the phone or adapter. The reference SIP server is `10.31.255.134`, UDP port `5070`, domain `telefonica.net`.
 - **Internet · VLAN 6** must already work in UniFi. Choose the correct physical port if several candidates appear. The app does not set up PPPoE, DNS, DHCP servers or a default route.
 
-## What Install does
+## Compatibility and recovery
 
-**Install** stores a private configuration and prepares a plan in `/run/ucgf-movistar`. The app has its own menu, works on its own and leaves no running process while staged. Reboot prepares the plan again. Manager updates pause while this preview is installed. Removing the preview restores access to the manager update menu. AdGuard Home and Tailscale keep their own settings.
+The gateway needs IPv4 forwarding, iproute2 with JSON support and iptables. TV needs improxy or igmpproxy. Phone needs udhcpc and preloaded SIP connection tracking and NAT support. Conflicting VLANs, routes, policy tables or multicast proxies block setup.
 
-**Review saved plan** shows the selected port and bridges. **Change services or LANs** lets you update them without starting a test. **Check compatibility** reads interface, routing and service state. A conflicting VLAN, route, policy table or multicast proxy stops setup. The preview needs Linux IPv4 forwarding, iproute2 with JSON support and iptables. TV needs improxy or igmpproxy. Phone needs udhcpc and preloaded SIP connection tracking and NAT support. No kernel module is reloaded.
-
-## Before a field test
-
-Use a spare Movistar connection, a UniFi backup and local management access. This is experimental. A passing preflight cannot prove that a port belongs to Movistar, that a firewall allows the traffic or that a decoder or phone will work.
-
-**Test on a Movistar line for 5 minutes** requires a separate confirmation. It creates only the selected service VLANs, temporary per-LAN policy routes and scoped firewall rules. A TV proxy and a voice DHCP client run only for their selected tests. Cleanup uses recorded rule specifications and checks interface ownership. No permanent activation is provided in this preview.
-
-Test each service alone, then both. Verify channel changes, two simultaneous decoders, replay, SIP registration and audio both ways. Check Internet, management and unrelated LANs before, during and after each run. Include lease renewal, cable loss, a UniFi reprovision, reboot and removal. Check that the default routes, existing firewall rules and other apps are unchanged. Record the gateway model, software versions and results before claiming support.
-
-If cleanup reports an error, keep the runtime record and review the service journal before retrying. Do not flush firewall tables or delete existing VLANs. No production gateway or Movistar line has been validated for this preview.
+If a service stops, the existing recovery schedule checks it again. If cleanup reports an error, keep the runtime record and review the service journal before retrying. Never flush firewall tables or delete existing VLANs. Ownership checks protect interfaces created by other tools.
 
 ## Lab coverage
 
 An isolated ARM64 Linux guest used two virtual Ethernet ports connected only to each other. The provider endpoint, LAN clients and UniFi model and version responses were simulated. The kernel, VLANs, bridges, firewall, policy routes, systemd, igmpproxy and BusyBox DHCP were real.
 
 - TV alone, phone alone and both together passed. Multicast reached the decoder network only. A SIP OPTIONS request and response crossed NAT.
-- The gateway menu staged and edited the plan. Restarting the unit did not activate a network test.
+- TV and phone stayed active through DHCP renewals beyond the old five-minute limit. Both returned after a virtual gateway reboot.
+- The gateway menu applied, cleared and reconfigured the services. After **Remove configuration**, a second reboot left both services off and the app available.
 - All six installation orders passed in an offline ARM64 Linux guest with simulated UniFi interfaces. Adding and removing an app preserved the other services and their settings.
 - AdGuard Home and Tailscale each passed an update and rollback with the other services running. The Tailscale node remained unlinked. Stable manager updates pause while this preview is installed.
 - Partial setup failures, forced termination and removal restored the original policy and firewall rules in the lab.

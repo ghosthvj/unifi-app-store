@@ -1139,8 +1139,8 @@ class MovistarStep:
     @classmethod
     def collect(cls, apps, facts, host, registry, *, ssh, sample, previous=None):
         from gateway import movistar as ms
-        note('Spain · Preview · Original project by Heriberto (@ghosthvj)', tone='muted')
-        note('Keep working Internet on VLAN 6. This saves a plan only.')
+        note('Spain · Experimental · Original project by Heriberto (@ghosthvj)', tone='muted')
+        note('Keep Internet on VLAN 6. The selected services stay on until you clear or remove them.')
         if not facts.gateway_python:
             raise ValueError('Movistar requires Python 3.9 or later on the gateway.')
         state = sample if sample is not None else movistar_inventory(ssh)
@@ -1190,7 +1190,10 @@ class MovistarStep:
             values[key] = fields
         try:
             settings = ms.validate(values)
-            ms.check(settings, state)
+            # A running configuration owns interfaces seen as conflicts. The
+            # manager repeats the full check after stopping only this app.
+            if not previous or facts.movistar_mode != 'active':
+                ms.check(settings, state)
         except ValueError as exc:
             note(str(exc)+'. No changes made.',tone='gold')
             return None
@@ -1208,8 +1211,7 @@ class MovistarStep:
                 note('Decoder DNS · 172.26.23.3. Set on the decoder only if needed.',tone='muted')
             else:
                 detail('Voice','DHCP · SIP 10.31.255.134 UDP 5070 · telefonica.net')
-        note('Staged only. The optional five-minute test is a separate action.',tone='gold')
-        note('Public manager updates pause while this preview is installed.',tone='muted')
+        note('Remove configuration to stop these services and erase their settings.',tone='muted')
 
 
 STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep,'movistar':MovistarStep}
@@ -1256,7 +1258,8 @@ class Setup:
             note('Install downloads, verifies and installs Tailscale.'+
                  (' Then open the private sign-in link.' if self.link_name else ''))
         if 'movistar' in self.steps:
-            note('Manager updates pause until you remove this preview. Other apps keep their update schedule.',tone='gold')
+            note('Install applies the selected VLANs, routes and firewall rules, including after a reboot.',tone='gold')
+            note('Manager updates pause while Movistar is installed. Other apps keep their update schedule.',tone='muted')
         if updates and vendor_updates(self.apps,self.registry):
             local=(self.registry.local.keys() | {'movistar'}) & set(self.registry.members(self.apps))
             target='apps' if local else 'apps and manager'
@@ -1306,7 +1309,7 @@ def preview_setup(three=False):
                 tables=[],priorities=[],conflicts=[],routes=['10.73.0.0/24','10.73.10.0/24'])
     plan=configure(apps,demo,'10.73.0.1',registry=registry,sample=sample)
     if plan and plan.summary(preview=True):
-        note('The gateway would save this plan now.' if apps=='movistar' else 'On the gateway, downloads and checks would start now.')
+        note('The gateway would apply these settings now.' if apps=='movistar' else 'On the gateway, downloads and checks would start now.')
         if plan.link_name:note('Tailscale would ask you to approve a private link.')
     note('Preview complete. No changes were made.')
 
@@ -1407,8 +1410,17 @@ def tailscale_actions(facts,can_activate):
 # Like STEPS, only dedicated network integrations need custom actions.
 # Local services get their own settings page directly from the registry.
 def movistar_actions(facts,can_activate):
-    return [('Review saved plan','movistar-info',''),('Check compatibility','movistar-check',''),
-            ('Test on a Movistar line for 5 minutes','movistar-test',''),('Change services or LANs','movistar-edit','')]
+    mode=facts.movistar_mode
+    if mode=='legacy':
+        return [('How to upgrade from the preview','movistar-upgrade','')]
+    if mode=='empty':
+        return [('Configure TV or phone','movistar-edit','')]
+    if mode=='invalid':
+        return [('Remove configuration','movistar-clear','')]
+    return [('View configuration','movistar-info',''),
+            ('Change services or LANs' if mode=='active' else 'Review and apply saved settings','movistar-edit',''),
+            ('Check network setup' if mode=='active' else 'Check compatibility','movistar-check',''),
+            ('Remove configuration','movistar-clear','')]
 
 
 APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions,'movistar':movistar_actions}
@@ -1489,8 +1501,14 @@ def maintenance_choice(facts,offline,can_activate):
             title=REGISTRY.label(facts.apps)
         if focus==':updates' and offline and not facts.manager_updates:
             note('Use the new installer to update the manager.',tone='muted')
+        if focus=='movistar':
+            detail('Original project','Heriberto (@ghosthvj)')
+            note({'empty':'Not configured','saved':'Saved settings are inactive until you apply them.',
+                  'invalid':'Settings could not be read. Remove configuration to start over.',
+                  'legacy':'The previous manager must be updated before applying settings.'}.get(
+                      facts.movistar_mode,'Configured · starts automatically after a reboot.'))
         sections={}
-        groups={'dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
+        groups={'movistar-clear':'Removal','dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
                 'activate':'DNS filtering','dns-off':'DNS filtering','ts-info':'Connection',
                 'ts':'Connection','app-update':'Updates','remove-app':'Removal',
                 'purge':'Removal','uninstall':'Removal'}
@@ -1540,35 +1558,48 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='exit':return 'exit'
     if act=='add':return 'add:'+word
     next_page()
-    if act in ('movistar-info','movistar-check','movistar-test','movistar-edit'):
+    if act=='movistar-upgrade':
+        note('Use the latest installer. Choose Updates → Update and keep selected apps and data.')
+        note('Your saved plan stays off until you apply it in the Movistar menu.')
+        return
+    if act in ('movistar-info','movistar-check','movistar-clear','movistar-edit'):
         from gateway.movistar import validate
-        heading('Movistar Triple VLAN','PREVIEW')
+        heading('Movistar Triple VLAN','EXPERIMENTAL')
         def cmd(action):
             return ucg.transport(ssh,[ucg.REMOTE, action])
-        if act in ('movistar-info','movistar-edit'):
-            old=validate(json.loads(sp.check_output(cmd('movistar-info'), timeout=30)))
-            if act=='movistar-info':
-                MovistarStep(old).show()
-                return
-            plan=MovistarStep.collect('movistar',facts,host,REGISTRY,ssh=ssh,sample=None,previous=old)
-            if plan is None or old==plan.answers:
-                note('No changes made.')
-                return
-            next_page()
-            heading('Review Movistar changes','STAGED')
-            plan.show()
-            if actions('Save'):
-                request=json.dumps({'previous':old,'new':plan.answers}).encode()
-                sp.run(cmd(act),input=request,check=True,timeout=45)
-                note('Plan saved. No network changes.',tone='green')
+        if act=='movistar-check':
+            if sp.run(cmd(act),timeout=60).returncode:
+                note('Check the last Movistar message before retrying.',tone='gold')
             return
-        if act=='movistar-test':
-            note('Use only on a test Movistar connection. This temporarily adds the selected VLANs, routes and firewall rules.',tone='gold')
-            note('Keep this window open. The test stops automatically after five minutes.')
-            if not actions('Start test',safe_default=True):return
-        result=sp.run(cmd(act),timeout=450)
-        if result.returncode:
-            note('Check the last Movistar message before retrying.',tone='gold')
+        saved=json.loads(sp.check_output(cmd('movistar-info'),timeout=30))
+        if act=='movistar-clear':
+            heading('Remove Movistar configuration?')
+            note('Stop TV and phone. Remove their VLANs, routes, firewall rules and saved settings.')
+            note('Movistar stays installed. Internet and other apps keep their settings.',tone='gold')
+            if actions('Remove configuration',safe_default=True):
+                request=json.dumps({'revision':saved['revision']}).encode()
+                if sp.run(cmd(act),input=request,timeout=240).returncode:
+                    note('Removal incomplete. Check Movistar status before retrying.',tone='error')
+                else:note('Configuration removed. You can set up Movistar again.',tone='green')
+            return
+        old=validate(saved['settings']) if saved['settings'] else None
+        if act=='movistar-info':
+            if old:MovistarStep(old).show()
+            else:note('No saved configuration.')
+            return
+        plan=MovistarStep.collect('movistar',facts,host,REGISTRY,ssh=ssh,sample=None,previous=old)
+        if plan is None or (saved['mode']=='active' and old==plan.answers):
+            note('No changes made.')
+            return
+        next_page()
+        heading('Review Movistar changes','APPLY')
+        plan.show()
+        note('Apply now and start automatically after reboot. Existing TV or phone sessions may disconnect.',tone='gold')
+        if actions('Apply'):
+            request=json.dumps({'revision':saved['revision'],'new':plan.answers}).encode()
+            if sp.run(cmd(act),input=request,timeout=560).returncode:
+                note('Could not apply settings. Check the last message and Movistar status.',tone='error')
+            else:note('Movistar settings applied.',tone='green')
         return
     if act=='dashboard':
         if ssh==[]:return run('panel-info')
@@ -1716,8 +1747,9 @@ def wizard(host,port,apps,ssh):
     if not plan.summary(updates=facts.gateway_python and not adding,ssh=ssh):
         print('Canceled before installation.')
         return 'again'
-    stage(1,'Verify settings and test in isolation' if apps=='movistar' else 'Download, verify and test in isolation')
-    run('trial',*plan.local_options,*(['--repeat'] if adding else []))
+    stage(1,'Check Movistar compatibility' if apps=='movistar' else 'Download, verify and test in isolation')
+    if apps!='movistar':
+        run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     stage(2,'Install and verify services')
     password=secrets.token_urlsafe(21) if REGISTRY.has(apps,'adguard') else None
     try:

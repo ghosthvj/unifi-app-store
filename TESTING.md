@@ -38,7 +38,7 @@ This run covered one reboot on the same firmware. A physical firmware upgrade, l
 
 ## Movistar Triple VLAN
 
-[Lab coverage](docs/movistar.md#lab-coverage) includes TV, phone, combined setup, cleanup and interrupted trials. Real Movistar service and gateway firmware changes still need field validation.
+[Lab coverage](docs/movistar.md#lab-coverage) includes TV, phone, combined setup, reconfiguration, removal and recovery. Real Movistar service and gateway firmware changes still need field validation.
 
 ## Local checks
 

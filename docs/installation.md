@@ -9,7 +9,7 @@ Back up UniFi first. On your local network, open **UniFi Network → Devices →
 Paste the [installer](../install.sh) command on the **gateway** and press **Enter**.
 
 ```sh
-( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.6.0/install.sh) && bash -c "$installer" )
+( installer=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 60 https://raw.githubusercontent.com/jcastro/unifi-app-store/v1.6.1/install.sh) && bash -c "$installer" )
 ```
 
 If the line ends before `"$installer" )`, press **Ctrl+C** and paste it again.
@@ -37,13 +37,13 @@ Choose **Leave unlinked** or **Link after setup**. Leave network sharing and the
 
 **Experimental · Spain.** Start with working Internet on VLAN 6. Choose TV, phone or both and select the networks with your devices. For TV, get the IPTV address, mask and gateway from your Movistar router.
 
-**Install** saves the plan. To try it on a spare line, reopen **Movistar Triple VLAN → Check compatibility**, then choose the separately confirmed [five-minute test](movistar.md#before-a-field-test). Permanent activation is unavailable.
+**Install** applies your settings now and after reboot. Use **Remove configuration** to stop the services and erase their settings, or **Delete Movistar Triple VLAN** to uninstall. [Setup and recovery](movistar.md).
 
 ## 3. Check and confirm
 
 Press **Tab** to highlight **Continue**, then **Enter**. Review the settings and choose **Install** or **Cancel**. Keep the console open until setup finishes.
 
-Stable app and manager updates default to every 24 hours. The Movistar preview pauses manager updates until removed. [Change either schedule](maintenance.md#update-the-manager) after setup.
+Stable app and manager updates default to every 24 hours. Manager updates pause while Movistar is installed. [Change either schedule](maintenance.md#update-the-manager) after setup.
 
 ![Review before installing](screenshots/review.png)
 

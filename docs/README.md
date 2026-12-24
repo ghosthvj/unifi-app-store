@@ -5,7 +5,7 @@
 | Install my first app | [Open Debug and run the installer](installation.md) |
 | Block ads | [Set up AdGuard Home](installation.md#adguard-home) · [Test DNS](installation.md#check-dns-before-changing-dhcp) |
 | Connect remotely | [Set up Tailscale](tailscale.md) |
-| Test Movistar TV or phone | [Prepare a Triple VLAN plan](movistar.md) · Experimental |
+| Set up Movistar TV or phone | [Configure or remove Triple VLAN](movistar.md) · Experimental |
 | Manage apps | [Add or remove apps](maintenance.md) · [Update](maintenance.md#update-the-manager) · [Restrict dashboard access](maintenance.md#change-dashboard-access) |
 | Fix a problem | [Recovery](recovery.md) · [What the installer changes](security.md) |
 
@@ -13,7 +13,7 @@
 
 ## Try it without a gateway
 
-Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.0). In that folder, run this with Python 3.9 or later installed.
+Extract the [release ZIP](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.1). In that folder, run this with Python 3.9 or later installed.
 
 ```sh
 sh setup.sh --demo-wizard

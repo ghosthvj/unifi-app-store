@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.1) · 2026-12-24
+
+**Movistar Triple VLAN · persistent setup and removal**
+
+- **Install** applies TV, phone or both immediately. Services start again after reboot. The five-minute trial is gone.
+- **Remove configuration** stops the services, removes their network rules and clears saved settings. The app stays installed. **Delete Movistar Triple VLAN** removes the app too.
+- Old 1.6.0 plans stay inactive until you select **Review and apply saved settings → Apply**. Use the [new installer](https://github.com/jcastro/unifi-app-store/blob/v1.6.1/docs/installation.md) and select **Updates → Update and keep selected apps and data** first.
+- **Experimental.** Tested in an isolated ARM64 Linux lab. Real Movistar TV and phone service still need validation. Keep local access and use a spare line. Manager updates pause while Movistar is installed. [Setup and removal guide](https://github.com/jcastro/unifi-app-store/blob/v1.6.1/docs/movistar.md).
+
+Thanks to [Heriberto (@ghosthvj)](https://github.com/ghosthvj/unifi_triple_vlan) for the original project.
+
 ## [1.6.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.0) · 2026-12-24
 
 **Movistar Triple VLAN preview and independent app management**

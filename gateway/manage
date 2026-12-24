@@ -241,7 +241,7 @@ preflight() {
     ram=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
     log "Available space · $((free / 1024)) MiB in /data and $((ram / 1024)) MiB RAM"
     if (( free < 240*1024 || ram < (360+64*${#EXTRAS[@]})*1024 )); then
-        if [[ ${1:-} == installed ]]; then log 'Low resources. Check Status and resource use before updating.'
+        if [[ ${1:-} == installed || ${1:-} == removal ]]; then log 'Low resources. Check Status and resource use before updating.'
         else die 'Insufficient resources'; fi
     fi
     # The catalog is read-only. Check ownership and conflicts at the point
@@ -262,6 +262,18 @@ doctor() {
     SSH_CONNECTION=${SSH_CONNECTION:-}
     if [[ $exists == 1 ]]; then preflight installed; else preflight; fi
     printf 'UCG_APPS=%s\n' "$APPS"
+    if [[ $exists == 1 && "+$APPS+" == *+movistar+* ]]; then
+        local mode=legacy
+        if grep -q '^    movistar-info|movistar-edit|movistar-check|movistar-clear)' "$C/manage"; then
+            mode=invalid
+            if [[ -s $D/apps/movistar.json && ! -L $D/apps/movistar.json ]]; then
+                if [[ $(<"$D/apps/movistar.json") == null ]]; then mode=empty
+                elif grep -q '^{"active":' "$D/apps/movistar.json"; then mode=active
+                else mode=saved; fi
+            fi
+        fi
+        printf 'UCG_MOVISTAR=%s\n' "$mode"
+    fi
     if [[ $exists == 1 && ! -e $D/enabled && ! -e $D/pending ]]; then
         printf 'UCG_SAVED_ONLY=1\n'
     fi
@@ -401,11 +413,21 @@ check() {
     echo "Check failed ($APPS)$detail. Check journalctl." >&2
     return 1
 }
+external_rules() {
+    # Exclude only the exact additional per-LAN policies recorded by this app.
+    if [[ -f /run/ucgf-movistar/state.json && -f $C/local/movistar.py ]] &&
+       grep -q '^def external_rules(' "$C/local/movistar.py"; then
+        verify_files local/movistar.py
+        ip -4 rule | python3 -IB "$C/local/movistar.py" external-rules
+    else
+        ip -4 rule
+    fi
+}
 connectivity() {
     local cloud=unknown web=unknown routes dns
     if ss -Htn state established | awk '$NF ~ /:8883$/{found=1} END{exit !found}'; then cloud=yes; fi
     if curl -q --noproxy '*' --max-time 5 --connect-timeout 3 -s -o /dev/null https://unifi.ui.com/; then web=yes; fi
-    routes=$( { ip -4 route show table all | awk '$1=="default"'; ip -4 rule; ip -6 route show default; } | sha256sum | cut -d' ' -f1)
+    routes=$( { ip -4 route show table all | awk '$1=="default"'; external_rules; ip -6 route show default; } | sha256sum | cut -d' ' -f1)
     dns=$(sha256sum /etc/resolv.conf | cut -d' ' -f1) || dns=unknown
     printf 'UCG_LINK=%s %s %s %s\n' "$cloud" "$web" "$routes" "$dns"
 }
@@ -452,7 +474,8 @@ show() {
         else log 'Manual app updates'; fi
     fi
     if [[ "+$APPS+" == *+movistar+* ]]; then
-        log "Movistar preview · staged only. Public manager updates paused."
+        log "Movistar · $(python3 -IB "$C/local/movistar.py" mode) · manager updates paused"
+        python3 -IB "$C/local/movistar.py" check || log 'Check Movistar settings and network status.'
     elif [[ -f $D/manager-auto ]]; then
         log "Manager updates every 24 hours · $(systemctl is-active "$UPD" || true)"
         python3 -IB "$C/updates.py" manager-status || true
@@ -862,6 +885,25 @@ halt_pair() {
     fi
     selected_units
     systemctl stop "${ACTIVE[@]}"
+    if [[ "+$APPS+" == *+movistar+* ]]; then verify_movistar_stopped ucgf-app-movistar.service; fi
+}
+verify_movistar_stopped() {
+    [[ $1 == ucgf-app-movistar.service ]] || return 0
+    # A previous stop may have left work in the journal. Only retry with
+    # verified code and after the unit has stopped, never over a running app.
+    if [[ -f /run/ucgf-movistar/state.json && -f $C/local/movistar.py ]]; then
+        case "$(systemctl show -p ActiveState --value "$1")" in
+            inactive|failed)
+                verify_files local/movistar.py
+                python3 -IB "$C/local/movistar.py" down ;;
+        esac
+    fi
+    [[ ! -e /run/ucgf-movistar/state.json ]] || die 'Movistar cleanup incomplete. Check the service log before removing its files.'
+    # The runtime directory is preserved so failed cleanup can be retried.
+    if [[ -d /run/ucgf-movistar && ! -L /run/ucgf-movistar ]]; then
+        rm -f -- /run/ucgf-movistar/lock
+        rmdir /run/ucgf-movistar 2>/dev/null || true
+    fi
 }
 remove_units() {
     local name
@@ -876,7 +918,10 @@ remove_units() {
             else
                 systemctl --quiet disable --now "$name"
             fi
+            verify_movistar_stopped "$name"
             rm -f "$UNITS/$name"
+        else
+            verify_movistar_stopped "$name"
         fi
     done
     if [[ $TEST = 0 ]]; then remove_recovery; rm -f "$REC_STATUS"; fi
@@ -1005,10 +1050,21 @@ restore_previous() {
     if has_ag; then [[ -f $backup/before.yaml ]] || die 'AdGuard backup missing'; fi
     failed=$(readlink "$C")
     verify_release "$D/$prev"
+    if [[ "+$APPS+" == *+movistar+* ]]; then
+        # Older releases only understand their saved plan. Reject incompatible
+        # settings before stopping any service or changing the update schedule.
+        python3 -IB "$D/$prev/local/movistar.py" --check "$D/apps/movistar.json" >/dev/null 2>&1 ||
+            die 'The previous manager does not support these Movistar settings. Current version kept.'
+    fi
     if has_ag && [[ -f $D/panel.conf && ! -f $D/$prev/ui/panel_access.py ]] && grep -q '@' "$D/panel.conf"; then
         die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
     if has_ag && [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Disable multi-network DNS first using dns-off'; fi
+    if [[ $backup == "$D" && -f $D/manager-auto && ! -f $D/previous-vendor ]]; then
+        rm -f "$D/manager-auto"
+        if [[ ! -f $D/autoupdate ]] && owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
+        log 'Automatic manager updates paused after rollback'
+    fi
     # A firmware change can also remove units during an interrupted update.
     # Reload definitions from the previous release only after stopping any
     # surviving services. An actual stop failure must still abort rollback.
@@ -1022,6 +1078,7 @@ restore_previous() {
             if [[ $unit_state != not-found ]]; then
                 systemctl stop "$unit"
             fi
+            verify_movistar_stopped "$unit"
         done
         if has_ag && [[ -f $D/scope || -f $D/lan.json ]]; then clear_rules; fi
     else
@@ -1124,7 +1181,10 @@ undo_addition() {
         if owned "$UNITS/$unit"; then
             if [[ $unit == "$WEB.service" ]]; then systemctl stop "$unit"
             else systemctl --quiet disable --now "$unit"; fi
+            verify_movistar_stopped "$unit"
             rm -f -- "$UNITS/$unit"
+        else
+            verify_movistar_stopped "$unit"
         fi
     done
     link_release "$old"
@@ -1480,7 +1540,10 @@ finish_removal() {
         if owned "$UNITS/$unit"; then
             if [[ $unit == "$WEB.service" ]]; then systemctl stop "$unit"
             else systemctl --quiet disable --now "$unit"; fi
+            verify_movistar_stopped "$unit"
             rm -f -- "$UNITS/$unit"
+        else
+            verify_movistar_stopped "$unit"
         fi
     done
     link_release "$rel"
@@ -1579,21 +1642,19 @@ case "${1:-}" in
         fi ;;
 esac
 case "${1:-}" in
-    movistar-info|movistar-edit|movistar-check|movistar-test)
+    movistar-info|movistar-edit|movistar-check|movistar-clear)
         lock
         startup_check local movistar >/dev/null
         ms=(/usr/bin/python3 -IB "$C/local/movistar.py")
         if [[ $1 == movistar-info ]]; then "${ms[@]}" info; exit; fi
-        if [[ $1 == movistar-edit ]]; then "${ms[@]}" edit; exit; fi
-        "${ms[@]}" check "$D/apps/movistar.json"
-        if [[ $1 == movistar-check ]]; then log 'Movistar preflight passed. No changes made.'; exit; fi
-        systemctl is-active --quiet ucgf-app-movistar.service || die 'Repair the staged installation first'
-        systemd-run --wait --pipe --collect --unit=ucgf-movistar-test \
-            -p "ExecStopPost=/usr/bin/python3 -IB $C/local/movistar.py down" \
-            -p BindsTo=ucgf-app-movistar.service -p After=ucgf-app-movistar.service \
-            -p NoNewPrivileges=yes -p UMask=0077 -p MemoryMax=96M -p TasksMax=16 \
-            -p RuntimeMaxSec=340s -p TimeoutStopSec=90s -p KillMode=mixed \
-            "${ms[@]}" test ;;
+        if [[ $1 == movistar-check ]]; then
+            "${ms[@]}" check
+            log 'Movistar checks passed. No changes made.'
+            exit
+        fi
+        check_unit_files ucgf-app-movistar.service
+        cmp -s "$UNITS/ucgf-app-movistar.service" "$C/local/movistar.service" || die 'Repair the Movistar service first'
+        "${ms[@]}" "${1#movistar-}" ;;
     doctor) doctor ;;
     connectivity) connectivity ;;
     lan-records) lan_records ;;
@@ -1658,7 +1719,7 @@ case "${1:-}" in
     manager-check|manager-apply|manager-preview|manager-daily|updates-check|updates-apply|updates-daily)
         if [[ $1 == manager-* && "+$APPS+" == *+movistar+* ]]; then
             if [[ $1 == manager-daily ]]; then exit 0; fi
-            die 'Manager updates are paused while the Movistar preview is installed'
+            die 'Manager updates are paused while Movistar is installed'
         fi
         platform
         marked && [[ -f $D/enabled && -f $C/updates.py ]] || die 'No compatible active installation'
@@ -1726,11 +1787,6 @@ case "${1:-}" in
     rollback) lock; preflight
         if ! marked || [[ ! -s $D/previous || ! -f $D/enabled || -e $D/pending ]]; then die 'No previous version available. Check status or use repair'; fi
         if has_ag; then check_addresses "$D"; fi
-        if [[ -f $D/manager-auto && ! -f $D/previous-vendor ]]; then
-            rm -f "$D/manager-auto"
-            if [[ ! -f $D/autoupdate ]] && owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
-            log 'Automatic manager updates paused after rollback'
-        fi
         restore_previous ;;
     uninstall|purge) lock; check_units; uninstall "$1" ;;
     login)

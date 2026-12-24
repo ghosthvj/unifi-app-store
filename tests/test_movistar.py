@@ -68,16 +68,40 @@ class Setup(unittest.TestCase):
                     site=ucg.Facts('arm64',{},set(),True,apps=profile)
                     site.remove_one=True
                     items={item[1] for item in w.app_actions('movistar',site,False)}
-                    self.assertEqual(items,{'movistar-info','movistar-test','movistar-check','movistar-edit','remove-app' if size>1 else 'purge'})
+                    self.assertEqual(items,{'movistar-info','movistar-clear','movistar-check','movistar-edit','remove-app' if size>1 else 'purge'})
                 else:
                     with self.assertRaises(ValueError):registry.settings(profile,{'movistar':SETTINGS})
 
-    def test_test_needs_separate_confirmation(self):
-        with patch.object(w,'maintenance_choice',return_value=('Test','movistar-test','')), \
-                patch.object(w,'actions',return_value=False) as confirm, patch.object(w.sp,'run') as execute, redirect_stdout(StringIO()):
-            w.maintenance([],None,None,'')
-            confirm.assert_called_once_with('Start test',safe_default=True)
-            execute.assert_not_called()
+    def test_menu_clear_is_separate_from_removal_and_defaults_to_cancel(self):
+        site=ucg.Facts('arm64',{},set(),True,apps='movistar')
+        saved=dict(mode='active',settings=SETTINGS,revision='current')
+        for consent in [False, True]:
+            with patch.object(w,'maintenance_choice',return_value=('Remove','movistar-clear','')), \
+                    patch.object(w,'actions',return_value=consent) as confirm, \
+                    patch.object(w.sp,'check_output',return_value=json.dumps(saved)), \
+                    patch.object(w.sp,'run',return_value=Mock(returncode=0)) as run, redirect_stdout(StringIO()):
+                w.maintenance([],None,site,'')
+                confirm.assert_called_once_with('Remove configuration',safe_default=True)
+                if not consent:
+                    run.assert_not_called()
+                else:
+                    self.assertEqual(run.call_args.args[0], [ucg.REMOTE,'movistar-clear'])
+                    self.assertEqual(json.loads(run.call_args.kwargs['input']),{'revision':'current'})
+        site.movistar_mode='empty'
+        self.assertEqual([x[1] for x in w.app_actions('movistar',site,False)],['movistar-edit','purge'])
+
+    def test_preview_requires_explicit_apply_even_if_settings_are_unchanged(self):
+        site=ucg.Facts('arm64',{},set(),True,apps='movistar',movistar_mode='saved')
+        saved=dict(mode='saved',settings=SETTINGS,revision='current')
+        with patch.object(w,'maintenance_choice',return_value=('Apply','movistar-edit','')), \
+                patch.object(w,'actions',return_value=True) as confirm, \
+                patch.object(w.MovistarStep,'collect',return_value=w.MovistarStep(SETTINGS)), \
+                patch.object(w.sp,'check_output',return_value=json.dumps(saved)), \
+                patch.object(w.sp,'run',return_value=Mock(returncode=0)) as run, redirect_stdout(StringIO()):
+            w.maintenance([],None,site,'')
+            confirm.assert_called_once_with('Apply')
+            self.assertEqual(run.call_args.args[0],[ucg.REMOTE,'movistar-edit'])
+            self.assertEqual(json.loads(run.call_args.kwargs['input']),{'revision':'current','new':SETTINGS})
 
     def test_phone_and_tv_do_not_require_each_other(self):
         ms.check(selected('tv'),dict(STATE,sip=False,tools=['iptables','iptables-save','igmpproxy']))
@@ -139,7 +163,15 @@ class Setup(unittest.TestCase):
                 self.assertIn('local/movistar.py',files)
                 self.assertFalse(set(files)&{'AdGuardHome','ucg-helper','tailscale','tailscaled'})
                 self.assertEqual((d/'init-movistar.json').exists(),not update)
-                self.assertIn(' stage\n',(d/'local/movistar.service').read_text())
+                service=(d/'local/movistar.service').read_text()
+                self.assertIn(' serve\n',service)
+                self.assertIn('ExecStopPost=',service)
+                self.assertIn('RuntimeDirectoryPreserve=yes',service)
+                self.assertNotIn('RuntimeMaxSec',service)
+                self.assertNotIn('movistar-test',(d/'manage').read_text())
+                self.assertIn('doctor) doctor ;;',(d/'manage').read_text())
+                if not update:
+                    self.assertEqual(ms.settings((d/'init-movistar.json').read_text()),('active',SETTINGS))
                 self.assertNotIn(' test\n',(d/'local/movistar.service').read_text())
             cmd.assert_not_called()
         with self.assertRaises(ValueError):list(ucg.local_payload('movistar',{}))
@@ -205,15 +237,18 @@ class Lifecycle(unittest.TestCase):
                 self.assertNotIn('default',call.args[0])
                 self.assertNotIn('replace',call.args[0])
 
-    def test_aborted_trial_rolls_back_partial_plan(self):
+    def test_stop_post_rolls_back_partial_setup(self):
         def create(dev, config, journal):
             journal[dev] = dict(parent='eth4',service=ms.devices(config)[dev],marker='marker',policies=1,firewall=1)
             ms.save(journal)
             if dev == ms.VOICE:raise OSError('injected')
-        with patch.object(ms,'create',side_effect=create),patch.object(ms,'owner',return_value=True), \
-             patch.object(ms,'inventory',return_value=STATE),patch.object(ms.signal,'signal'),redirect_stdout(StringIO()), \
+        path=self.folder/'settings.json'
+        path.write_text(json.dumps({'active':SETTINGS}))
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'create',side_effect=create),patch.object(ms,'owner',return_value=True), \
+             patch.object(ms,'inventory',return_value=STATE),redirect_stdout(StringIO()), \
              patch.object(ms,'command',return_value=Mock(returncode=0)) as command:
-            with self.assertRaisesRegex(OSError,'injected'):ms.trial(SETTINGS)
+            with self.assertRaisesRegex(OSError,'injected'):ms.serve()
+            ms.down()
             sequence=[call.args[0] for call in command.call_args_list]
             self.assertEqual([cmd[-1] for cmd in sequence if cmd[:3]==['ip','link','del']],[ms.VOICE,ms.TV])
             self.assertEqual(len([cmd for cmd in sequence if '-D' in cmd]),2)
@@ -245,21 +280,97 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(updates.verified_entries(both),updates.verified_entries(restored))
         self.assertFalse((restored/'local/movistar.service').exists())
 
-    def test_edit_is_scoped_and_rejects_stale_input(self):
+    def test_edit_clear_and_reconfigure_do_not_replay_stale_changes(self):
         path=self.folder/'settings.json'
         path.write_text(json.dumps(SETTINGS))
-        with patch.object(ms,'CONFIG',path),patch.object(ms,'inventory',return_value=STATE),patch.object(ms,'command') as cmd:
-            ms.stage(SETTINGS)
-            ms.edit({'previous':SETTINGS,'new':selected('voice')})
-            self.assertEqual(json.loads(path.read_text()),selected('voice'))
-            self.assertFalse((self.folder/'proxy.conf').exists())
-            with self.assertRaisesRegex(ValueError,'plan changed'):
-                ms.edit({'previous':SETTINGS,'new':selected('tv')})
-            ms.edit({'previous':selected('voice'),'new':selected('tv')})
-            self.assertFalse((self.folder/'lease').exists())
-            self.assertTrue((self.folder/'proxy.conf').exists())
-            self.assertEqual(json.loads(path.read_text()),selected('tv'))
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'inventory',return_value=STATE), \
+                patch.object(ms,'stop') as stop,patch.object(ms,'start') as start:
+            before=ms.snapshot()
+            self.assertEqual(before['mode'],'saved')
+            request={'revision':before['revision'],'new':selected('voice')}
+            ms.change(request)
+            self.assertEqual(ms.snapshot()['settings'],selected('voice'))
+            self.assertEqual(ms.snapshot()['mode'],'active')
+            with self.assertRaisesRegex(ValueError,'Settings changed'):
+                ms.change(request)
+            with self.assertRaisesRegex(ValueError,'Settings changed'):
+                ms.change({'revision':before['revision']},clear=True)
+            stop.assert_called_once()
+            start.assert_called_once()
+            ms.change({'revision':ms.snapshot()['revision']},clear=True)
+            self.assertEqual(path.read_text().strip(),'null')
+            self.assertEqual(ms.snapshot()['mode'],'empty')
+            ms.change({'revision':ms.snapshot()['revision'],'new':selected('tv')})
+            self.assertEqual(ms.snapshot()['settings'],selected('tv'))
+            self.assertEqual(stop.call_count,3)
+            self.assertEqual(start.call_count,3)
+
+    def test_previous_and_cleared_settings_stay_off_at_boot(self):
+        path=self.folder/'settings.json'
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'ready') as ready, \
+                patch.object(ms,'command') as cmd, patch.object(ms.sp,'Popen') as launch:
+            for data in [SETTINGS,None]:
+                path.write_text(json.dumps(data))
+                ms.serve()
+            self.assertEqual(ready.call_count,2)
+            launch.assert_not_called()
             cmd.assert_not_called()
+
+    def test_incomplete_cleanup_keeps_settings_and_blocks_replacement(self):
+        path=self.folder/'settings.json'
+        raw=json.dumps({'active':SETTINGS})
+        path.write_text(raw)
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'stop',side_effect=ValueError('cleanup')), \
+                patch.object(ms,'start') as start:
+            with self.assertRaisesRegex(ValueError,'cleanup'):
+                ms.change({'revision':ms.snapshot()['revision']},clear=True)
+            self.assertEqual(path.read_text(),raw)
+            start.assert_not_called()
+
+    def test_failed_edit_restores_only_previous_profile(self):
+        path=self.folder/'settings.json'
+        raw=json.dumps({'active':selected('voice')})
+        path.write_text(raw)
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'inventory',return_value=STATE), \
+                patch.object(ms,'stop'),patch.object(ms,'start',side_effect=[ValueError('failed'),None]) as start:
+            with self.assertRaisesRegex(ValueError,'Previous settings kept'):
+                ms.change({'revision':ms.snapshot()['revision'],'new':selected('tv')})
+            self.assertEqual(start.call_count,2)
+            self.assertEqual(path.read_text(),raw)
+
+    def test_damaged_configuration_can_only_be_cleared_explicitly(self):
+        path=self.folder/'settings.json'
+        path.write_text('{')
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'stop'),patch.object(ms,'start'):
+            self.assertEqual(ms.snapshot()['mode'],'invalid')
+            with self.assertRaises(ValueError):
+                ms.change({'revision':'stale'},clear=True)
+            ms.change({'revision':ms.snapshot()['revision']},clear=True)
+            self.assertEqual(ms.snapshot()['mode'],'empty')
+
+    def test_connectivity_skips_only_one_exact_recorded_policy(self):
+        rule='20603: from 10.73.0.0/24 to 10.31.0.0/16 iif br0 lookup 20603\n'
+        before=['0: from all lookup local\n',rule.replace('br0','br9'),rule.replace('20603','20604'),
+                rule.replace('10.31.', '10.32.'),'32766: from all lookup main\n']
+        self.assertEqual(list(ms.external_rules([rule]+before)),[rule]+before)
+        ms.save({ms.VOICE:dict(service=SETTINGS['voice'],policies=1)})
+        self.assertEqual(list(ms.external_rules([rule]+before+[rule])),before+[rule])
+
+    def test_no_timeout_after_ready_and_child_exit_is_detected(self):
+        path=self.folder/'settings.json'
+        path.write_text(json.dumps({'active':selected('tv')}))
+        proc=Mock()
+        proc.poll.return_value=None
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'inventory',return_value=STATE), \
+                patch.object(ms,'create'),patch.object(ms.sp,'Popen',return_value=proc), \
+                patch.object(ms,'verify_live') as check,patch.object(ms,'ready') as ready, \
+                patch.object(ms.os,'wait') as wait,patch.object(ms.time,'sleep') as sleep:
+            with self.assertRaisesRegex(ValueError,'unexpectedly'):
+                ms.serve()
+            check.assert_called_once_with(selected('tv'))
+            ready.assert_called_once()
+            wait.assert_called_once()
+            sleep.assert_called_once()
 
     def test_one_foreign_link_does_not_prevent_cleanup_of_the_other(self):
         ms.save({dev:dict(marker='marker',service=s,policies=0,firewall=0) for dev,s in ms.devices(SETTINGS).items()})

@@ -35,7 +35,7 @@ class App:
 BUILTINS = (
     App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Block ads and manage local DNS records.'),
     App('tailscale', 'Tailscale', 'VPN', TS, 'Connect to your home network remotely using Tailscale.'),
-    App('movistar', 'Movistar Triple VLAN', 'ISP', '0.1.0', 'TV and phone preview for Spain. Based on research by Heriberto (@ghosthvj).'),
+    App('movistar', 'Movistar Triple VLAN', 'ISP', '0.2.0', 'TV and phone for Spain. Based on research by Heriberto (@ghosthvj).'),
 )
 BUNDLES = {'both': ('adguard', 'tailscale')}
 DEFAULT_PROFILE = 'both'
@@ -359,6 +359,7 @@ class Facts:
     app_auto: bool = False
     remove_one: bool = False
     app_update: bool = False
+    movistar_mode: str = "active"
 
     @classmethod
     def parse(cls, output):
@@ -415,7 +416,8 @@ class Facts:
                    values("CAN_ADD")==["1"],values("MANAGER_UPDATES")==["1"],values("MANAGER_AUTO")==["1"],
                    values("SAVED_ONLY")==["1"],os_version,network_version,
                    'Verified' if verified else 'Compatible',app_auto=values("APP_AUTO")==["1"],
-                   remove_one=values("REMOVE_ONE")==["1"],app_update=values("APP_UPDATE")==["1"])
+                   remove_one=values("REMOVE_ONE")==["1"],app_update=values("APP_UPDATE")==["1"],
+                   movistar_mode=(values("MOVISTAR") or ["legacy"])[0])
 
     def resolve(self, value, host):
         if value == "auto":

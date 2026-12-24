@@ -1,11 +1,12 @@
 #!/usr/bin/python3
-"""Movistar Spain lab integration. Independent implementation informed by
+"""Movistar Spain integration. Independent implementation informed by
 Heriberto (@ghosthvj), https://github.com/ghosthvj/unifi_triple_vlan.
-Only the explicitly requested, timed test may change networking.
+Only an explicit install or Apply enables network services.
 """
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import ipaddress as ip
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import signal
+import socket
 import subprocess as sp
 import sys
 import time
@@ -22,6 +23,7 @@ from contextlib import contextmanager
 ROOT = Path('/data/ucg-fiber')
 CONFIG = ROOT / 'apps/movistar.json'
 RUN = Path('/run/ucgf-movistar')
+UNIT = 'ucgf-app-movistar.service'
 SCRIPT = ROOT / 'current/local/movistar.py'
 TV = 'wan-mstv'
 VOICE = 'wan-msphone'
@@ -96,8 +98,8 @@ def devices(config):
     return {dev: config[key] for key, dev in (('tv', TV), ('voice', VOICE)) if key in config}
 
 
-def command(args, *, check=True):
-    return sp.run(args, text=True, stdout=sp.PIPE, stderr=sp.PIPE, timeout=8, check=check)
+def command(args, *, check=True, timeout=8):
+    return sp.run(args, text=True, stdout=sp.PIPE, stderr=sp.PIPE, timeout=timeout, check=check)
 
 
 def read(*args):
@@ -234,30 +236,73 @@ def prepare(config, state, folder):
     return plan
 
 
-def stage(config):
-    # A WAN may still be starting at boot. Never take another app down for that.
-    try:
-        prepare(config, inventory(), RUN)
-    except (ValueError, OSError, sp.SubprocessError) as exc:
-        write(RUN/'plan.json', json.dumps({'ready':False, 'reason':str(exc)})+'\n')
-        print('Movistar · compatibility check required before testing · '+str(exc), file=sys.stderr)
+def settings(raw):
+    """1.6.0 saved a bare plan. An upgrade must never turn that plan on."""
+    data = json.loads(raw)
+    if data is None:
+        return 'empty', None
+    if isinstance(data, dict) and set(data) == {'active'}:
+        return 'active', validate(data['active'])
+    return 'saved', validate(data)
 
 
-def edit(request):
-    require(isinstance(request,dict) and set(request)=={'previous','new'}, 'Invalid plan request')
-    current = validate(json.loads(CONFIG.read_text()))
-    require(current==validate(request['previous']), 'The plan changed. Reopen the menu')
-    require(not (RUN/'state.json').exists(), 'Stop the previous test before editing')
-    updated = validate(request['new'])
+def snapshot():
+    require(CONFIG.is_file() and not CONFIG.is_symlink(), 'Missing or unsafe Movistar settings')
+    raw = CONFIG.read_bytes()
     try:
-        prepare(updated, inventory(), RUN)
-        write(CONFIG, json.dumps(updated,sort_keys=True)+'\n')
-    except Exception:
-        stage(current)
-        raise
-    for name,key in [('lease','voice'),('proxy.conf','tv')]:
-        if key not in updated:
-            (RUN/name).unlink(missing_ok=True)
+        mode, values = settings(raw)
+    except (ValueError, KeyError, TypeError):
+        # A broken file can still be explicitly cleared, never activated.
+        mode, values = 'invalid', None
+    return dict(mode=mode, settings=values, revision=hashlib.sha256(raw).hexdigest())
+
+
+def stop():
+    command(['systemctl', 'stop', UNIT], timeout=110)
+    # A failed ExecStopPost can leave the journal even if stop returned success.
+    if (RUN/'state.json').exists():
+        down()
+    require(not (RUN/'state.json').exists(), 'Cleanup incomplete. Review Movistar status')
+
+
+def start():
+    # A user can edit several times in seconds. Reset only this unit's
+    # startup counter on a manual apply, never in the recovery loop.
+    command(['systemctl', 'reset-failed', UNIT])
+    command(['systemctl', 'start', UNIT], timeout=210)
+    command(['systemctl', 'is-active', '--quiet', UNIT])
+
+
+def change(request, *, clear=False):
+    """Called under the manager lock. Stop only our unit and keep the last good settings."""
+    expected = {'revision'} if clear else {'revision', 'new'}
+    require(isinstance(request, dict) and set(request) == expected, 'Invalid configuration request')
+    old = snapshot()
+    require(request['revision'] == old['revision'], 'Settings changed. Reopen Movistar')
+    values = None if clear else validate(request['new'])
+    before = CONFIG.read_text()
+    stop()
+    if clear:
+        # A nonempty sentinel keeps the generic local app inventory intact.
+        write(CONFIG, 'null\n')
+        start()  # Reports idle and exits without opening the network.
+        return
+    try:
+        check(values, inventory())
+        write(CONFIG, json.dumps({'active': values}, sort_keys=True)+'\n')
+        start()
+    except Exception as exc:
+        # Never restore over network objects that could not be retired.
+        try:
+            stop()
+        finally:
+            write(CONFIG, before)
+        if old['mode'] != 'invalid':
+            try:
+                start()
+            except Exception as restore:
+                raise ValueError('Previous settings restored but offline. Review Movistar status') from restore
+        raise ValueError(f'Could not apply Movistar. Previous settings kept. {exc}') from exc
 
 
 def lease_pair(env):
@@ -392,8 +437,12 @@ def locked():
 
 
 def down():
-    """Never flush a chain, change a default route or stop another app."""
+    """Don't discard the journal until all our network objects have been removed."""
+    if not RUN.exists():
+        return
     with locked():
+        for name in ('lease', 'lease-error', 'proxy.conf', 'plan.json', 'state.tmp', 'plan.tmp', 'proxy.tmp', 'lease.tmp'):
+            (RUN/name).unlink(missing_ok=True)
         path = RUN/'state.json'
         if not path.exists():
             return
@@ -403,6 +452,13 @@ def down():
             record = state[dev]
             service = record['service']
             failures = len(errors)
+            # Retire the owned link before removing its firewall guards.
+            try:
+                if owner(dev, record):
+                    command(['ip', 'link', 'del', 'dev', dev])
+            except (ValueError, OSError, sp.SubprocessError) as exc:
+                errors.append(str(exc))
+                continue
             for args in reversed(list(policies(dev, service))[:record['policies']]):
                 args[3] = 'del'
                 try:
@@ -417,11 +473,6 @@ def down():
                     require(not result.returncode or 'Bad rule' in result.stderr, 'Check firewall rule '+record['marker'])
                 except (ValueError, OSError, sp.SubprocessError) as exc:
                     errors.append(str(exc))
-            try:
-                if owner(dev, record):
-                    command(['ip', 'link', 'del', 'dev', dev])
-            except (ValueError, OSError, sp.SubprocessError) as exc:
-                errors.append(str(exc))
             if failures == len(errors):
                 del state[dev]
                 save(state)
@@ -436,7 +487,7 @@ def lease(event, env):
         return
     with locked():
         state = json.loads((RUN/'state.json').read_text())
-        require(VOICE in state, 'Phone test has stopped')
+        require(VOICE in state, 'Phone service has stopped')
         new = list(lease_pair(env)) if event in ('bound', 'renew') else None
         if new and new != state[VOICE].get('lease'):
             addresses = json.loads(read('ip', '-j', '-4', 'addr', 'show'))
@@ -453,45 +504,83 @@ def start_programs(plan):
         yield plan['dhcp']+['-f', '-R', '-i', VOICE, '-s', str(RUN/'lease'), '-O', 'staticroutes']
 
 
-def trial(config):
-    """An explicit, supervised test. No Python process or VLAN survives the test."""
-    children = []
-    current = {}
-    require(not (RUN/'state.json').exists(), 'Clean up the last test first')
+def external_rules(lines):
+    """Ignore only exact policies in our journal when comparing UniFi connectivity."""
+    path = RUN/'state.json'
+    own = set()
+    if path.exists():
+        for dev, item in json.loads(path.read_text()).items():
+            for spec in list(policies(dev, item['service']))[:item['policies']]:
+                own.add((TABLE[dev]+':', 'from', spec[9], 'to', spec[11], 'iif', spec[7], 'lookup', TABLE[dev]))
+    for line in lines:
+        tokens = tuple(line.split())
+        if tokens in own:
+            own.remove(tokens)
+        else:
+            yield line
+
+
+def verify_live(config):
+    """Check selected networks, ownership, DHCP and the installed routing and firewall rules."""
+    with locked():
+        journal = RUN/'state.json'
+        require(journal.is_file(), 'Movistar is not running. Reapply settings or use Repair')
+        state = json.loads(journal.read_text())
+        require(set(state) == set(devices(config)), 'Service selection changed')
+        fw = read('iptables-save').splitlines()
+        rules = read('ip', '-4', 'rule').splitlines()
+        table = routes()
+        addresses = {r['ifname']: [f"{a['local']}/{a['prefixlen']}" for a in r.get('addr_info', ())]
+                     for r in json.loads(read('ip', '-j', '-4', 'addr', 'show'))}
+        for dev, service in devices(config).items():
+            record = state[dev]
+            require(record['service'] == service and record['parent'] == config['parent'] and owner(dev, record),
+                    f'Check VLAN {TAGS[dev]} and its settings')
+            require(all(addr in addresses.get(lan, ()) for lan, addr in service['lans'].items()),
+                    'A selected LAN changed')
+            lease_data = record.get('lease')
+            require(lease_data and lease_data[0] in addresses.get(dev, ()), f'No valid address on {dev}')
+            require(sum(record['marker'] in line for line in fw) == record['firewall'],
+                    f'Firewall rules changed for {dev}')
+            require(all(any(row.get('dev') == dev and str(row.get('table')) == TABLE[dev] and
+                        row.get('dst') == dst and row.get('gateway') == lease_data[1] for row in table)
+                        for dst in RANGES[dev]), f'Provider routes changed for {dev}')
+        require(len(rules)-len(list(external_rules(rules))) == sum(r['policies'] for r in state.values()),
+                'Routing policies changed')
+        require(not (RUN/'lease-error').exists(), 'Check voice DHCP')
+
+
+def ready(message):
+    target = os.environ['NOTIFY_SOCKET']
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(('READY=1\nSTATUS='+message).encode(), '\0'+target[1:] if target.startswith('@') else target)
+
+
+def serve():
+    """Remain idle after startup. systemd stops the whole group before ExecStopPost."""
+    mode, config = settings(CONFIG.read_bytes())
+    require(not (RUN/'state.json').exists(), 'Previous cleanup incomplete. Review the service journal')
+    if mode != 'active':
+        ready('No active Movistar configuration')
+        return
+    state = {}
     plan = prepare(config, inventory(), RUN)
-    (RUN/'lease-error').unlink(missing_ok=True)
-    def cancel(*unused):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, cancel)
-    try:
-        for dev in devices(config):
-            create(dev, config, current)
-        for args in start_programs(plan):
-            children.append(sp.Popen(args, stdin=sp.DEVNULL))
-        start = time.monotonic()
-        print('Temporary test started. Check the decoder or SIP phone. Automatic cleanup in five minutes.', flush=True)
-        deadline = start+300
-        while time.monotonic() < deadline:
-            time.sleep(max(0, min(2, deadline-time.monotonic())))
-            require(all(p.poll() is None for p in children), 'A test process exited')
-            require(not (RUN/'lease-error').exists(), 'DHCP lease rejected')
-            if 'voice' in config and time.monotonic()-start > 35:
-                require(json.loads((RUN/'state.json').read_text())[VOICE].get('lease'), 'No valid phone lease')
-    except KeyboardInterrupt:
-        print('Stopping the test.', flush=True)
-    finally:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        for child in children:
-            if child.poll() is None:
-                child.terminate()
-            try:
-                child.wait(timeout=4)
-            except sp.TimeoutExpired:
-                child.kill()
-                child.wait()
-        down()
-        (RUN/'lease-error').unlink(missing_ok=True)
-        print('Temporary test stopped. Service VLANs removed.', flush=True)
+    for dev in devices(config):
+        create(dev, config, state)
+    children = [sp.Popen(args, stdin=sp.DEVNULL) for args in start_programs(plan)]
+    deadline = time.monotonic()+35
+    while True:
+        time.sleep(0.25)
+        require(all(p.poll() is None for p in children), 'A Movistar service stopped during startup')
+        require(not (RUN/'lease-error').exists(), 'DHCP lease rejected')
+        if 'voice' not in config or json.loads((RUN/'state.json').read_text())[VOICE].get('lease'):
+            break
+        require(time.monotonic() < deadline, 'No valid phone lease')
+    verify_live(config)
+    ready('Movistar network configuration applied')
+    # No recurring Python polling. Exit if the proxy or DHCP client stops.
+    os.wait()
+    raise ValueError('A Movistar service stopped unexpectedly')
 
 
 def main(args):
@@ -499,6 +588,8 @@ def main(args):
         print(json.dumps(inventory()))
     elif args == ['down']:
         down()
+    elif args == ['external-rules']:
+        sys.stdout.writelines(external_rules(sys.stdin))
     elif len(args) == 2 and args[0] == 'lease':
         try:
             lease(args[1], os.environ)
@@ -506,21 +597,28 @@ def main(args):
             (RUN/'lease-error').touch()
             raise
     elif len(args) == 2 and args[0] in ('--check', 'check'):
-        config = validate(json.loads(Path(args[1]).read_text()))
+        mode, config = settings(Path(args[1]).read_bytes())
         if args[0] == 'check':
+            require(mode == 'active', 'Choose Movistar services before installation')
             check(config, inventory())
-    else:
-        config = validate(json.loads(CONFIG.read_text()))
-        if args == ['stage']:
-            stage(config)
-        elif args == ['edit']:
-            edit(json.loads(sys.stdin.buffer.read(16384)))
-        elif args == ['test']:
-            trial(config)
-        elif args == ['info']:
-            print(json.dumps(config))
+    elif args == ['serve']:
+        serve()
+    elif args in (['edit'], ['clear']):
+        change(json.loads(sys.stdin.buffer.read(16384)), clear=args == ['clear'])
+    elif args == ['info']:
+        print(json.dumps(snapshot()))
+    elif args == ['mode']:
+        print(snapshot()['mode'])
+    elif args == ['check']:
+        mode, config = settings(CONFIG.read_bytes())
+        if mode == 'active':
+            verify_live(config)
+        elif mode == 'saved':
+            check(config, inventory())
         else:
-            raise ValueError('Unknown Movistar action')
+            require(not (RUN/'state.json').exists(), 'Incomplete cleanup')
+    else:
+        raise ValueError('Unknown Movistar action')
 
 
 if __name__ == '__main__':

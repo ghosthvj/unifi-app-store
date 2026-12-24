@@ -1,25 +1,28 @@
 # ucg-fiber-tools v1
 [Unit]
-Description=UniFi App Store - Movistar Triple VLAN preview
+Description=UniFi App Store - Movistar Triple VLAN
 RequiresMountsFor=/data/ucg-fiber
 After=network.target ubnt-dpkg-restore.service
 
 [Service]
-Type=oneshot
+Type=notify
 RemainAfterExit=yes
 UMask=0077
 RuntimeDirectory=ucgf-movistar
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ExecCondition=/data/ucg-fiber/current/manage startup local movistar
-ExecStart=/usr/bin/python3 -IB /data/ucg-fiber/current/local/movistar.py stage
+ExecStart=/usr/bin/python3 -IB /data/ucg-fiber/current/local/movistar.py serve
 ExecStopPost=/usr/bin/python3 -IB /data/ucg-fiber/current/local/movistar.py down
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-MemoryMax=64M
-TasksMax=8
+MemoryMax=96M
+TasksMax=12
+TimeoutStartSec=90
 TimeoutStopSec=90
+KillMode=control-group
 
 [Install]
 WantedBy=multi-user.target

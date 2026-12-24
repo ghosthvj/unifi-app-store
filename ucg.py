@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -339,7 +339,7 @@ def local_payload(apps, answers, *, update=False):
         card = next(c for c in REGISTRY.cards if c.key == 'movistar')
         module = (ROOT/'gateway/movistar.py').read_bytes()
         unit = (ROOT/'gateway/movistar.service').read_bytes()
-        config = json.dumps(checked.get('movistar'), sort_keys=True).encode()+b'\n'
+        config = json.dumps({'active': checked['movistar']} if not update else None, sort_keys=True).encode()+b'\n'
         yield card.key, card.version, module, unit, config
     for key, values in checked.items():
         if key == 'movistar':
@@ -816,7 +816,7 @@ def main(argv=None, connection=None):
             raise ValueError("Local services require Python 3.9 or later")
         if action == "plan":
             for key, version, *_ in local_payload(apps,settings):
-                scope = 'staged only, network test requires confirmation' if key == 'movistar' else 'no network access'
+                scope = 'applies selected TV and phone networks until cleared or removed' if key == 'movistar' else 'no network access'
                 report(("service",key),f"{REGISTRY.labels[key]} · {version} · {scope}")
         if not REGISTRY.has(apps, "adguard"):
             if REGISTRY.has(apps, "tailscale"):
