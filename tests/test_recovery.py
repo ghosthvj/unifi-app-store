@@ -123,6 +123,122 @@ class PanelStartupTests(unittest.TestCase):
                          old.replace('127.0.0.1:13000', '127.0.0.1:13009'))
 
 
+class LiveUpdateTests(unittest.TestCase):
+    """Exercise the manager transaction with temporary files and recorded service calls."""
+
+    def run_manager(self,body,expect_ok=True):
+        source=ucg.manager_source().decode().split('\ncase "${1:-}" in\n    trial|exercise|',1)[0]
+        setup=r'''
+if [[ $BASH_VERSINFO -lt 4 ]]; then set +u; fi
+D=$PWD/data
+C=$D/current
+UNITS=$PWD/units
+ARCH=arm64
+mkdir -p "$D/rel.old" "$D/agh" "$D/ts" "$D/apps" "$UNITS" ui local
+ln -s rel.old "$C"
+echo "$SIG" > "$D/owner"
+echo "$SIG" > manage
+touch "$D/enabled" "$D/lan.json" "$D/panel.conf" "$D/apps/stopliga.json"
+echo original > "$D/agh/AdGuardHome.yaml"
+echo arm64 > architecture
+echo adguard+stopliga+tailscale > components
+touch on-boot versions updates.py updates.service open abrir local/stopliga.{service,py}
+touch ucg-helper AdGuardHome adguard.service dns.service panel.service panel.socket lan.py
+touch tailscale tailscaled tailscale.service ts_options.py
+echo new > SHA256SUMS
+cp -R components manage ui versions updates.py ucg-helper lan.py local "$C/"
+echo previous > "$C/SHA256SUMS"
+load_apps "$C"
+preflight(){ :; }
+check_local(){ :; }
+check_addresses(){ :; }
+check_legacy_filter(){ :; }
+install_menu_link(){ :; }
+state(){ echo NeedsLogin; }
+connectivity(){ echo 'UCG_LINK=yes yes routes dns'; }
+systemctl(){ echo "$*" >>events; }
+restore_units(){ echo "start $APPS" >>events; }
+multi_dns(){ echo "$*" >>events; }
+verify_release(){
+    if [[ $1 == "$D"/rel.???????? ]]; then
+        echo verified >>events
+        [[ ${FAIL_STAGE:-no} != yes ]] || die 'invalid stage'
+    fi
+}
+python3(){
+    if [[ ${3:-} == restart-scope ]]; then echo "$PLAN"; fi
+}
+check(){
+    [[ $APPS == adguard+stopliga+tailscale ]] || die 'Incomplete health check'
+    if [[ ${FAIL_SWITCH:-no} == yes && $(readlink "$C") != rel.old ]]; then
+        echo rejected >>events
+        die 'Invalid candidate'
+    fi
+    echo checked >>events
+}
+if [[ $OSTYPE == darwin* ]]; then
+    mv(){
+        if [[ $1 == -T || $1 == -Tf ]]; then
+            "$PY" -IBc 'import sys,os;os.replace(*sys.argv[1:])' "$2" "$3"
+        else command mv "$@"; fi
+    }
+    ln(){
+        if [[ $1 == -sT ]]; then command ln -s "$2" "$3"; else command ln "$@"; fi
+    }
+fi
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            r=sp.run(['bash','-c',source+setup+body],cwd=tmp,text=True,capture_output=True,
+                     env={'PY':sys.executable,'PATH':'/usr/bin:/bin'},timeout=15)
+            self.assertEqual(r.returncode==0,expect_ok,r.stdout+r.stderr)
+            return (Path(tmp)/'events').read_text().splitlines()
+
+    def test_scoped_update_and_rollback_preserve_the_live_panel_and_configuration(self):
+        for plan in ('@none','stopliga','tailscale'):
+            with self.subTest(plan=plan):
+                events=self.run_manager('PLAN='+plan+'\n'+r'''
+deploy update
+[[ "$C/ucg-helper" -ef "$D/rel.old/ucg-helper" ]]
+echo edited > "$D/agh/AdGuardHome.yaml"
+restore_previous
+[[ $(readlink "$C") == rel.old && ! -e $D/previous-restarts ]]
+[[ $(cat "$D/agh/AdGuardHome.yaml") == edited ]]
+''')
+                changed={'stopliga':'ucgf-app-stopliga.service','tailscale':'ucgf-tailscale.service'}
+                stops=[e for e in events if e.startswith('stop ')]
+                self.assertEqual(stops,[] if plan=='@none' else ['stop '+changed[plan]]*2)
+                self.assertFalse(any('clear' in event for event in events))
+                self.assertGreaterEqual(events.count('checked'),2)
+                if stops:self.assertLess(events.index('verified'),events.index(stops[0]))
+
+    def test_staging_failure_leaves_every_unit_running(self):
+        events=self.run_manager('PLAN=stopliga\nFAIL_STAGE=yes\ndeploy update\n',False)
+        self.assertEqual(events,['verified'])
+
+    def test_failed_live_switch_recovers_only_the_affected_service(self):
+        events=self.run_manager('PLAN=stopliga\nFAIL_SWITCH=yes\ndeploy update\n',False)
+        self.assertIn('rejected',events)
+        self.assertEqual(events[-1],'checked')
+        self.assertEqual([e for e in events if e.startswith('stop ')],
+                         ['stop ucgf-app-stopliga.service']*2)
+        self.assertEqual([e for e in events if e.startswith('start ')],['start stopliga']*2)
+        self.assertFalse(any('clear' in event for event in events))
+
+    def test_restart_records_are_bound_to_this_rollout(self):
+        self.run_manager(r'''
+echo checked > events
+echo "rel.old rel.stale stopliga" > "$D/previous-restarts"
+[[ $(rollback_restarts "$D" rel.old rel.current) == @all ]]
+mkdir "$D/pending"
+echo 'rel.old rel.candidate stopliga' > "$D/pending/restarts"
+for active in rel.old rel.candidate; do
+    [[ $(rollback_restarts "$D/pending" rel.old "$active") == stopliga ]]
+done
+if (rollback_restarts "$D/pending" rel.old rel.other); then exit 31; fi
+if (select_restarts movistar); then exit 32; fi
+''')
+
+
 class SwitchTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()

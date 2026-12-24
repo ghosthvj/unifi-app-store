@@ -1046,8 +1046,42 @@ update_scope() {
     parse_apps
 }
 
+# Narrow service operations only. The release, connectivity and final
+# health checks still cover the complete installation.
+select_restarts() {
+    local original=$APPS key
+    [[ $1 != @all && $1 != @none ]] || return 0
+    APPS=$1
+    parse_apps
+    if [[ $original == both ]]; then original=adguard+tailscale; fi
+    if has_ag; then [[ "+$original+" == *+adguard+* ]] || die 'Unexpected AdGuard restart'; fi
+    if has_ts; then [[ "+$original+" == *+tailscale+* ]] || die 'Unexpected Tailscale restart'; fi
+    for key in "${EXTRAS[@]}"; do
+        [[ "+$original+" == *"+$key+"* ]] || die 'Unexpected network app restart'
+    done
+}
+
+# An interrupted deployment may still point at the old release. A completed
+# rollback must match both ends of the switch, just like vendor updates.
+rollback_restarts() {
+    local backup=$1 prev=$2 active=$3 record=$1/previous-restarts old new scope extra
+    if [[ $backup == "$D/pending" ]]; then record=$backup/restarts; fi
+    if [[ ! -e $record && ! -L $record ]]; then echo @all; return; fi
+    [[ -f $record && ! -L $record ]] && read -r old new scope extra < "$record" &&
+        [[ -z $extra && -n $scope && $new =~ ^rel\.[A-Za-z0-9]+$ && $old != "$new" ]] ||
+        die 'Invalid service restart record'
+    if [[ $old == "$prev" && ( $new == "$active" || ( $backup == "$D/pending" && $active == "$prev" ) ) ]]; then
+        echo "$scope"
+    elif [[ $backup == "$D/pending" ]]; then
+        die 'Interrupted update does not match the active release'
+    else
+        echo @all
+    fi
+}
+
 restore_previous() {
     local prev backup=${1:-$D} failed staged='' fallback='' finished
+    local restart full_selection
     check_switch_slot
     if [[ $backup == "$D/pending" && -L $D/.next ]]; then
         staged=$(readlink "$D/.next")
@@ -1061,6 +1095,8 @@ restore_previous() {
     if has_ag; then [[ -f $backup/before.yaml ]] || die 'AdGuard backup missing'; fi
     failed=$(readlink "$C")
     verify_release "$D/$prev"
+    restart=$(rollback_restarts "$backup" "$prev" "$failed")
+    full_selection=$APPS
     if [[ "+$APPS+" == *+movistar+* ]]; then
         # Older releases only understand their saved plan. Reject incompatible
         # settings before stopping any service or changing the update schedule.
@@ -1075,6 +1111,7 @@ restore_previous() {
         die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
     if has_ag && [[ -f $D/lan.json && ! -f $D/$prev/lan.py ]]; then die 'Disable multi-network DNS first using dns-off'; fi
+    select_restarts "$restart"
     if [[ $backup == "$D" && -f $D/manager-auto && ! -f $D/previous-vendor ]]; then
         rm -f "$D/manager-auto"
         if [[ ! -f $D/autoupdate ]] && owned "$UNITS/$UPD"; then systemctl --quiet disable --now "$UPD"; fi
@@ -1083,7 +1120,9 @@ restore_previous() {
     # A firmware change can also remove units during an interrupted update.
     # Reload definitions from the previous release only after stopping any
     # surviving services. An actual stop failure must still abort rollback.
-    if [[ $backup == "$D/pending" ]]; then
+    if [[ $restart == @none ]]; then
+        log 'Restoring the manager without restarting apps.'
+    elif [[ $backup == "$D/pending" ]]; then
         local unit unit_state
         selected_units
         local stop_units=("${ACTIVE[@]}")
@@ -1104,11 +1143,22 @@ restore_previous() {
         rm -f "$D/autoupdate"
     fi
     link_release "$prev"
-    if has_ag; then cp -p "$backup/before.yaml" "$D/agh/AdGuardHome.yaml"; fi
-    if has_ts && [[ $backup == "$D/pending" && -f $backup/ts.state ]]; then
-        cp -p "$backup/ts.state" "$D/ts/tailscaled.state"
+    if [[ $restart != @none ]]; then
+        if has_ag; then cp -p "$backup/before.yaml" "$D/agh/AdGuardHome.yaml"; fi
+        if has_ts && [[ $backup == "$D/pending" && -f $backup/ts.state ]]; then
+            cp -p "$backup/ts.state" "$D/ts/tailscaled.state"
+        fi
     fi
-    restore_units
+    if [[ $backup == "$D/pending" && ${2:-} != live ]]; then
+        # Firmware recovery may have lost the definitions of untouched services.
+        APPS=$full_selection
+        parse_apps
+        restore_units
+    elif [[ $restart != @none ]]; then
+        restore_units
+    fi
+    APPS=$full_selection
+    parse_apps
     check
     # Older managers would not know to remove the shortcut during uninstall.
     if grep -Fxq 'install_menu_link() {' "$C/manage"; then install_menu_link
@@ -1118,14 +1168,14 @@ restore_previous() {
         # second interruption must never leave a half-empty pending folder.
         finished=$(mktemp -d "$D/snapshot.XXXXXXXX")
         mv -T "$backup" "$finished"
-        rm -f "$finished/previous" "$finished/before.yaml" "$finished/ts.state" "$finished/vendor"
+        rm -f "$finished/previous" "$finished/before.yaml" "$finished/ts.state" "$finished/vendor" "$finished/restarts"
         rmdir "$finished"
         if [[ $staged =~ ^rel\.[a-zA-Z0-9]+$ && $staged != "$prev" && $staged != "$failed" &&
               $staged != "$fallback" && ! -L $D/$staged ]] && owned "$D/$staged/manage"; then
             rm -r -- "${D:?}/${staged:?}"
         fi
     else
-        rm -f "$backup/previous" "$backup/before.yaml" "$backup/previous-vendor"
+        rm -f "$backup/previous" "$backup/before.yaml" "$backup/previous-vendor" "$backup/previous-restarts"
     fi
     if [[ $failed != "$prev" && $failed =~ ^rel\.[a-zA-Z0-9]+$ && ! -L $D/$failed && -f $D/$failed/SHA256SUMS ]]; then
         rm -r -- "${D:?}/${failed:?}"
@@ -1349,8 +1399,8 @@ check_legacy_filter() {
 }
 
 deploy() {
-    local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated menu_only=no
-    local vendor=${4:-} full_selection=$APPS
+    local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated restart=@all
+    local vendor=${4:-} full_selection=$APPS save_ag=no
     if [[ -n $vendor ]]; then
         [[ $mode == update && ( $vendor == adguard || $vendor == tailscale || $vendor == both ) && -n ${2:-} && -z ${3:-} ]] && marked ||
             die 'Invalid app update request'
@@ -1422,32 +1472,30 @@ deploy() {
             return
         fi
         if [[ -z $vendor && $TEST = 0 && -f $C/updates.py ]] && command -v python3 >/dev/null; then
-            menu_only=$(python3 -IB ./updates.py menu-only)
-            if [[ $menu_only == yes ]]; then
+            restart=$(python3 -IB ./updates.py restart-scope)
+            if [[ $restart == @none ]]; then
                 check
                 log 'Only the manager changed. Services will keep running.'
+            elif [[ $restart != @all ]]; then
+                log "Only these apps need a restart · $restart"
             fi
         fi
         baseline=$(connectivity)
         if has_ts; then ts_before=$(state || true); fi
-        snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
-        if has_ag; then cp -p "$D/agh/AdGuardHome.yaml" "$snapshot/before.yaml"; fi
-        echo "$old" > "$snapshot/previous"
-        if [[ -n $vendor ]]; then echo "$APPS" > "$snapshot/vendor"; fi
-        mv -T "$snapshot" "$D/pending"
-        trap 'if [[ $? != 0 ]]; then log "Restoring previous release"; restore_previous "$D/pending"; fi' EXIT
-        if [[ $menu_only != yes ]]; then
-            halt_pair
-            if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
-        fi
+        if has_ag; then save_ag=yes; fi
+        select_restarts "$restart"
     fi
+    # Stage and verify the full release while live apps are still serving.
+    # A full disk or a bad package must never trigger a service stop.
     rel=$(mktemp -d "$D/rel.XXXXXXXX")
+    if [[ $mode == update ]]; then
+        trap 'if [[ $? != 0 && ${rel:-} == "$D"/rel.???????? && ! -L $rel && ! $rel -ef $C ]]; then rm -r -- "$rel"; fi' EXIT
+    fi
     cp -p architecture components on-boot versions manage SHA256SUMS updates.py updates.service "$rel/"
     cp -p open abrir "$rel/"
     cp -a ui "$rel/"
-    # Copy the full release but operate only on the affected services.
     local preserve_panel=no
-    if [[ $menu_only == yes ]] || ! has_ag; then preserve_panel=yes; fi
+    if [[ $restart == @none ]] || ! has_ag; then preserve_panel=yes; fi
     (
         APPS=$full_selection
         parse_apps
@@ -1468,8 +1516,27 @@ deploy() {
         if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
     )
     verify_release "$rel"
+    if [[ $mode == update ]]; then
+        snapshot=$(mktemp -d "$D/snapshot.XXXXXXXX")
+        # Keep a complete backup for older recovery programs. Only a restarted
+        # service may restore its data, including on an explicit rollback.
+        if [[ $save_ag == yes ]]; then
+            cp -p "$D/agh/AdGuardHome.yaml" "$snapshot/before.yaml"
+        fi
+        echo "$old" > "$snapshot/previous"
+        if [[ -n $vendor ]]; then echo "$APPS" > "$snapshot/vendor"; fi
+        if [[ $restart != @all ]]; then
+            echo "$old ${rel##*/} $restart" > "$snapshot/restarts"
+        fi
+        mv -T "$snapshot" "$D/pending"
+        trap 'if [[ $? != 0 ]]; then log "Restoring previous release"; load_apps "$C"; restore_previous "$D/pending" live; fi' EXIT
+        if [[ $restart != @none ]]; then
+            halt_pair
+            if has_ts && [[ -f $D/ts/tailscaled.state ]]; then cp -p "$D/ts/tailscaled.state" "$D/pending/ts.state"; fi
+        fi
+    fi
     link_release "${rel##*/}"
-    if [[ $menu_only != yes ]]; then
+    if [[ $restart != @none ]]; then
         if has_ag; then
             if [[ $mode == update ]]; then python3 -IB "$C/lan.py" quiet-probe; fi
             "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"
@@ -1479,6 +1546,10 @@ deploy() {
         if [[ $mode == install && -f $D/autoupdate ]] && updates_needed; then
             systemctl is-active --quiet "$UPD" || die 'The automatic update service did not start'
         fi
+    fi
+    if [[ $restart != @all ]]; then
+        APPS=$full_selection
+        parse_apps
     fi
     check
     if [[ $mode == install && $TEST == 0 ]]; then wait_lists; fi
@@ -1500,9 +1571,13 @@ deploy() {
             echo "$old ${rel##*/} $APPS" > "$D/.vendor.tmp"
             mv -f "$D/.vendor.tmp" "$D/previous-vendor"
         else rm -f "$D/previous-vendor"; fi
+        if [[ -f $D/pending/restarts ]]; then
+            cp -p "$D/pending/restarts" "$D/.restarts.tmp"
+            mv -f "$D/.restarts.tmp" "$D/previous-restarts"
+        else rm -f "$D/previous-restarts"; fi
         mv -T "$D/pending" "$snapshot"
         trap - EXIT
-        rm -f "$snapshot/previous" "$snapshot/before.yaml" "$snapshot/ts.state" "$snapshot/vendor"
+        rm -f "$snapshot/previous" "$snapshot/before.yaml" "$snapshot/ts.state" "$snapshot/vendor" "$snapshot/restarts"
         rmdir "$snapshot"
     fi
     trap - EXIT
@@ -1578,7 +1653,7 @@ finish_removal() {
     systemctl daemon-reload
     # No remaining service was restarted. A stopped peer must not strand
     # the transaction after the selected app has already been removed.
-    rm -f -- "$D/previous" "$D/previous-vendor"
+    rm -f -- "$D/previous" "$D/previous-vendor" "$D/previous-restarts"
     if [[ $app == adguard ]]; then rm -f -- "$D/before.yaml" "$D/validated-adguard.json"; fi
     for path in "${NEW_FILES[@]}"; do
         if [[ -e $D/$path || -L $D/$path ]]; then rm -r -- "${D:?}/${path:?}"; fi

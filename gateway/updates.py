@@ -265,38 +265,61 @@ def vendor_scope(installed, target):
     return REGISTRY.encode(changed)
 
 
-def menu_only(installed,target):
-    """Only update administration files live. A daemon, unit or network change needs a restart."""
-    prior=verified_entries(installed)
-    incoming=verified_entries(target)
-    old,new=prior.keys(),incoming.keys()
-    before=(installed/'versions').read_text()
-    after=(target/'versions').read_text()
-    if versions(before)!=versions(after):return False
-    if versions(before).keys()-KEYS.keys():return False
-    # Do not let a stale installer silently replace a later management program.
-    prefix=r'^UniFi Gateway (\d+\.\d+\.\d+) · '
-    a,b=(re.match(prefix,v) for v in (before,after))
-    if not a or not b:return False
-    previous,candidate=version(a[1]),version(b[1])
-    if candidate < previous or previous[:2] not in ((1,4),(1,5),(1,6),(1,7)):return False
-    # 1.7 adds a catalog entry without changing the running vendor services.
-    # Keep other cross-series upgrades on the full verification path.
-    if previous[:2]!=candidate[:2] and (previous[:2],candidate[:2])!=((1,6),(1,7)):return False
-    # Templates inside ui/ are inert until an app is installed. Adding a
-    # catalog entry must not interrupt running vendor services. No removals,
-    # changes to live units, or deployments with local services qualify.
-    templates={'ui/gateway/'+name for group in APP_TEMPLATES.values() for name in group}
-    if old-new or (new-old)-templates or new & RETIRED_FILES:return False
-    management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
-                'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
-    required={'architecture','components','manage','versions','updates.service','on-boot','open'}
-    for app in versions(before):
-        required.update(NAMES[app])
-        required.update({'ucg-helper','adguard.service','dns.service','panel.socket','panel.service','lan.py'}
-                        if app=='adguard' else {'tailscale.service','ts_options.py'})
-    if not required.issubset(old):return False
-    return all(prior[p]==incoming[p] for p in old-management-templates)
+def restart_scope(installed, target):
+    """Compare verified runtime files, including network apps. Unknown changes use a full restart."""
+    prior, incoming = verified_entries(installed), verified_entries(target)
+    old, new = prior.keys(), incoming.keys()
+    required = {'architecture','components','manage','versions','updates.service','on-boot','open','updates.py'}
+    templates = {'ui/gateway/'+name for group in APP_TEMPLATES.values() for name in group}
+    if not required <= old or old-new or (new-old)-templates or new & RETIRED_FILES:
+        return '@all'
+    before, after = ((root/'versions').read_text() for root in (installed,target))
+    prefix = r'^UniFi Gateway (\d+\.\d+\.\d+) · '
+    a,b = (re.match(prefix,v) for v in (before,after))
+    if not a or not b:
+        return '@all'
+    previous, candidate = version(a[1]), version(b[1])
+    if candidate < previous or previous[:2] not in ((1,4),(1,5),(1,6),(1,7)):
+        return '@all'
+    if previous[:2] != candidate[:2] and (previous[:2],candidate[:2]) != ((1,6),(1,7)):
+        return '@all'
+
+    management = {'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage',
+                  'ui/install.sh','ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py',
+                  'ui/profile_import.py','ui/compat.py'}
+    changes = {name for name in old-management-templates if prior[name] != incoming[name]}
+    if changes & {'architecture','components','on-boot','updates.service'}:
+        return '@all'
+    try:
+        apps = REGISTRY.members((installed/'components').read_text().strip())
+    except ValueError:
+        return '@all'
+    v1, v2 = versions(before), versions(after)
+    expected = {key if key in NAMES else 'local:'+key for key in apps}
+    if v1.keys() != expected or v2.keys() != expected or not set(apps) <= APP_TEMPLATES.keys():
+        return '@all'
+    restart = []
+    for app in apps:
+        if app in NAMES:
+            runtime = set(NAMES[app]) | set(APP_TEMPLATES[app])
+            if app == 'adguard':
+                runtime.add('ucg-helper')
+            key = app
+        else:
+            runtime = {'local/'+name for name in APP_TEMPLATES[app]}
+            key = 'local:'+app
+        if not runtime <= old:
+            return '@all'
+        if v1[key] != v2[key] or changes & runtime:
+            restart.append(app)
+        changes -= runtime
+    if changes or len(restart) == len(apps):
+        return '@all'
+    return REGISTRY.encode(restart) if restart else '@none'
+
+
+def menu_only(installed, target):
+    return restart_scope(installed, target) == '@none'
 
 def drop_retired_files(target):
     """Old updaters stage every filename from the previous manifest, including two obsolete files."""
@@ -640,6 +663,8 @@ if __name__=='__main__':
         elif sys.argv[1]=='extend':extend(C,Path.cwd(),Path(sys.argv[2]))
         elif sys.argv[1]=='vendor-scope':
             print(vendor_scope(C,Path.cwd()))
+        elif sys.argv[1]=='restart-scope':
+            print(restart_scope(C,Path.cwd()))
         elif sys.argv[1]=='menu-only':
             print('yes' if menu_only(C,Path.cwd()) else 'no')
         elif sys.argv[1]=='delay':

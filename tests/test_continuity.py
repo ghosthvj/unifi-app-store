@@ -1,5 +1,6 @@
 """Compatible upgrades, route selection and expiry without an account."""
 import contextlib
+from itertools import combinations
 import io
 import json
 from pathlib import Path
@@ -21,6 +22,7 @@ class SafeRelease(unittest.TestCase):
         for d,tag in [(self.old,'1.4.0'),(self.new,'1.4.1')]:
             (d/'ui').mkdir(parents=True)
             for name in self.names:(d/name).write_text(name)
+            (d/'components').write_text('both\n')
             (d/'versions').write_text('UniFi Gateway '+tag+' · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6')
             up.refresh_manifest(d,self.names)
     def replace(self,name,value):
@@ -44,7 +46,7 @@ class SafeRelease(unittest.TestCase):
                      'adguard.service','tailscale.service','updates.service','dns.service','panel.socket','panel.service','on-boot'):
             self.replace(name,'different')
             self.assertFalse(up.menu_only(self.old,self.new),name)
-            self.replace(name,name)
+            self.replace(name,(self.old/name).read_text())
     def test_vendor_version_change(self):
         self.replace('versions',(self.new/'versions').read_text().replace('1.106.6','1.106.8'))
         self.assertFalse(up.menu_only(self.old,self.new))
@@ -60,12 +62,58 @@ class SafeRelease(unittest.TestCase):
             self.replace('dns.service','new DNS unit')
             self.assertFalse(up.menu_only(self.old,self.new))
             self.replace('dns.service','dns.service')
-    def test_active_network_apps_require_full_upgrade(self):
+    def test_missing_live_network_app_files_prevent_hot_switch(self):
         for root,number in ((self.old,'1.6.1'),(self.new,'1.7.0')):
             (root/'components').write_text('adguard+stopliga+tailscale\n')
             (root/'versions').write_text(f'UniFi Gateway {number} · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6 · Local stopliga 0.1.1\n')
             up.refresh_manifest(root,self.names)
         self.assertFalse(up.menu_only(self.old,self.new))
+
+    def network_installation(self):
+        self.names.extend(['local/'+name for app in ('movistar','stopliga')
+                           for name in up.APP_TEMPLATES[app]])
+        for root,manager in ((self.old,'1.6.1'),(self.new,'1.7.0')):
+            (root/'local').mkdir()
+            for name in self.names:
+                if name.startswith('local/'):(root/name).write_text(name)
+            (root/'components').write_text('adguard+movistar+stopliga+tailscale\n')
+            (root/'versions').write_text(
+                f'UniFi Gateway {manager} · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6'
+                ' · Local movistar 0.2.1 · Local stopliga 0.1.1\n')
+            up.refresh_manifest(root,self.names)
+
+    def test_hot_manager_update_with_active_network_apps(self):
+        self.network_installation()
+        self.replace('manage','updated manager')
+        self.assertEqual(up.restart_scope(self.old,self.new),'@none')
+        self.replace('versions',(self.new/'versions').read_text().replace('0.1.1\n','0.1.2\n'))
+        self.assertEqual(up.restart_scope(self.old,self.new),'stopliga')
+        self.replace('on-boot','new recovery script')
+        self.assertEqual(up.restart_scope(self.old,self.new),'@all')
+
+    def test_runtime_changes_are_scoped_for_every_combination(self):
+        self.network_installation()
+        runtime={'adguard':'lan.py','movistar':'local/movistar.service',
+                 'stopliga':'local/stopliga.py','tailscale':'tailscaled'}
+        for size in range(1,len(runtime)+1):
+            for keys in combinations(runtime,size):
+                with self.subTest(keys=keys):
+                    for key,path in runtime.items():
+                        (self.new/path).write_text(path+(' changed' if key in keys else ''))
+                    up.refresh_manifest(self.new,self.names)
+                    expected='@all' if size==len(runtime) else up.REGISTRY.encode(keys)
+                    self.assertEqual(up.restart_scope(self.old,self.new),expected)
+
+    def test_unrelated_or_unverified_runtime_cannot_use_partial_restart(self):
+        self.network_installation()
+        self.replace('ucg-helper','new dashboard')
+        self.assertEqual(up.restart_scope(self.old,self.new),'adguard')
+        (self.new/'local/stopliga.py').write_text('changed after packaging')
+        with self.assertRaisesRegex(ValueError,'modified'):
+            up.restart_scope(self.old,self.new)
+        self.replace('components','adguard+movistar+tailscale\n')
+        self.assertEqual(up.restart_scope(self.old,self.new),'@all')
+
     def test_passive_app_templates_only(self):
         extra=['ui/gateway/stopliga.py','ui/gateway/stopliga.service']
         (self.new/'ui/gateway').mkdir()

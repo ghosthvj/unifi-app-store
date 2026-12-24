@@ -62,7 +62,11 @@ Otherwise, choose **Manager updates** to change the store schedule.
 
 To change the app schedule separately, open **Updates → Update apps and choose frequency** and select **Manual only** or **Automatic every 24 hours**.
 
-Apps keep their settings but may restart briefly. Check DNS, dashboard access, Tailscale and Site Manager afterward. Major changes require review. Rolling back the manager pauses automatic manager updates. Rolling back an individual app leaves the manager schedule unchanged.
+The manager verifies the new package before stopping any app. Menu-only changes keep apps running. App changes restart only the affected services when the manager can identify them. Shared or unrecognized changes can restart all apps.
+
+If AdGuard Home restarts, UniFi can answer DNS queries without filtering until the checks pass. Check DNS, dashboard access, Tailscale and Site Manager afterward.
+
+Major changes require review. Rolling back the manager pauses automatic manager updates. Rolling back an individual app leaves the manager schedule unchanged.
 
 ![Manager updates](screenshots/manager-updates.png)
 

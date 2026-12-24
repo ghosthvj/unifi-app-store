@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.7.1) · 2026-12-24
+
+**Keep unaffected apps running during manager updates**
+
+- **Fewer restarts.** Menu-only updates keep apps running even with StopLiga or Movistar installed. A change to one app restarts just that app when the manager can identify all affected files. Shared or unknown changes can still restart all apps.
+- **Safer updates.** The manager copies and verifies the entire package before stopping services. A damaged copy is rejected while apps are still running.
+- **Recovery.** Rollback and repair track the affected apps so they can preserve the running AdGuard dashboard and its latest settings when another app changes. If AdGuard itself restarts, DNS queries can briefly use UniFi without filtering.
+- **How to update.** With StopLiga or Movistar installed, rerun the [installer](https://github.com/jcastro/unifi-app-store/blob/v1.7.1/README.md#quick-start) and choose **Updates → Update and keep selected apps and data**. Automatic manager updates remain paused for these apps.
+
 ## [1.7.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.7.0) · 2026-12-24
 
 **StopLiga joins the catalog and Movistar detects switch ports on the UCG Fiber**
