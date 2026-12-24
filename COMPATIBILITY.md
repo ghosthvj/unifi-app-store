@@ -1,9 +1,16 @@
 # Gateway compatibility · 1.5.4
 
-**Reference hardware** · UCG Fiber (ARM64). The installer checks each gateway’s capabilities before making changes.
+The installer checks each gateway’s capabilities before making changes.
+
+| Gateway | UniFi OS | Network | Hardware tests |
+| --- | --- | --- | --- |
+| [UCG Fiber](TESTING.md#ucg-fiber-results) | 6.0.19 | 11.1.61 | Both apps running after reboot |
+| [UniFi Express 7 (UX7)](TESTING.md#unifi-express-7-results) | 5.2.17 | 10.6.111 | Both apps passed isolated tests, separately and together. Tailscale remained signed out. |
+
+The installer displays one of these results:
 
 - **Verified** identifies the reference UCG Fiber on UniFi OS 6.0.19 and Network 11.1.61. The selected app still needs to pass its own checks.
-- **Compatible** means the gateway passed initial checks on another model or software combination. Hardware behavior on that build remains unverified.
+- **Compatible** means the gateway passed initial checks on another model or software combination. See the table above for the tests completed on that hardware.
 - **Unsupported** means an essential check failed. Resolve the reported issue before continuing.
 
 | Check | Requirement |

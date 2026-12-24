@@ -11,7 +11,20 @@ Confirm that [Site Manager](https://unifi.ui.com/) shows the gateway online. If 
 
 **[Share your results](https://github.com/jcastro/unifi-app-store/issues/new?template=gateway-test.yml)** even if everything worked or setup stopped at the compatibility check. Reports are public. Omit credentials, login links, IP addresses, device names, screenshots and raw logs.
 
-## UCG Fiber results
+## Gateway results
+
+### UniFi Express 7 results
+
+UniFi App Store 1.5.4 passed isolated trials on one ARM64 UX7 running UniFi OS 5.2.17 and Network 10.6.111. AdGuard Home 1.0.3 and Tailscale 1.106.6 started separately and together.
+
+- **AdGuard Home** passed positive and blocked DNS checks over UDP and TCP. The local dashboard API required authentication. With the default AdGuard DNS filter and Tailscale running, all 20 UDP and 20 TCP queries for a listed domain returned `0.0.0.0`.
+- **Tailscale** stayed in `NeedsLogin`. The isolated node saved and cleared a test subnet and IPv4/IPv6 exit node settings. No routes were shared with a tailnet.
+- **Resources** at 61 seconds were about 61 MiB RSS for AdGuard Home and 29 MiB RSS for Tailscale, with 1,014 MiB available on the gateway. Neither process restarted. These figures describe a short test with no VPN traffic.
+- **Cleanup** removed both temporary apps. Site Manager stayed accessible. The boot ID, IPv4 routes, policy rules, DNS listeners and resolver configuration matched the baseline.
+
+Still untested on this model: persistent installation, LAN filtering, remote dashboard access, authenticated VPN traffic, reboot recovery and firmware upgrades.
+
+### UCG Fiber results
 
 On December 23, 2026, one UCG Fiber running UniFi OS 6.0.19 and Network 11.1.61 completed a reboot with UniFi App Store 1.5.0. Both apps started automatically.
 
