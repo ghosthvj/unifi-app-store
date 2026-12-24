@@ -135,7 +135,8 @@ class Setup(unittest.TestCase):
         for keys in [('tv',),('voice',),('tv','voice')]:
             with self.subTest(services=keys),tempfile.TemporaryDirectory() as d,patch.object(ms,'command') as cmd:
                 path=Path(d)
-                plan=ms.prepare(ms.validate(selected(*keys)),STATE,path)
+                with patch.object(ms,'LEASE',path/'lease'):
+                    plan=ms.prepare(ms.validate(selected(*keys)),STATE,path)
                 cmd.assert_not_called()
                 self.assertEqual(json.loads((path/'plan.json').read_text())['parent'],'eth4')
                 self.assertEqual((path/'proxy.conf').exists(),'tv' in keys)
@@ -177,6 +178,19 @@ class Setup(unittest.TestCase):
         with self.assertRaises(ValueError):list(ucg.local_payload('movistar',{}))
 
 
+    def test_voice_dhcp_script_is_executable_outside_run(self):
+        self.assertFalse(str(ms.LEASE).startswith(str(ms.RUN)+'/'))
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(ms,'LEASE',Path(d)/'lease'), patch.object(ms,'command'):
+            path=Path(d)
+            plan=ms.prepare(ms.validate(selected('voice')),STATE,path)
+            program=list(ms.start_programs(plan))[0]
+            self.assertEqual(program[program.index('-s')+1],str(ms.LEASE))
+            self.assertTrue(ms.LEASE.stat().st_mode & 0o100)
+            self.assertEqual(ms.LEASE.stat().st_mode & 0o077,0)
+
+
+
 class Lifecycle(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
@@ -185,6 +199,9 @@ class Lifecycle(unittest.TestCase):
         target=patch.object(ms,'RUN',self.folder)
         target.start()
         self.addCleanup(target.stop)
+        lease=patch.object(ms,'LEASE',self.folder/'lease')
+        lease.start()
+        self.addCleanup(lease.stop)
 
     def test_firewall_and_routing_are_scoped(self):
         for dev,service in ms.devices(SETTINGS).items():
