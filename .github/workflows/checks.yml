@@ -59,25 +59,13 @@ jobs:
         if: "!cancelled() && matrix.python != '3.9'"
         run: python3 -IB ci/memory.py
 
-  mac:
-    name: macOS · wizard and menu
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    # Use the standard Apple Silicon pool for manual retries and new releases.
-    runs-on: macos-15
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: python3 -EB -m unittest discover -s tests -v
-
   distribution:
     outputs:
       bundle: ${{ steps.bundle.outputs.name }}
     name: ZIP, changelog and release
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    needs: [compatibility, mac]
+    needs: compatibility
     if: "!cancelled()"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +91,7 @@ jobs:
       - id: bundle
         run: echo "name=release-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Keep the ZIP, checksum and release notes for seven days
-        if: needs.compatibility.result == 'success' && (needs.mac.result == 'success' || needs.mac.result == 'skipped') && github.event_name != 'pull_request' && github.event_name != 'release'
+        if: needs.compatibility.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.bundle.outputs.name }}
@@ -117,7 +105,7 @@ jobs:
 
   publish:
     name: Publish verified stable release
-    needs: [compatibility, mac, distribution]
+    needs: [compatibility, distribution]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 8

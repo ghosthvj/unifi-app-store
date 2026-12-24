@@ -42,7 +42,15 @@ This run covered one reboot on the same firmware. A physical firmware upgrade, l
 
 ## Local checks
 
-Run these from a clean checkout. Use Python 3.9 or later.
+Use Python 3.9 or later. Before tagging a release, run the Mac tests locally.
+
+```sh
+bash ci/check-mac.sh
+```
+
+This tests a temporary copy of the last commit. Uncommitted edits are excluded. To check a published version, pass its tag, for example `bash ci/check-mac.sh v1.6.1`. The command does not push code or contact a gateway.
+
+For the full set of packaging checks, use a clean checkout.
 
 ```sh
 python3 -EB -m unittest discover -s tests
@@ -56,7 +64,7 @@ The build also runs the test suite from the extracted ZIP. An existing ZIP for t
 
 ## What GitHub tests
 
-[Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml) run on pushes, pull requests, version tags and release events. Manual and release runs also include macOS.
+[Installer checks](https://github.com/jcastro/unifi-app-store/actions/workflows/checks.yml) run on Linux ARM64 and x86-64 on pushes, pull requests, version tags, release events and manual runs. Publishing depends on the Linux tests and package checks. No hosted Mac is required.
 
 | Area | Coverage |
 | --- | --- |
