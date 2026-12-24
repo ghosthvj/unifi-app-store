@@ -146,7 +146,7 @@ touch on-boot versions updates.py updates.service open abrir local/stopliga.{ser
 touch ucg-helper AdGuardHome adguard.service dns.service panel.service panel.socket lan.py
 touch tailscale tailscaled tailscale.service ts_options.py
 echo new > SHA256SUMS
-cp -R components manage ui versions updates.py ucg-helper lan.py local "$C/"
+cp -R components manage ui versions updates.py ucg-helper AdGuardHome tailscale tailscaled lan.py local "$C/"
 echo previous > "$C/SHA256SUMS"
 load_apps "$C"
 preflight(){ :; }
@@ -197,8 +197,18 @@ fi
         for plan in ('@none','stopliga','tailscale'):
             with self.subTest(plan=plan):
                 events=self.run_manager('PLAN='+plan+'\n'+r'''
+if [[ $PLAN == tailscale ]]; then echo changed > tailscale; echo changed > tailscaled; fi
 deploy update
 [[ "$C/ucg-helper" -ef "$D/rel.old/ucg-helper" ]]
+[[ "$C/AdGuardHome" -ef "$D/rel.old/AdGuardHome" ]]
+[[ ! "$C/versions" -ef "$D/rel.old/versions" ]]
+for name in tailscale tailscaled; do
+    if [[ $PLAN == tailscale ]]; then
+        [[ ! "$C/$name" -ef "$D/rel.old/$name" ]]
+    else
+        [[ "$C/$name" -ef "$D/rel.old/$name" ]]
+    fi
+done
 echo edited > "$D/agh/AdGuardHome.yaml"
 restore_previous
 [[ $(readlink "$C") == rel.old && ! -e $D/previous-restarts ]]
@@ -210,6 +220,29 @@ restore_previous
                 self.assertFalse(any('clear' in event for event in events))
                 self.assertGreaterEqual(events.count('checked'),2)
                 if stops:self.assertLess(events.index('verified'),events.index(stops[0]))
+
+    def test_script_change_reuses_identical_binary_even_if_daemon_restarts(self):
+        self.run_manager(r'''
+PLAN=tailscale
+echo changed > tailscale
+deploy update
+[[ "$C/tailscaled" -ef "$D/rel.old/tailscaled" ]]
+[[ ! "$C/tailscale" -ef "$D/rel.old/tailscale" ]]
+[[ $(cat "$C/tailscale") == changed && ! -s "$D/rel.old/tailscale" ]]
+''')
+
+    def test_binary_copy_fallback_does_not_replace_a_staged_file(self):
+        self.run_manager(r'''
+echo checked > events
+mkdir stage
+ln(){ return 1; }
+echo candidate > tailscale
+stage_binary tailscale yes stage
+[[ $(cat stage/tailscale) == candidate && ! stage/tailscale -ef "$C/tailscale" ]]
+echo different > tailscale
+if (stage_binary tailscale yes stage); then exit 1; fi
+[[ $(cat stage/tailscale) == candidate ]]
+''')
 
     def test_staging_failure_leaves_every_unit_running(self):
         events=self.run_manager('PLAN=stopliga\nFAIL_STAGE=yes\ndeploy update\n',False)

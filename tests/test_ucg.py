@@ -154,6 +154,22 @@ class NetworkTests(unittest.TestCase):
 
 
 class BundleTests(unittest.TestCase):
+    def test_new_archive_verified_before_rename_and_cache_rechecked(self):
+        def download(args,check):
+            self.assertIn('--max-filesize',args)
+            Path(args[args.index('-o')+1]).write_bytes(b'archive')
+        sources={'app.tgz':('https://example.test/vendor',hashlib.sha256(b'archive').hexdigest(),{})}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(ucg,'CACHE',Path(tmp)), \
+                patch.object(ucg,'selected_sources',return_value=sources),patch.object(ucg,'report'), \
+                patch.object(ucg.sp,'run',side_effect=download) as curl, \
+                patch.object(ucg,'verified',wraps=ucg.verified) as check:
+            ucg.fetch()
+            check.assert_called_once()
+            (Path(tmp)/'app.tgz').write_bytes(b'corrupt')
+            with self.assertRaisesRegex(ValueError,'SHA-256'):
+                ucg.fetch()
+            curl.assert_called_once()
+
     def test_pins(self):
         for url, pin, _ in ucg.SOURCES.values():
             self.assertRegex(pin, r"^[0-9a-f]{64}$")

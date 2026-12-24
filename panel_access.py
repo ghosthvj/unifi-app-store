@@ -268,7 +268,7 @@ def serve(endpoint, dev, cert, key):
     if str(primary.ip) != host:
         raise ValueError('Dashboard address changed')
     opened, groups = listeners(primary, policy, dev, (host, int(port)))
-    for num, sock in enumerate(opened, 3):
+    for num in range(3, 3 + len(opened)):
         os.set_inheritable(num, True)
     os.environ['LISTEN_FDS'] = str(len(opened))
     helper = str(D/'current/ucg-helper')

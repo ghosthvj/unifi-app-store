@@ -55,8 +55,12 @@ class Settings(unittest.TestCase):
         for items in [['::/0'],['0.0.0.0/0'],['10.2.0.0/15'],['1.1.1.1/32'],['10.2.0.0/16','10.2.0.0/17']]:
             with self.assertRaises(ValueError):ts.public('Running',prefs(AdvertiseRoutes=items))
     def test_malformed_prefs(self):
-        for val in [prefs(ShieldsUp=1),prefs(Hostname='bad\nvalue'),prefs(AdvertiseRoutes='all'),{}]:
+        for val in [prefs(ShieldsUp=1),prefs(Hostname='bad\nvalue'),prefs(AdvertiseRoutes='all'),
+                    prefs(AdvertiseRoutes={}),{},None]:
             with self.assertRaises(ValueError):ts.public('Running',val)
+        for val in ('null','[]','{"Self":"bad"}'):
+            with patch.object(ts,'ts',return_value=val),self.assertRaises(ValueError):
+                ts.info()
     def test_static_protections(self):
         for exit_node in (True,False):
             for routes in ([],['10.25.0.0/24']):
@@ -165,6 +169,20 @@ class Settings(unittest.TestCase):
             ts.change('ts-options','','false','true','')
             self.assertEqual(go.call_args.args[0],'set')
             wait.assert_called_once_with(current(incoming=True))
+    def test_timed_out_change_restores_previous_preferences(self):
+        timeout=ts.sp.TimeoutExpired('set',12)
+        with patch.object(ts,'info',side_effect=[current(),current(incoming=True)]), \
+                patch.object(ts,'wait') as wait,patch.object(ts,'ts',side_effect=[timeout,'']) as go:
+            with self.assertRaisesRegex(ValueError,'restored'):
+                ts.change('ts-options','','false','true','')
+            self.assertEqual(go.call_count,2)
+            self.assertIn('--shields-up=true',go.call_args.args)
+            wait.assert_called_once_with(current())
+    def test_rejected_change_does_not_pause_an_unchanged_node(self):
+        with patch.object(ts,'info',return_value=current()),patch.object(ts,'ts',side_effect=ValueError) as go:
+            with self.assertRaisesRegex(ValueError,'Previous settings verified'):
+                ts.change('ts-options','','false','true','')
+            self.assertEqual(go.call_count,1)
     def test_recover_if_not_confirmed(self):
         with patch.object(ts,'info',return_value=current()),patch.object(ts,'wait',side_effect=[ValueError(),None]),patch.object(ts,'ts') as go:
             with self.assertRaisesRegex(ValueError,'restored'):ts.change('ts-options','','false','true','')

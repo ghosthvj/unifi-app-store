@@ -372,6 +372,14 @@ class Refresh(unittest.TestCase):
         self.old.write_text('||old.example^\n'*200)
         self.sig=lan.cache_signature(self.active,self.src)
 
+    def test_idle_maintenance_parses_settings_once_and_skips_memory_poll(self):
+        with patch.object(lan,'filter_inputs',wraps=lan.filter_inputs) as parse, \
+                patch.object(lan,'memory_capacity') as memory,patch.object(lan,'registry_download') as download:
+            lan.review_cache()
+            parse.assert_called_once_with(self.raw)
+            memory.assert_not_called()
+            download.assert_not_called()
+
     def prepare(self,line='||new.example^\n'):
         def fetch(number,path,seconds):
             self.assertEqual(number,70)

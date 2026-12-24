@@ -121,11 +121,13 @@ def fetch(arch="arm64", apps="both"):
             with tempfile.TemporaryDirectory(dir=CACHE) as d:
                 temp = Path(d) / name
                 sp.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
-                        "-fsSL", "--max-time", "180", "--retry", "2", "-o", str(temp), url],
+                        "-fsSL", "--max-time", "180", "--max-filesize", str(96 << 20),
+                        "--retry", "2", "-o", str(temp), url],
                        check=True)
                 verified(temp, pin)
                 temp.replace(path)
-        verified(path, pin)
+        else:
+            verified(path, pin)
         report(('checksum',name),f"SHA-256 OK · {name}")
 
 

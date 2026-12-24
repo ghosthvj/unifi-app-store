@@ -39,6 +39,15 @@ def feed(rows, **kwargs):
 
 
 class Feed(unittest.TestCase):
+    def test_repeated_isp_labels_are_parsed_once_per_feed(self):
+        rows=[row(name='DIGI'),row(name=' digi ')]*20
+        with patch.object(sl,'provider',wraps=sl.provider) as normalize:
+            got=sl.parse_feed(feed(rows,blocked=True),NOW,'digi',preview=True)
+            self.assertEqual(normalize.call_count,3)
+            self.assertEqual(got['providers'],{'DIGI':1})
+        with self.assertRaisesRegex(sl.Problem,'Invalid ISP'):
+            sl.parse_feed(feed(rows+[row(name=[])]),NOW)
+
     def test_reference_threshold_and_isp_scope(self):
         rows=[row('1.1.1.'+str(i),isp) for i in range(1,12) for isp in ('ISP 1','ISP 2','DIGI')]
         self.assertFalse(sl.parse_feed(feed(rows[:-1]+[row('1.1.1.11',' isp 2 ')]),NOW)['blocked'])
@@ -634,6 +643,37 @@ class Policy(unittest.TestCase):
         with patch.object(sl,'download',side_effect=sl.zlib.error('invalid compressed data')):
             self.assertIn('Routing off',sl.sync(True))
         self.assertFalse(self.api.rows[0]['enabled'])
+
+    def test_delayed_tick_unlocks_and_syncs_once_after_a_switch(self):
+        self.enable()
+        (sl.ROOT/'enabled').touch()
+        pending=sl.ROOT/'pending'
+        pending.mkdir()
+        def finish(_):
+            with (sl.RUN/'lock').open('a') as lock:
+                sl.fcntl.flock(lock,sl.fcntl.LOCK_EX | sl.fcntl.LOCK_NB)
+                self.assertFalse(self.api.writes)
+                pending.rmdir()
+        with patch('signal.alarm'),patch.object(sl.time,'sleep',side_effect=finish) as wait:
+            sl.main(['tick'])
+            wait.assert_called_once()
+            sl.main(['tick'])
+        self.assertEqual([m for m,_,_ in self.api.writes],['POST','PUT'])
+
+    def test_delayed_tick_is_bounded_and_respects_disabled_apps(self):
+        (sl.ROOT/'enabled').touch()
+        (sl.ROOT/'pending').mkdir()
+        with patch('signal.alarm'),patch.object(sl.time,'sleep') as wait,patch.object(sl,'sync') as sync:
+            sl.main(['tick'])
+            self.assertGreater(wait.call_count,0)
+            self.assertLess(sum(c.args[0] for c in wait.call_args_list),60)
+            for marker in (sl.RUN/'suspended',sl.WORK/'removing',sl.ROOT/'enabled'):
+                wait.reset_mock()
+                wait.side_effect=lambda _,p=marker: p.unlink() if p.name=='enabled' else p.touch()
+                sl.main(['tick'])
+                wait.assert_called_once()
+                marker.unlink(missing_ok=True)
+            sync.assert_not_called()
 
     def test_suspending_keeps_credentials_and_stops_background_sync(self):
         self.enable()

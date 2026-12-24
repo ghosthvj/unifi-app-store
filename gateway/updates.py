@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Update apps to stable versions independently of UniFi OS and the installer."""
 from __future__ import annotations
+import errno
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ AGH_API='https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest'
 TS_BASE='https://pkgs.tailscale.com/stable/'
 VERSION=r'(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})\.(?:0|[1-9]\d{0,3})'
 NAMES={'adguard':('AdGuardHome',),'tailscale':('tailscale','tailscaled')}
+VENDOR_FILES=frozenset(name for binaries in NAMES.values() for name in binaries)
 KEYS={'adguard':'AdGuard Home v','tailscale':'Tailscale '}
 
 def require(ok,why):
@@ -160,18 +162,27 @@ def refresh_manifest(base,names):
     with tmp.open('x') as out:out.write(body)
     tmp.replace(base/'SHA256SUMS')
 
-def stage_app_file(installed, name, target):
-    """Keep the live HTTPS executable identifiable through a release switch."""
+def stage_app_file(installed, name, target, *, live_panel=True):
+    """Stage an unchanged, verified file. Only immutable executables can share storage."""
     src=installed/name
     dst=target/name
-    dst.parent.mkdir(parents=True,exist_ok=True)
-    if name=='ucg-helper':
+    dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    require(not src.is_symlink() and src.is_file() and not dst.is_symlink() and not dst.exists(),
+            'Invalid staging file')
+    if name=='ucg-helper' and live_panel:
         # wait_ready() checks /proc/<pid>/exe against this exact file.
         # Both release directories are under /data. Never replace a live
         # helper with a copy or write to the linked executable in place.
         os.link(src,dst,follow_symlinks=False)
-    else:
-        shutil.copy2(src,dst)
+        return
+    if name in VENDOR_FILES:
+        try:
+            os.link(src,dst,follow_symlinks=False)
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV,errno.EPERM,errno.EOPNOTSUPP,errno.EMLINK,errno.ENOSYS):
+                raise
+    shutil.copy2(src,dst)
 
 def without_app(installed, app, target):
     """Stage a verified release for the remaining apps, without copying user data."""
@@ -298,12 +309,19 @@ def restart_scope(installed, target):
     expected = {key if key in NAMES else 'local:'+key for key in apps}
     if v1.keys() != expected or v2.keys() != expected or not set(apps) <= APP_TEMPLATES.keys():
         return '@all'
+    # This file ships in every menu but is only launched by the AdGuard
+    # dashboard unit. Older releases may not have a separate panel module.
+    panel = 'ui/panel_access.py'
+    if 'adguard' not in apps:
+        changes.discard(panel)
     restart = []
     for app in apps:
         if app in NAMES:
             runtime = set(NAMES[app]) | set(APP_TEMPLATES[app])
             if app == 'adguard':
                 runtime.add('ucg-helper')
+                if panel in old:
+                    runtime.add(panel)
             key = app
         else:
             runtime = {'local/'+name for name in APP_TEMPLATES[app]}
@@ -354,7 +372,11 @@ def retain_newer(installed,target):
     for app in keep:
         for name in NAMES[app]:
             require(name in prior and name in names,'Missing verified binary')
-            shutil.copy2(installed/name,target/name)
+            # Never write through an existing link, even when re-staging a package.
+            with tempfile.TemporaryDirectory(dir=target) as folder:
+                replacement=Path(folder)/name
+                shutil.copy2(installed/name,replacement)
+                replacement.replace(target/name)
         b=b.replace(KEYS[app]+new[app],KEYS[app]+old[app])
     (target/'versions').write_text(b)
     refresh_manifest(target,names)
@@ -366,9 +388,7 @@ def stage(current,changes,arch,target):
     require(excluded.issubset(names),'This app is not part of this installation')
     for name in names:
         if name in excluded:continue
-        dst=target/name
-        dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-        shutil.copy2(current/name,dst)
+        stage_app_file(current,name,target,live_panel=False)
     body=(target/'versions').read_text()
     old=versions(body)
     for artifact in changes:
@@ -529,10 +549,10 @@ def stage_manager(current,archive,number,target):
                     files.append('ui/'+member)
         for name in files:
             dest=target/name
-            dest.parent.mkdir(parents=True,exist_ok=True)
             if name in vendor or name in ('architecture','components'):
-                shutil.copy2(current/name,dest)
+                stage_app_file(current,name,target)
                 continue
+            dest.parent.mkdir(parents=True,exist_ok=True)
             if name=='versions':
                 body=(' · '.join(['UniFi Gateway '+number,*before[1:]])+'\n').encode()
             elif name=='ucg-helper':

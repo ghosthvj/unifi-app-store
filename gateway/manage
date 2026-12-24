@@ -1398,6 +1398,21 @@ check_legacy_filter() {
     log 'Old gateway redirect removed. Remote clients may now use UniFi DNS.'
 }
 
+# Reuse only verified, unchanged executables from the active release.
+# Never link a caller's upload, mutable settings or files we plan to edit.
+stage_binary() {
+    local name=$1 unchanged=$2 dest=$3
+    [[ ! -e $dest/$name && ! -L $dest/$name ]] || die 'Unexpected staging file'
+    # A service restart may only reflect a script change. Compare its binary
+    # when the verified restart plan did not already establish equality.
+    if [[ -f $C/$name && ! -L $C/$name ]] &&
+        { [[ $unchanged == yes ]] || cmp -s "$C/$name" "$name"; } &&
+        ln "$C/$name" "$dest/$name" 2>/dev/null; then
+        return 0
+    fi
+    cp -p "$name" "$dest/"
+}
+
 deploy() {
     local key mode=$1 rel old='' seed snapshot baseline='' ts_before='' updated restart=@all
     local vendor=${4:-} full_selection=$APPS save_ag=no
@@ -1494,8 +1509,9 @@ deploy() {
     cp -p architecture components on-boot versions manage SHA256SUMS updates.py updates.service "$rel/"
     cp -p open abrir "$rel/"
     cp -a ui "$rel/"
-    local preserve_panel=no
+    local preserve_panel=no preserve_ts=no
     if [[ $restart == @none ]] || ! has_ag; then preserve_panel=yes; fi
+    if [[ $restart == @none ]] || ! has_ts; then preserve_ts=yes; fi
     (
         APPS=$full_selection
         parse_apps
@@ -1504,16 +1520,21 @@ deploy() {
             for key in "${EXTRAS[@]}"; do cp -p "local/$key.py" "local/$key.service" "$rel/local/"; done
         fi
         if has_ag; then
-            cp -p AdGuardHome adguard.service dns.service panel.service panel.socket lan.py "$rel/"
+            stage_binary AdGuardHome "$preserve_panel" "$rel"
+            cp -p adguard.service dns.service panel.service panel.socket lan.py "$rel/"
             if [[ $preserve_panel == yes ]]; then
                 # The live dashboard must still match /proc/<pid>/exe after the switch.
                 cmp -s "$C/ucg-helper" ucg-helper || die 'Dashboard helper changed during update'
                 ln "$C/ucg-helper" "$rel/ucg-helper"
             else
-                cp -p ucg-helper "$rel/"
+                stage_binary ucg-helper no "$rel"
             fi
         fi
-        if has_ts; then cp -p tailscale tailscaled tailscale.service ts_options.py "$rel/"; fi
+        if has_ts; then
+            stage_binary tailscale "$preserve_ts" "$rel"
+            stage_binary tailscaled "$preserve_ts" "$rel"
+            cp -p tailscale.service ts_options.py "$rel/"
+        fi
     )
     verify_release "$rel"
     if [[ $mode == update ]]; then

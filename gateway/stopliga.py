@@ -131,7 +131,7 @@ def parse_feed(source, now, isp='', *, preview=False):
     stream = Stream(source)
     chosen = provider(isp)
     meta, seen, providers, latest = {}, set(), {}, {}
-    names = {}
+    names, known = {}, {}
     cutoff = now - 86400 - MAX_AGE
     count = 0
     stream.take('{')
@@ -152,11 +152,18 @@ def parse_feed(source, now, isp='', *, preview=False):
                 count += 1
                 require(isinstance(row, dict) and count <= 100000, 'Invalid feed row')
                 value = row.get('isp', '')
-                name = provider(value)
-                name = names.setdefault(name, name)
-                require(len(names) <= 256, 'Too many providers')
-                if name and re.fullmatch(r'[\w .+-]{1,40}', value.strip()):
-                    providers.setdefault(name, value.strip())
+                # Most history rows repeat the same handful of provider labels.
+                # Bound raw spellings separately from the normalized ISP limit.
+                require(isinstance(value, str), 'Invalid ISP')
+                name = known.get(value)
+                if name is None:
+                    name = provider(value)
+                    name = names.setdefault(name, name)
+                    require(len(names) <= 256, 'Too many providers')
+                    if name and re.fullmatch(r'[\w .+-]{1,40}', value.strip()):
+                        providers.setdefault(name, value.strip())
+                    if len(known) < 256:
+                        known[value] = name
                 changes = row.get('stateChanges')
                 require(isinstance(changes, list) and changes, 'Missing status history')
                 # A late-arriving report can be older than the preceding entry.
@@ -954,6 +961,26 @@ def summary():
             ) + ' · ' + when
 
 
+def scheduled_sync():
+    """Retry a tick that landed inside the manager's switch or rollback."""
+    import signal
+    for delay in (0, 3, 6, 12, 24):
+        if delay:
+            # Never keep the policy lock while waiting for the manager.
+            time.sleep(delay)
+        with locked():
+            if ((RUN/'suspended').exists() or not (ROOT/'enabled').is_file()
+                    or (WORK/'removing').exists()):
+                return
+            if not (ROOT/'pending').exists():
+                if delay:
+                    signal.alarm(105)
+                sync(False)
+                return
+    # An interrupted upgrade needs Repair. Leave the policy alone and let
+    # the service resume its regular schedule instead of polling forever.
+
+
 def main(args):
     import signal
     signal.alarm(105)
@@ -980,6 +1007,8 @@ def main(args):
         settings(Path(args[1]).read_bytes())
     elif args == ['status']:
         print('StopLiga · ' + summary())
+    elif args == ['tick']:
+        scheduled_sync()
     else:
         with locked():
             if args == ['info']:
@@ -995,13 +1024,8 @@ def main(args):
                 clear(json.loads(sys.stdin.buffer.read(1024)))
             elif args in (['remove'], ['suspend']):
                 clear(keep=args == ['suspend'])
-            elif args in (['sync'], ['tick']):
-                if args == ['tick'] and ((ROOT/'pending').exists() or (RUN/'suspended').exists()
-                                         or not (ROOT/'enabled').is_file()):
-                    return
-                result = sync(args == ['sync'])
-                if args == ['sync']:
-                    print('StopLiga · ' + result)
+            elif args == ['sync']:
+                print('StopLiga · ' + sync(True))
             else:
                 raise Problem('Unknown StopLiga action')
 

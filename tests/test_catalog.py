@@ -273,6 +273,15 @@ class Catalog(unittest.TestCase):
                 os.close(slave)
                 os.close(master)
 
+    def test_text_console_lists_every_network_even_when_the_screen_is_short(self):
+        labels=['Network-'+str(i) for i in range(1,13)]
+        with patch.object(selector,'keyboard',return_value=nullcontext(None)), \
+                patch.object(selector,'viewport',return_value=(60,12)), \
+                patch('builtins.input',return_value='1,12'),redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(selector.network_picker(labels,w.ink),[0,11])
+        self.assertIn('12  Network-12',out.getvalue())
+        self.assertNotIn('\033[J',out.getvalue())
+
     def test_invalid_network_selection_replaces_the_existing_list(self):
         for keys,warning in [(b' \n','Select at least one network.'),(b'1,1\n','without duplicates.')]:
             with patch.object(selector,'keyboard',return_value=nullcontext(1)), \

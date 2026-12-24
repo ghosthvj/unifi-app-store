@@ -428,6 +428,19 @@ def migrate_probe(path):
         temp.unlink(missing_ok=True)
 
 
+def read_dns_frame(sock, size, deadline):
+    """TCP may split even the two-byte length. Share one timeout across reads."""
+    data=bytearray()
+    while len(data)<size:
+        remaining=deadline-time.monotonic()
+        require(remaining>0,'DNS response timed out')
+        sock.settimeout(remaining)
+        part=sock.recv(size-len(data))
+        require(part,'Incomplete DNS response')
+        data.extend(part)
+    return data
+
+
 def probe(host,port,tcp):
     # Marker DNS A used exclusively to check the local filter.
     xid=os.urandom(2)
@@ -437,13 +450,14 @@ def probe(host,port,tcp):
         s.connect((host,port))
         if tcp:
             s.sendall(len(query).to_bytes(2,'big')+query)
-            size=int.from_bytes(s.recv(2,socket.MSG_WAITALL),'big')
+            deadline=time.monotonic()+1.3
+            size=int.from_bytes(read_dns_frame(s,2,deadline),'big')
             require(54<=size<=1024,'Invalid DNS response length')
-            out=s.recv(size,socket.MSG_WAITALL)
+            out=read_dns_frame(s,size,deadline)
         else:
             s.sendall(query)
             out=s.recv(1024)
-        require(len(out)>=54 and out[:2]==xid and out[2]&0x80 and not out[3]&15 and out[4:8]==b'\0\1\0\1'
+        require(len(out)>=54 and out[:2]==xid and out[2]&0x82==0x80 and not out[3]&15 and out[4:8]==b'\0\1\0\1'
                 and out[12:38]==query[12:] and out[38:44]==b'\xc0\x0c\0\1\0\1'
                 and out[48:54]==b'\0\4\0\0\0\0','Could not confirm DNS blocking')
 
@@ -771,11 +785,12 @@ def filter_inputs(text):
     return enabled,custom
 
 
-def filter_load(home):
+def filter_snapshot(home):
     cfg=home/'AdGuardHome.yaml'
     require(not home.is_symlink() and not cfg.is_symlink() and cfg.is_file() and
             0<cfg.stat().st_size<=2*MIB,'Unsupported settings file')
-    enabled,size=filter_inputs(cfg.read_text(encoding='utf-8'))
+    raw=cfg.read_text(encoding='utf-8')
+    enabled,size=filter_inputs(raw)
     folder=home/'data/filters'
     require(not folder.parent.is_symlink() and not folder.is_symlink(),'Unexpected cache directory')
     missing=0
@@ -786,6 +801,11 @@ def filter_load(home):
             size+=length
         else:
             missing+=1
+    return raw,enabled,size,missing
+
+
+def filter_load(home):
+    _,enabled,size,missing=filter_snapshot(home)
     return len(enabled),size,missing
 
 
@@ -989,6 +1009,10 @@ CACHE_MAX=128*MIB
 def update_sources(raw):
     """Only public, canonical registry IDs qualify for background downloads."""
     ids,_=filter_inputs(raw)
+    return registry_sources(raw,ids)
+
+
+def registry_sources(raw,ids):
     if raw.lstrip().startswith('{'):
         data=json.loads(raw)
         hours=data['filtering']['filters_update_interval']
@@ -1257,18 +1281,17 @@ def review_cache():
     if had_window and pressure_ok():
         total,available,anon,actual=memory_capacity()
         if actual:review_headroom(cache_paths()[1],actual,total,available,anon,False)
-    count,size,missing=filter_load(home)
-    if not count or missing or size>CACHE_MAX:return
-    raw=(home/'AdGuardHome.yaml').read_text()
-    try:interval,sources=update_sources(raw)
+    raw,enabled,size,missing=filter_snapshot(home)
+    if not enabled or missing or size>CACHE_MAX:return
+    try:interval,sources=registry_sources(raw,enabled)
     except (KeyError,TypeError,ValueError,AttributeError):return
     active,root=cache_paths()
     signature=cache_signature(active,sources)
     now=time.time()
     due={key for key,_,_,stamp in signature if 120<stamp/1e9+interval-now<=900}
+    if not due:return
     total,available,anon,actual=memory_capacity()
     if not actual or not pressure_ok():return
-    if not due:return
     size=cache_weight(active,root,signature,size)
     need,budget=memory_plan(total,available,anon,size,0)
     stage=size>=21*MIB or (size>=14*MIB and need>budget)

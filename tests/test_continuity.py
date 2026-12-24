@@ -1,5 +1,6 @@
 """Compatible upgrades, route selection and expiry without an account."""
 import contextlib
+import errno
 from itertools import combinations
 import io
 import json
@@ -28,6 +29,42 @@ class SafeRelease(unittest.TestCase):
     def replace(self,name,value):
         (self.new/name).write_text(value)
         up.refresh_manifest(self.new,self.names)
+
+    def test_only_immutable_files_can_share_storage(self):
+        stage=self.old.parent/'stage'
+        stage.mkdir()
+        for name in self.names:
+            up.stage_app_file(self.old,name,stage)
+            self.assertEqual((self.old/name).samefile(stage/name),
+                             name in ('ucg-helper','AdGuardHome','tailscale','tailscaled'),name)
+        with self.assertRaises(ValueError):
+            up.stage_app_file(self.old,'tailscale',stage)
+        (self.old/'tailscale').unlink()
+        self.assertEqual((stage/'tailscale').read_text(),'tailscale')
+
+    def test_link_fallback_and_unexpected_storage_errors(self):
+        stage=self.old.parent/'stage'
+        with patch.object(up.os,'link',side_effect=OSError(errno.EXDEV,'cross-device')):
+            up.stage_app_file(self.old,'tailscaled',stage)
+            self.assertFalse((self.old/'tailscaled').samefile(stage/'tailscaled'))
+            with self.assertRaises(OSError):
+                up.stage_app_file(self.old,'ucg-helper',stage)
+        with patch.object(up.os,'link',side_effect=OSError(errno.EIO,'disk error')):
+            with self.assertRaises(OSError):
+                up.stage_app_file(self.old,'AdGuardHome',stage)
+            self.assertFalse((stage/'AdGuardHome').exists())
+
+    def test_retain_newer_does_not_overwrite_linked_executables(self):
+        self.replace('versions',(self.new/'versions').read_text().replace('v1.0.3','v1.0.2'))
+        self.replace('AdGuardHome','older binary')
+        saved=self.new.parent/'backup'
+        up.os.link(self.new/'AdGuardHome',saved)
+        with contextlib.redirect_stdout(io.StringIO()):
+            up.retain_newer(self.old,self.new)
+        self.assertEqual(saved.read_text(),'older binary')
+        self.assertEqual((self.new/'AdGuardHome').read_text(),'AdGuardHome')
+        up.inventory(self.new)
+
     def test_only_ui_and_check_programs(self):
         for name in ('ui/router.py','ui/install.sh','manage','updates.py','ts_options.py','open'):
             self.replace(name,'checked change')
@@ -81,6 +118,28 @@ class SafeRelease(unittest.TestCase):
                 f'UniFi Gateway {manager} · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6'
                 ' · Local movistar 0.2.1 · Local stopliga 0.1.1\n')
             up.refresh_manifest(root,self.names)
+
+    def test_dashboard_code_belongs_only_to_adguard(self):
+        self.network_installation()
+        self.names.append('ui/panel_access.py')
+        (self.old/'ui/panel_access.py').write_text('old dashboard')
+        up.refresh_manifest(self.old,self.names)
+        self.replace('ui/panel_access.py','new dashboard')
+        self.assertEqual(up.restart_scope(self.old,self.new),'adguard')
+        self.replace('local/movistar.py','new network app')
+        self.replace('local/stopliga.py','new policy app')
+        self.replace('ts_options.py','on-demand settings')
+        self.assertEqual(up.restart_scope(self.old,self.new),'adguard+movistar+stopliga')
+
+    def test_unused_dashboard_does_not_restart_tailscale(self):
+        self.names=['architecture','components','manage','versions','updates.service','on-boot','open',
+                    'tailscale','tailscaled','tailscale.service','ts_options.py','updates.py','ui/panel_access.py']
+        for root in (self.old,self.new):
+            (root/'components').write_text('tailscale')
+            (root/'versions').write_text('UniFi Gateway 1.7.1 · arm64 · Tailscale 1.106.6')
+            (root/'ui/panel_access.py').write_text(root.name)
+            up.refresh_manifest(root,self.names)
+        self.assertEqual(up.restart_scope(self.old,self.new),'@none')
 
     def test_hot_manager_update_with_active_network_apps(self):
         self.network_installation()

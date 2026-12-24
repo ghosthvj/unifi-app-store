@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from gateway import lan
 import ucg
@@ -22,6 +23,35 @@ statistics:
 user_rules:
   - '||dns-healthcheck.test^'
 """
+
+
+class FilterCheck(unittest.TestCase):
+    def check_reply(self, fragments, *, tcp=True):
+        with patch.object(lan.os,'urandom',return_value=b'ID'),patch.object(lan.socket,'socket') as factory:
+            sock=factory.return_value.__enter__.return_value
+            sock.recv.side_effect=fragments
+            lan.probe('127.0.0.1',1053,tcp)
+
+    answer=(b'ID\x81\x80\0\1\0\1\0\0\0\0\x0fdns-healthcheck\x04test\0\0\1\0\1'
+            b'\xc0\x0c\0\1\0\1\0\0\0\1\0\4\0\0\0\0')
+
+    def test_fragmented_dns_answer_and_length(self):
+        a=self.answer
+        self.check_reply([b'\0',bytes([len(a)]),a[:7],a[7:34],a[34:]])
+        self.check_reply([a],tcp=False)
+
+    def test_short_or_truncated_answers_cannot_confirm_filtering(self):
+        a=self.answer
+        for reply in ([b'\0',b''],[b'\0\x37',a,b''],[b'\xff\xff']):
+            with self.assertRaises(ValueError):
+                self.check_reply(reply)
+        with self.assertRaises(ValueError):
+            self.check_reply([a[:2]+b'\x83'+a[3:]],tcp=False)
+
+    def test_slow_fragments_share_the_original_read_deadline(self):
+        with patch.object(lan.time,'monotonic',side_effect=[0,0.1,1.1,1.4]), \
+                self.assertRaisesRegex(ValueError,'timed out'):
+            self.check_reply([b'\0',b'\x36',self.answer])
 
 
 class QuietProbe(unittest.TestCase):

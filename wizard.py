@@ -11,7 +11,6 @@ import http.client
 import ipaddress as ip
 import json
 import os
-from pathlib import Path
 import re
 import secrets
 import shutil
@@ -1177,7 +1176,7 @@ class MovistarStep:
                 note('Use the IPTV settings from your Movistar router. Never enter your Internet address.')
                 address = ask_valid('IPTV address / prefix', saved.get('address',''), lambda s:str(ms.private_host(s)))
                 fields['address'] = address
-                fields['gateway'] = ask_valid('IPTV gateway', saved.get('gateway',''), lambda s:ms.pair(address,s)[1])
+                fields['gateway'] = ask_valid('IPTV gateway', saved.get('gateway',''), lambda s,ip_tv=address:ms.pair(ip_tv,s)[1])
                 note('Select only networks with a TV decoder.',tone='accent')
             else:
                 note('Voice uses DHCP on VLAN 3. Keep your SIP login on the phone or adapter.')

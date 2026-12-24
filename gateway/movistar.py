@@ -17,6 +17,7 @@ import shutil
 import socket
 import subprocess as sp
 import sys
+import tempfile
 import time
 from contextlib import contextmanager
 
@@ -234,11 +235,18 @@ def proxy_config(service, proxy, interfaces):
 
 
 def write(path, data, mode=0o600):
-    tmp = path.with_suffix('.tmp')
-    with tmp.open('w') as stream:
-        os.fchmod(stream.fileno(), mode)
-        stream.write(data)
-    tmp.replace(path)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.'+path.name+'-', delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data if isinstance(data, bytes) else data.encode())
+            if path == CONFIG:
+                stream.flush()
+                os.fsync(stream.fileno())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def prepare(config, state, folder):
@@ -269,7 +277,7 @@ def settings(raw):
     return 'saved', validate(data)
 
 
-def snapshot():
+def read_settings():
     require(CONFIG.is_file() and not CONFIG.is_symlink(), 'Missing or unsafe Movistar settings')
     raw = CONFIG.read_bytes()
     try:
@@ -277,7 +285,11 @@ def snapshot():
     except (ValueError, KeyError, TypeError):
         # A broken file can still be explicitly cleared, never activated.
         mode, values = 'invalid', None
-    return dict(mode=mode, settings=values, revision=hashlib.sha256(raw).hexdigest())
+    return raw, dict(mode=mode, settings=values, revision=hashlib.sha256(raw).hexdigest())
+
+
+def snapshot():
+    return read_settings()[1]
 
 
 def stop():
@@ -300,26 +312,27 @@ def change(request, *, clear=False):
     """Called under the manager lock. Stop only our unit and keep the last good settings."""
     expected = {'revision'} if clear else {'revision', 'new'}
     require(isinstance(request, dict) and set(request) == expected, 'Invalid configuration request')
-    old = snapshot()
+    before, old = read_settings()
     require(request['revision'] == old['revision'], 'Settings changed. Reopen Movistar')
     values = None if clear else validate(request['new'])
-    before = CONFIG.read_text()
     stop()
-    if clear:
-        # A nonempty sentinel keeps the generic local app inventory intact.
-        write(CONFIG, 'null\n')
-        start()  # Reports idle and exits without opening the network.
-        return
+    written = False
     try:
-        check(values, inventory())
-        write(CONFIG, json.dumps({'active': values}, sort_keys=True)+'\n')
+        if not clear:
+            check(values, inventory())
+        # A nonempty sentinel keeps the generic app inventory intact when idle.
+        write(CONFIG, 'null\n' if clear else json.dumps({'active': values}, sort_keys=True)+'\n')
+        written = True
         start()
     except Exception as exc:
-        # Never restore over network objects that could not be retired.
-        try:
-            stop()
-        finally:
-            write(CONFIG, before)
+        if written and clear:
+            raise ValueError('Settings cleared. Check the idle Movistar service') from exc
+        if written:
+            # Never reactivate over network objects that could not be retired.
+            try:
+                stop()
+            finally:
+                write(CONFIG, before)
         if old['mode'] != 'invalid':
             try:
                 start()

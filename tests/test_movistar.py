@@ -327,6 +327,28 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(path.read_text(),raw)
             start.assert_not_called()
 
+    def test_clear_write_failure_keeps_last_settings_and_restarts_previous_profile(self):
+        path=self.folder/'settings.json'
+        raw=json.dumps({'active':selected('voice')})
+        path.write_text(raw)
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'stop'),patch.object(ms,'start') as start, \
+                patch.object(ms.os,'fsync',side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(ValueError,'Previous settings kept'):
+                ms.change({'revision':ms.snapshot()['revision']},clear=True)
+            self.assertEqual(path.read_text(),raw)
+            self.assertFalse(list(self.folder.glob('.settings.json-*')))
+            start.assert_called_once()
+
+    def test_clear_corrupt_bytes_never_reactivates_after_idle_start_failure(self):
+        path=self.folder/'settings.json'
+        path.write_bytes(b'\xffbroken')
+        with patch.object(ms,'CONFIG',path),patch.object(ms,'stop'), \
+                patch.object(ms,'start',side_effect=OSError('service failed')) as start:
+            with self.assertRaisesRegex(ValueError,'Settings cleared'):
+                ms.change({'revision':ms.snapshot()['revision']},clear=True)
+            self.assertEqual(ms.snapshot()['mode'],'empty')
+            start.assert_called_once()
+
     def test_failed_edit_restores_only_previous_profile(self):
         path=self.folder/'settings.json'
         raw=json.dumps({'active':selected('voice')})

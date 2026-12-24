@@ -506,7 +506,8 @@ def network_picker(labels, ink, *, initial=None, noun='network', limit=16):
             width, height = viewport()
             width = max(22, min(84, width - 2))
             roomy = width >= 53 and height >= 17
-            size = max(1, height - (13 if roomy else 10))
+            # Text-only consoles have no arrow keys to reach a second page.
+            size = len(labels) if fd is None else max(1, height - (13 if roomy else 10))
             start = max(0, min(focus,len(labels)) - 1) // size * size
             rows = [''] if roomy else []
             title = 'All networks' if initial is None else ('All configured networks' if noun=='network' else 'All listed '+noun+'s')
@@ -528,8 +529,8 @@ def network_picker(labels, ink, *, initial=None, noun='network', limit=16):
                      ink(fit('  a Advanced   q Cancel' if initial is None else '  q Cancel',width),'muted')]
             if message:
                 rows.append(ink(fit('  '+message,width),'gold'))
-            if previous and previous == (width, height) and count + 1 < height:
-                print(f'\r\033[{count}A\033[J',end='')
+            if previous and previous[:2] == (width, height) and previous[2] + 1 < height:
+                print(f'\r\033[{previous[2]}A\033[J',end='')
             print('\n'.join(rows))
             prompt = ink('  '+noun.title()+'s > ','accent')
             if fd is None:
@@ -537,7 +538,7 @@ def network_picker(labels, ink, *, initial=None, noun='network', limit=16):
             else:
                 print(prompt,end='',flush=True)
                 command = read_command(fd,max(8,min(70,width-16)))
-                previous, count = (width,height), len(rows)
+                previous = (width,height,len(rows))
             message = ''
             if command == 'TAB':
                 focus = 0 if focus==proceed else proceed

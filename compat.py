@@ -70,9 +70,9 @@ def profiles(catalog=BUILTINS, bundles=BUNDLES):
     if any(app.name.isdecimal() for app in catalog):
         raise ValueError('Reserved app name.')
     for app in catalog:
-        for field in (app.name, app.version, app.category, app.description):
-            if (not isinstance(field, str) or not field or field.strip()!=field
-                    or not field.isprintable()):
+        for text in (app.name, app.version, app.category, app.description):
+            if (not isinstance(text, str) or not text or text.strip()!=text
+                    or not text.isprintable()):
                 raise ValueError('Invalid app text.')
         if ',' in app.name or app.name.startswith('/'):
             raise ValueError('Reserved app name.')

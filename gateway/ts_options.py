@@ -55,13 +55,15 @@ def connected(nets):
                 f'Cannot verify the local zone for {n}.')
 
 def public(state,prefs):
+    require(isinstance(prefs,dict),'Incomplete Tailscale preferences.')
     require(state in ('Running','NeedsLogin','NeedsMachineAuth','Starting','Stopped','NoState'),
             'Unknown Tailscale state.')
     name=prefs.get('Hostname','')
     require(isinstance(name,str) and (not name or re.fullmatch(HOST,name)), 'Unrecognized node name.')
     for key in ('ShieldsUp','RunSSH','RouteAll'):
         require(type(prefs.get(key)) is bool,'Incomplete Tailscale preferences.')
-    raw=prefs.get('AdvertiseRoutes') or []
+    raw=prefs.get('AdvertiseRoutes')
+    if raw is None:raw=[]
     require(isinstance(raw,list) and all(isinstance(s,str) for s in raw),'Unrecognized route format.')
     exit_routes=set(raw)&DEFAULTS
     require(not exit_routes or exit_routes==DEFAULTS,'Incomplete exit node advertisement.')
@@ -81,7 +83,10 @@ def local_status():
         raw=ts('status','--json','--peers=false')
     except ValueError:
         raw=ts('status','--json')
-    return json.loads(raw)
+    status=json.loads(raw)
+    require(isinstance(status,dict) and (status.get('Self') is None or isinstance(status['Self'],dict)),
+            'Incomplete Tailscale status.')
+    return status
 
 
 def info():
@@ -195,10 +200,21 @@ def change(action,*args):
     wanted=dict(old,hostname=name,subnets=list(map(str,nets)),exit_node=exit_node,incoming=incoming)
     options=args_for(name,nets,exit_node,incoming)
     if wanted!=old:
-        ts('set',*options)
+        sent=False
         try:
+            ts('set',*options)
+            sent=True
             wait(wanted)
         except (ValueError,OSError,sp.SubprocessError) as err:
+            # A failed command can still have reached the daemon. If it did
+            # nothing, avoid another write or pausing a healthy node.
+            if not sent:
+                try:
+                    unchanged=info()==old
+                except (ValueError,OSError,sp.SubprocessError):
+                    unchanged=False
+                if unchanged:
+                    raise ValueError('Tailscale did not apply the change. Previous settings verified.') from err
             try:
                 prev=checked_networks(old['subnets'])
                 connected(prev)
