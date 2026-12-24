@@ -222,7 +222,7 @@ else:sys.exit(1)
 class CatalogIsolation(unittest.TestCase):
     def test_controls_for_every_subset(self):
         from itertools import combinations
-        keys = ('adguard','tailscale','movistar')
+        keys = ucg.REGISTRY.keys
         controls = {}
         for count in range(1,len(keys)+1):
             for subset in combinations(keys,count):
@@ -236,7 +236,7 @@ class CatalogIsolation(unittest.TestCase):
                     if count>1:self.assertEqual(actions[-1][2],key)
                     self.assertEqual(actions[:-1],controls.setdefault(key,actions[:-1]))
                     self.assertEqual([x[2] for x in actions if x[1]=='app-update'],
-                                     [] if key=='movistar' else [key])
+                                     [key] if key in ('adguard','tailscale') else [])
                 for key in set(keys)-set(subset):
                     with self.assertRaises(ValueError):w.app_actions(key,data,False)
 

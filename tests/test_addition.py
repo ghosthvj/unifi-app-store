@@ -25,7 +25,7 @@ class AdditionMenu(unittest.TestCase):
     def test_only_missing_apps_are_offered(self):
         for old,new in [('adguard','tailscale'),('tailscale','adguard')]:
             data=site(old)
-            self.assertEqual(wizard.available_apps(data),[new,'movistar'])
+            self.assertEqual(wizard.available_apps(data),[new,'movistar','stopliga'])
             with patch('builtins.input',return_value='1'),contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(wizard.choose_addition(data),new)
             data.can_add=False
@@ -36,8 +36,11 @@ class AdditionMenu(unittest.TestCase):
             data.custom=False
             data.gateway_python=False
             self.assertFalse(wizard.available_apps(data))
-        self.assertEqual(wizard.choose_addition(site('both')),'movistar')
-        self.assertFalse(wizard.available_apps(site('adguard+movistar+tailscale')))
+        for index,app in enumerate(('movistar','stopliga'),1):
+            with patch('builtins.input',return_value=str(index)),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(wizard.choose_addition(site('both')),app)
+        self.assertEqual(wizard.available_apps(site('adguard+movistar+tailscale')),['stopliga'])
+        self.assertFalse(wizard.available_apps(site('adguard+movistar+stopliga+tailscale')))
         for profile in ('adguard','tailscale'):
             with patch('builtins.input',return_value='2' if profile=='adguard' else '1'),contextlib.redirect_stdout(io.StringIO()) as view:
                 wizard.main(['--demo-menu',profile])
@@ -87,10 +90,14 @@ class AdditionMenu(unittest.TestCase):
             self.assertEqual([x.args[0][4] for x in cli.call_args_list],['plan'])
 
     def test_legacy_manager_downloads_matching_catalog_for_first_addition(self):
-        for old,new in (('both','movistar'),('adguard','tailscale'),('tailscale','adguard')):
+        for old,new in (('both','movistar'),('both','stopliga'),('adguard','tailscale'),('tailscale','adguard')):
             with self.subTest(old=old,new=new),tempfile.TemporaryDirectory() as tmp:
                 ui=Path(tmp)/'current/ui'
                 (ui/'gateway').mkdir(parents=True)
+                if new == 'stopliga':
+                    # The 1.6 updater only stages templates known to its own catalog.
+                    for name in ucg.APP_TEMPLATES['movistar']:
+                        (ui/'gateway'/name).write_text('previous catalog')
                 (ui/'install.sh').write_text('fixture')
                 with patch.object(router,'D',Path(tmp)),patch.object(ucg,'ROOT',ui), \
                      patch.object(ucg,'execute',return_value=site(old)),patch.object(ucg,'main') as cli, \

@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.0](https://github.com/jcastro/unifi-app-store/releases/tag/v1.7.0) · 2026-12-24
+
+**StopLiga joins the catalog and Movistar detects switch ports on the UCG Fiber**
+
+- **[StopLiga 0.1.1](https://github.com/jcastro/unifi-app-store/blob/v1.7.0/docs/stopliga.md)** checks reported blocks every five minutes and uses one visible UniFi policy for affected destinations. Choose an existing VPN, clients and providers. A local UniFi API key is required. Stop any previous synchronizer before setup.
+- **[Movistar Triple VLAN 0.2.1](https://github.com/jcastro/unifi-app-store/blob/v1.7.0/docs/movistar.md)** recognizes VLAN 6 on Fiber switch ports and skips bridges, bonds, their members and inactive links. Thanks to [Heriberto (@ghosthvj)](https://github.com/ghosthvj/unifi_triple_vlan) for [reporting the issue](https://github.com/jcastro/unifi-app-store/issues/3) and [contributing the fix](https://github.com/jcastro/unifi-app-store/pull/4). TV and phone service remain experimental.
+- **Updates** can keep unchanged AdGuard Home and Tailscale services running when only the store and its catalog change. With Movistar or StopLiga installed, rerun the [installer](https://github.com/jcastro/unifi-app-store/blob/v1.7.0/README.md#quick-start) and choose **Updates → Update and keep selected apps and data**. Services may restart briefly.
+- **Recovery** handles interrupted StopLiga operations and stale reports. If UniFi cannot confirm a change, check the last policy in Network before retrying. StopLiga restores an imported policy on removal or deletes the one it created.
+
 ## [1.6.1](https://github.com/jcastro/unifi-app-store/releases/tag/v1.6.1) · 2026-12-24
 
 **Movistar Triple VLAN · persistent setup and removal**

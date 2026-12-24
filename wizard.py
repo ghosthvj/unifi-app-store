@@ -24,7 +24,7 @@ import textwrap
 import ucg
 from gateway.lan import dhcp_records, probe, validate as validate_dns
 
-from compat import OS_VERSION, NETWORK_VERSION, REGISTRY, Registry, LocalService, SAMPLE_SERVICE, BUILTINS
+from compat import OS_VERSION, NETWORK_VERSION, NETWORK_APPS, REGISTRY, Registry, LocalService, SAMPLE_SERVICE, BUILTINS
 import selector
 
 # Dark and light 256-colour palettes, then the terminal's own basic colours.
@@ -1214,19 +1214,212 @@ class MovistarStep:
         note('Remove configuration to stop these services and erase their settings.',tone='muted')
 
 
-STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep,'movistar':MovistarStep}
+def stopliga_key():
+    import getpass
+    import warnings
+    from gateway.stopliga import key_value
+    note('Create a local key in UniFi Network → Settings → Integrations.')
+    note('Use a dedicated key with permission to manage policies. It stays on this gateway.',tone='muted')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', getpass.GetPassWarning)
+        try:
+            return key_value(getpass.getpass('  Local API key (hidden) > ').strip())
+        except getpass.GetPassWarning:
+            raise ValueError('Use a private terminal with hidden input for the API key.') from None
+
+
+def stopliga_call(ssh, action, request=None):
+    """The source is bundled with the installer. Only stdin carries credentials."""
+    if action in ('inspect','devices','preview'):
+        source = (ucg.ROOT/'gateway/stopliga.py').read_text()
+        cmd = ['python3','-IB','-c',source,action]
+    else:
+        cmd = [ucg.REMOTE, 'stopliga-'+action]
+    result = sp.run(ucg.transport(ssh,cmd),input=json.dumps(request or {}).encode(),
+                    capture_output=True,timeout=125)
+    if result.returncode:
+        reason = result.stderr.decode(errors='replace').strip()
+        raise ValueError(reason if reason.startswith('StopLiga · ') and reason.isprintable()
+                         and len(reason)<200 else 'Could not complete StopLiga setup. Check Network and the key.')
+    if action in ('inspect','info','options','devices','preview'):
+        return json.loads(result.stdout)
+    return result.stdout.decode().strip()
+
+
+@dataclass
+class StopLigaStep:
+    answers: dict
+    vpn_name: str
+    count: int
+    key: str = field(default='',repr=False)
+
+    def show(self):
+        detail('VPN client',self.vpn_name)
+        detail('Devices',', '.join(self.answers['clients']) or 'All clients')
+        detail('ISP',self.answers['isp'] or 'All providers')
+        detail('Check interval','5 minutes')
+        detail('UniFi policy','StopLiga · '+('Reuse approved policy' if self.answers['existing'] else 'Create on first block'))
+        if self.count:
+            noun='IP' if self.count==1 else 'IPs'
+            note(f'{self.count} affected {noun} now. Other destinations keep their usual route.')
+        else:
+            note('No matching IPs now. The policy stays off until a block is detected.')
+        note('If the VPN is down, UniFi can use the normal connection.',tone='muted')
+
+    @classmethod
+    def collect(cls, apps, facts, host, registry, *, ssh, sample, previous=None):
+        from gateway.stopliga import validate
+        note('StopLiga by Jonatan Castro (@jcastro) · Independent gateway edition',tone='muted')
+        note('Send only the affected IPs from Hayahora through a UniFi VPN client.')
+        if not facts.gateway_python:
+            raise ValueError('StopLiga requires Python 3.9 or later on the gateway.')
+        old = previous or {}
+        key = ''
+        if sample is not None:
+            data = sample['stopliga']
+        elif previous:
+            data = stopliga_call(ssh,'options')
+        else:
+            key = stopliga_key()
+            note('Checking UniFi and your VPN clients…')
+            data = stopliga_call(ssh,'inspect',{'key':key})
+        existing = old.get('existing') if previous else data['existing']
+        if existing and not previous:
+            heading('Existing StopLiga policy')
+            note('Stop the previous sync first. Never run two managers for this policy.',tone='gold')
+            note('The store will manage this disabled policy and restore it when removed.')
+            detail('Policy ID',existing['id'])
+            if not actions('Reuse this policy',safe_default=True):
+                return None
+        vpns = {k:v['name'] for k,v in data['vpns'].items() if v['available']}
+        if not vpns:
+            raise ValueError('Connect a VPN client in UniFi Network and try again.')
+        names=list(vpns)
+        if len(vpns)==1:
+            vpn=names[0]
+            detail('VPN client',vpns[vpn])
+        else:
+            labels=[name if list(vpns.values()).count(name)==1 else name+' · '+k[-6:] for k,name in vpns.items()]
+            selected=choice('Which VPN should StopLiga use?', labels+['Back'],
+                            names.index(old['vpn'])+1 if old.get('vpn') in names else 1)
+            if selected>len(names):return None
+            vpn=names[selected-1]
+        isp,clients=old.get('isp',''),old.get('clients',[])
+        pick=choice('Who should use this policy?',[
+            'Keep current devices and ISP' if previous else 'All clients · all providers',
+            'Choose devices or ISP','Back'])
+        if pick==3:return None
+        preview=data if sample is not None else stopliga_call(ssh,'preview')
+        counts=preview['providers']
+        isp=next((k for k in counts if k.casefold()==isp.casefold()),isp)
+        if pick==2:
+            providers=['',*sorted(counts,key=str.casefold)]
+            num=choice('Internet provider',['All providers',*providers[1:],'Back'],providers.index(isp)+1 if isp in providers else 1)
+            if num>len(providers):return None
+            isp=providers[num-1]
+            mode=choice('Devices',['All clients','Select devices','Back'],2 if clients else 1)
+            if mode==3:return None
+            if mode==1:
+                clients=[]
+            else:
+                devices=(data['devices'] if sample is not None else stopliga_call(ssh,'devices',
+                         {'key':key,'site':data['site'],'pin':data['pin']}))
+                for mac in clients:devices.setdefault(mac,'Previously selected')
+                keys=sorted(devices,key=lambda m:(devices[m].casefold(),m))
+                if not keys:
+                    raise ValueError('No clients found. Connect a device and try again.')
+                selected=selector.network_picker([devices[m]+' · '+m for m in keys],ink,
+                       initial=[keys.index(m) for m in clients],noun='device',limit=64)
+                if selected is None:return None
+                clients=[keys[i] for i in selected]
+        values=validate(dict(vpn=vpn,site=data['site'],pin=data['pin'],existing=existing,isp=isp,clients=clients))
+        if isp and isp not in counts:
+            raise ValueError('Selected provider unavailable. Choose a provider from the current list.')
+        return cls(values,vpns[vpn],counts[isp] if isp else preview['count'],key)
+
+    def apply(self,ssh,revision):
+        request={'revision':revision,'new':self.answers,'key':self.key}
+        try:
+            note(stopliga_call(ssh,'edit',request))
+        finally:
+            self.key=''
+
+    def finish(self,ssh):
+        next_page()
+        heading('StopLiga','INSTALLED')
+        try:
+            saved=stopliga_call(ssh,'info')
+            if saved['settings']:
+                raise ValueError('Settings already exist. Review StopLiga before making changes.')
+            self.apply(ssh,saved['revision'])
+        except (ValueError, OSError, sp.SubprocessError) as exc:
+            note(str(exc) if isinstance(exc,ValueError) else 'Connection interrupted.',tone='gold')
+            note('Open StopLiga to check or finish setup. Other apps were not changed.',tone='gold')
+
+
+def stopliga_menu(act,ssh,facts,host):
+    heading('StopLiga','UNIFI POLICY')
+    if act=='stopliga-sync':
+        if actions('Sync now'):
+            note(stopliga_call(ssh,'sync'))
+        return
+    saved=stopliga_call(ssh,'info')
+    old=saved['settings']
+    if act=='stopliga-info':
+        note(stopliga_call(ssh,'status'))
+        if old:
+            detail('VPN client ID',old['vpn'])
+            detail('Devices',', '.join(old['clients']) or 'All clients')
+            detail('ISP',old['isp'] or 'All providers')
+            detail('Policy ID',saved['route'] or 'Waiting for first block')
+            note('Open the policy table in UniFi Network and search for StopLiga.')
+        return
+    if act=='stopliga-clear':
+        note('Restore the original policy if imported, or delete the one created by this app.')
+        note('Remove the saved key and settings. The app stays installed.',tone='gold')
+        if actions('Remove configuration',safe_default=True):
+            stopliga_call(ssh,'clear',{'revision':saved['revision']})
+            note('Configuration removed.',tone='green')
+        return
+    if act=='stopliga-key':
+        if not old:
+            note('Settings changed. Reopen StopLiga to configure it.',tone='gold')
+            return
+        key=stopliga_key()
+        data=stopliga_call(ssh,'inspect',{'key':key,'reconnect':True})
+        if data['site']!=old['site']:
+            raise ValueError('Different site. Current settings kept.')
+        if old['pin']!=data['pin']:
+            note('The local certificate changed. Check its fingerprint before reconnecting.',tone='gold')
+            detail('SHA-256',data['pin'])
+        if actions('Reconnect',safe_default=True):
+            note(stopliga_call(ssh,'edit',{'revision':saved['revision'],'key':key,'reconnect':True,'new':dict(old,pin=data['pin'])}))
+        return
+    plan=StopLigaStep.collect('stopliga',facts,host,REGISTRY,ssh=ssh,sample=None,previous=old)
+    if not plan or plan.answers==old:
+        note('No changes made.')
+        return
+    next_page()
+    heading('Review StopLiga changes','APPLY')
+    plan.show()
+    if actions('Apply'):
+        plan.apply(ssh,saved['revision'])
+
+
+
+STEPS={'adguard':AdGuardStep,'tailscale':TailscaleStep,'movistar':MovistarStep,'stopliga':StopLigaStep}
 
 
 @dataclass
 class Setup:
-    """One result per selected application. Collecting answers never logs in or installs."""
+    """One result per selected application. Setup can read controller settings but cannot apply changes before confirmation."""
     apps: str
     registry: Registry
     steps: dict = field(default_factory=dict)
 
     @property
     def local_options(self):
-        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local or k=='movistar'}
+        settings={k:step.answers for k,step in self.steps.items() if k in self.registry.local or k in NETWORK_APPS}
         return ['--app-settings',json.dumps(settings,separators=(',',':'))] if settings else []
 
     @property
@@ -1260,8 +1453,10 @@ class Setup:
         if 'movistar' in self.steps:
             note('Install applies the selected VLANs, routes and firewall rules, including after a reboot.',tone='gold')
             note('Manager updates pause while Movistar is installed. Other apps keep their update schedule.',tone='muted')
+        if 'stopliga' in self.steps:
+            note('Install starts policy sync. Manager updates use the manual installer while StopLiga is installed.',tone='gold')
         if updates and vendor_updates(self.apps,self.registry):
-            local=(self.registry.local.keys() | {'movistar'}) & set(self.registry.members(self.apps))
+            local=(self.registry.local.keys() | NETWORK_APPS) & set(self.registry.members(self.apps))
             target='apps' if local else 'apps and manager'
             note('Automatic updates · On for '+target+' · Stable releases every 24 hours',tone='muted')
         if preview:note('Preview only. Nothing will be downloaded or installed.',tone='gold')
@@ -1280,7 +1475,7 @@ def configure(apps,facts,host,*,registry=REGISTRY,first_heading=False,ssh=None,s
         if position or not first_heading:app_heading(apps,key,registry=registry)
         if key in registry.local:
             step=LocalStep.collect(registry.local[key],apps,facts,registry)
-        elif key=='movistar':
+        elif key in NETWORK_APPS:
             step=STEPS[key].collect(apps,facts,host,registry,ssh=ssh,sample=sample)
         else:
             step=STEPS[key].collect(apps,facts,host,registry)
@@ -1307,9 +1502,13 @@ def preview_setup(three=False):
                 vlans=[['eth4',6]], links=['br0','br10','eth4'], addresses={'br0':['10.73.0.1/24'],'br10':['10.73.10.1/24']},
                 tools=['improxy','iptables','iptables-save','udhcpc'], sip=True, proxy_busy=False, forwarding=True,
                 tables=[],priorities=[],conflicts=[],routes=['10.73.0.0/24','10.73.10.0/24'])
+    sample['stopliga']={'pin':'a'*64, 'site':'default', 'existing':None, 'count':0,
+        'providers':{'DIGI':0,'Masmovil':0,'Movistar':0,'Orange':0,'Vodafone':0},
+        'vpns':{'vpn1':{'name':'Home VPN','available':True}},
+        'devices':{'02:00:00:00:00:01':'Laptop','02:00:00:00:00:02':'TV'}}
     plan=configure(apps,demo,'10.73.0.1',registry=registry,sample=sample)
     if plan and plan.summary(preview=True):
-        note('The gateway would apply these settings now.' if apps=='movistar' else 'On the gateway, downloads and checks would start now.')
+        note('The gateway would apply these settings now.' if apps in NETWORK_APPS else 'On the gateway, downloads and checks would start now.')
         if plan.link_name:note('Tailscale would ask you to approve a private link.')
     note('Preview complete. No changes were made.')
 
@@ -1423,7 +1622,18 @@ def movistar_actions(facts,can_activate):
             ('Remove configuration','movistar-clear','')]
 
 
-APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions,'movistar':movistar_actions}
+def stopliga_actions(facts,can_activate):
+    if facts.stopliga_mode=='empty':
+        return [('Configure StopLiga','stopliga-edit','')]
+    return [('View policy and status','stopliga-info',''),
+            ('Sync now','stopliga-sync',''),
+            ('Change VPN, devices or ISP','stopliga-edit',''),
+            ('Reconnect API key','stopliga-key',''),
+            ('Remove configuration','stopliga-clear','')]
+
+
+APP_ACTIONS={'adguard':adguard_actions,'tailscale':tailscale_actions,'movistar':movistar_actions,
+             'stopliga':stopliga_actions}
 
 
 def app_actions(key,facts,can_activate):
@@ -1457,7 +1667,7 @@ def store_actions(facts,offline):
     if not facts.custom:
         if facts.updates and vendor_updates(facts.apps):
             updates.append(('Update apps and choose frequency · '+('automatic' if facts.app_auto else 'manual'),'apps',''))
-        if facts.manager_updates and not (REGISTRY.local.keys() | {'movistar'}) & set(REGISTRY.members(facts.apps)):
+        if facts.manager_updates and not (REGISTRY.local.keys() | NETWORK_APPS) & set(REGISTRY.members(facts.apps)):
             updates.append(('Manager updates · '+('automatic' if facts.manager_auto else 'manual'),'manager',''))
         if not offline:
             updates.append(('Update and keep selected apps and data','update','UPDATE'))
@@ -1501,6 +1711,9 @@ def maintenance_choice(facts,offline,can_activate):
             title=REGISTRY.label(facts.apps)
         if focus==':updates' and offline and not facts.manager_updates:
             note('Use the new installer to update the manager.',tone='muted')
+        if focus=='stopliga':
+            detail('Original project','Jonatan Castro (@jcastro)')
+            note('Not configured' if facts.stopliga_mode=='empty' else 'UniFi policy · Checked every 5 minutes')
         if focus=='movistar':
             detail('Original project','Heriberto (@ghosthvj)')
             note({'empty':'Not configured','saved':'Saved settings are inactive until you apply them.',
@@ -1508,7 +1721,7 @@ def maintenance_choice(facts,offline,can_activate):
                   'legacy':'The previous manager must be updated before applying settings.'}.get(
                       facts.movistar_mode,'Configured · starts automatically after a reboot.'))
         sections={}
-        groups={'movistar-clear':'Removal','dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
+        groups={'stopliga-clear':'Removal','movistar-clear':'Removal','dashboard':'Dashboard','panel-access':'Dashboard','edit-dns':'DNS filtering',
                 'activate':'DNS filtering','dns-off':'DNS filtering','ts-info':'Connection',
                 'ts':'Connection','app-update':'Updates','remove-app':'Removal',
                 'purge':'Removal','uninstall':'Removal'}
@@ -1558,6 +1771,8 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
     if act=='exit':return 'exit'
     if act=='add':return 'add:'+word
     next_page()
+    if act.startswith('stopliga-'):
+        return stopliga_menu(act,ssh,facts,host)
     if act=='movistar-upgrade':
         note('Use the latest installer. Choose Updates → Update and keep selected apps and data.')
         note('Your saved plan stays off until you apply it in the Movistar menu.')
@@ -1676,6 +1891,8 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         if key not in REGISTRY.members(facts.apps) or len(REGISTRY.members(facts.apps))<2:
             raise ValueError('App selection changed. Open the catalog again.')
         note('Deletes its active data and disables rollback. Separate backups are kept.',tone='gold')
+        if key=='stopliga':
+            note('The store will restore an imported policy or delete its own StopLiga policy.')
         if key in ('adguard','tailscale') and facts.legacy_filter:
             note('Shared Tailscale DNS will stop. Check native DNS and remote access first.',tone='gold')
         heading('Remove '+REGISTRY.labels[key]+'?')
@@ -1685,7 +1902,10 @@ def maintenance(ssh,run,facts,host,offline=False,dns_setup=None):
         return
     if act=='purge':
         note('This permanently deletes the manager, all listed apps, settings and local keys.',tone='gold')
-        note('Back up your data and check native DNS first. UniFi settings stay in place.',tone='gold')
+        if REGISTRY.has(facts.apps,'stopliga'):
+            note('The store will restore an imported policy or delete its own StopLiga policy.',tone='gold')
+        else:
+            note('Back up your data and check native DNS first. UniFi settings stay in place.',tone='gold')
         heading('Remove '+REGISTRY.label(facts.apps)+'?')
         if actions('Delete',safe_default=True):
             run('purge','--confirm','DELETE')
@@ -1747,8 +1967,8 @@ def wizard(host,port,apps,ssh):
     if not plan.summary(updates=facts.gateway_python and not adding,ssh=ssh):
         print('Canceled before installation.')
         return 'again'
-    stage(1,'Check Movistar compatibility' if apps=='movistar' else 'Download, verify and test in isolation')
-    if apps!='movistar':
+    stage(1,'Check '+REGISTRY.labels[apps]+' compatibility' if apps in NETWORK_APPS else 'Download, verify and test in isolation')
+    if apps not in NETWORK_APPS:
         run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     stage(2,'Install and verify services')
     password=secrets.token_urlsafe(21) if REGISTRY.has(apps,'adguard') else None
@@ -1772,6 +1992,7 @@ def wizard(host,port,apps,ssh):
         plan.link(run,facts)
         ensure_link(facts,run('doctor'))
     if 'movistar' in plan.steps:plan.steps['movistar'].show()
+    if 'stopliga' in plan.steps:plan.steps['stopliga'].finish(ssh)
     note('Installation verified.',tone='green')
     return 'again'
 
@@ -1780,7 +2001,7 @@ def main(argv=None):
     if args:
         if args in (['--demo-wizard'],['--demo-wizard','3']):
             return preview_setup(len(args)>1)
-        if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale'],['--demo-menu','movistar']):
+        if args in (['--demo-menu'],['--demo-menu','adguard'],['--demo-menu','tailscale'],['--demo-menu','movistar'],['--demo-menu','stopliga']):
             brand('PREVIEW',preview=True)
             profile=args[1] if len(args)>1 else 'both'
             demo=ucg.Facts('arm64',{},set(),True,apps=profile,updates=True,ts_options=True,panel_access=True,can_add=True)
@@ -1804,7 +2025,7 @@ def main(argv=None):
         if args in (['--demo'],['--demo','20']):
             return preview_catalog(len(args)>1)
         if args in (['--help'],['-h']):
-            print('Usage · setup.sh [--demo [20] | --demo-wizard [3] | --demo-panel | --demo-menu [adguard|tailscale|movistar]]')
+            print('Usage · setup.sh [--demo [20] | --demo-wizard [3] | --demo-panel | --demo-menu [adguard|tailscale|movistar|stopliga]]')
             print('Use --demo-wizard to try the full setup without installing anything.')
             print('Use --demo-menu to choose a maintenance action without running it.')
             print('Use --demo-panel to try dashboard access settings with sample devices and networks.')

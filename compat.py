@@ -13,6 +13,7 @@ APP_TEMPLATES = {
     'adguard': ('adguard.service', 'dns.service', 'panel.service', 'panel.socket', 'lan.py'),
     'tailscale': ('tailscale.service', 'ts_options.py'),
     'movistar': ('movistar.py', 'movistar.service'),
+    'stopliga': ('stopliga.py', 'stopliga.service'),
 }
 # Reference versions for display and the 1.4 updater protocol, never a runtime gate.
 OS_VERSION = "6.0.19"
@@ -35,8 +36,10 @@ class App:
 BUILTINS = (
     App('adguard', 'AdGuard Home', 'DNS', AGH.lstrip('v'), 'Block ads and manage local DNS records.'),
     App('tailscale', 'Tailscale', 'VPN', TS, 'Connect to your home network remotely using Tailscale.'),
-    App('movistar', 'Movistar Triple VLAN', 'ISP', '0.2.0', 'TV and phone for Spain. Based on research by Heriberto (@ghosthvj).'),
+    App('movistar', 'Movistar Triple VLAN', 'ISP', '0.2.1', 'TV and phone for Spain. Based on research by Heriberto (@ghosthvj).'),
+    App('stopliga', 'StopLiga', 'VPN', '0.1.1', 'Route affected IPs via a UniFi VPN. By Jonatan Castro (@jcastro).'),
 )
+NETWORK_APPS = frozenset({'movistar', 'stopliga'})
 BUNDLES = {'both': ('adguard', 'tailscale')}
 DEFAULT_PROFILE = 'both'
 
@@ -182,13 +185,16 @@ class Registry:
         return self.labels.get(profile) or ', '.join(self.labels[k] for k in self.members(profile))
 
     def settings(self, profile, answers):
-        selected = [k for k in self.members(profile) if k in self.local or k == 'movistar']
+        selected = [k for k in self.members(profile) if k in self.local or k in NETWORK_APPS]
         if not isinstance(answers, dict) or answers.keys() - set(selected):
             raise ValueError('Settings supplied for an unselected app.')
         result = {k: self.local[k].settings(answers.get(k, {})) for k in selected if k in self.local}
         if 'movistar' in answers:
             from gateway.movistar import validate
             result['movistar'] = validate(answers['movistar'])
+        if 'stopliga' in answers:
+            from gateway.stopliga import validate
+            result['stopliga'] = validate(answers['stopliga'])
         return result
 
 
@@ -360,6 +366,7 @@ class Facts:
     remove_one: bool = False
     app_update: bool = False
     movistar_mode: str = "active"
+    stopliga_mode: str = "active"
 
     @classmethod
     def parse(cls, output):
@@ -417,7 +424,8 @@ class Facts:
                    values("SAVED_ONLY")==["1"],os_version,network_version,
                    'Verified' if verified else 'Compatible',app_auto=values("APP_AUTO")==["1"],
                    remove_one=values("REMOVE_ONE")==["1"],app_update=values("APP_UPDATE")==["1"],
-                   movistar_mode=(values("MOVISTAR") or ["legacy"])[0])
+                   movistar_mode=(values("MOVISTAR") or ["legacy"])[0],
+                   stopliga_mode=(values("STOPLIGA") or ["active"])[0])
 
     def resolve(self, value, host):
         if value == "auto":

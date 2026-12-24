@@ -249,9 +249,10 @@ def wizard(installed=False,add=False,new=None,*,restart_files=None):
             if apps is None:return
         else:
             apps=w.addition_key('add:'+add,facts)
-        # Updaters through 1.5.4 copied only paths in the old inventory.
-        # Let the matching verified release supply the missing templates once.
-        if installed and not (ucg.ROOT/'gateway/movistar.py').is_file():
+        # Older updaters only staged templates known to the previous catalog.
+        # A first addition from the matching release fills in any missing ones.
+        if installed and not all((ucg.ROOT/'gateway'/name).is_file()
+                                 for key in w.NETWORK_APPS for name in ucg.APP_TEMPLATES[key]):
             w.note('Downloading the matching setup files for this gateway upgrade.')
             return sp.run(['bash',str(ucg.ROOT/'install.sh'),'--add',apps],check=True)
         w.note('Existing apps keep their settings and update schedule.')
@@ -266,10 +267,10 @@ def wizard(installed=False,add=False,new=None,*,restart_files=None):
     if not plan.summary(updates=not adding,ssh=[]):
         print('Canceled before installation.')
         return 'again'
-    w.stage(1,'Check Movistar compatibility' if apps=='movistar' else 'Download, verify and test in isolation')
+    w.stage(1,'Check '+w.REGISTRY.labels[apps]+' compatibility' if apps in w.NETWORK_APPS else 'Download, verify and test in isolation')
     if w.REGISTRY.has(apps,'tailscale'):
         print('The netfilter=off message is expected. UniFi manages the firewall.',flush=True)
-    if apps!='movistar':
+    if apps not in w.NETWORK_APPS:
         run('trial',*plan.local_options,*(['--repeat'] if adding else []))
     password=secrets.token_urlsafe(21) if w.REGISTRY.has(apps,'adguard') else None
     installed_here=False
@@ -304,6 +305,8 @@ def wizard(installed=False,add=False,new=None,*,restart_files=None):
                 w.show_dhcp([],scopes)
             else:
                 w.note('Local DNS only. Client DNS is unchanged.',tone='muted')
+        elif 'stopliga' in plan.steps:
+            plan.steps['stopliga'].finish([])
         elif 'movistar' in plan.steps:
             w.next_page()
             w.heading('Movistar Triple VLAN','CONFIGURED')

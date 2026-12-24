@@ -20,7 +20,7 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
-from compat import (AGH, TS, APP_TEMPLATES, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
+from compat import (AGH, TS, APP_TEMPLATES, NETWORK_APPS, REGISTRY, PRIVATE, PLATFORMS, Facts, advertised, artifacts, check_binary,
                     choose_ports, lan, port, sha256_file, source, validate_lans)
 import panel_access
 from profile_import import load_profile, merge, enabled_ids
@@ -28,7 +28,7 @@ from profile_import import load_profile, merge, enabled_ids
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
 GATEWAY = ROOT / "gateway"
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 generated_password = None
 HELPER_SHA = PLATFORMS["arm64"].helper_digest
 FILTERS = [
@@ -333,16 +333,19 @@ def app_profile(value):
 
 def local_payload(apps, answers, *, update=False):
     checked = REGISTRY.settings(apps, answers)
-    if REGISTRY.has(apps, 'movistar'):
-        if 'movistar' not in checked and not update:
-            raise ValueError('Use the Movistar wizard to choose services and networks')
-        card = next(c for c in REGISTRY.cards if c.key == 'movistar')
-        module = (ROOT/'gateway/movistar.py').read_bytes()
-        unit = (ROOT/'gateway/movistar.service').read_bytes()
-        config = json.dumps({'active': checked['movistar']} if not update else None, sort_keys=True).encode()+b'\n'
-        yield card.key, card.version, module, unit, config
+    for card in REGISTRY.cards:
+        key = card.key
+        if key not in NETWORK_APPS or not REGISTRY.has(apps, key):
+            continue
+        if key not in checked and not update:
+            raise ValueError(f'Use the {card.name} wizard to choose services and networks')
+        module, unit = ((ROOT/'gateway'/name).read_bytes() for name in APP_TEMPLATES[key])
+        # StopLiga only receives the key and final selection on stdin after installation.
+        initial = {'active': checked[key]} if not update and key != 'stopliga' else None
+        config = json.dumps(initial, sort_keys=True).encode()+b'\n'
+        yield key, card.version, module, unit, config
     for key, values in checked.items():
-        if key == 'movistar':
+        if key in NETWORK_APPS:
             continue
         service = REGISTRY.local[key]
         body = service.source(ROOT)
@@ -816,7 +819,8 @@ def main(argv=None, connection=None):
             raise ValueError("Local services require Python 3.9 or later")
         if action == "plan":
             for key, version, *_ in local_payload(apps,settings):
-                scope = 'applies selected TV and phone networks until cleared or removed' if key == 'movistar' else 'no network access'
+                scope = {'movistar': 'applies selected TV and phone networks until cleared or removed',
+                         'stopliga': 'syncs affected IPs to a visible UniFi VPN policy'}.get(key, 'no network access')
                 report(("service",key),f"{REGISTRY.labels[key]} · {version} · {scope}")
         if not REGISTRY.has(apps, "adguard"):
             if REGISTRY.has(apps, "tailscale"):

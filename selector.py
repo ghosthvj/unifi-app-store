@@ -491,7 +491,7 @@ def catalog(ink, apps=APPLICATIONS, bundles=BUNDLES, *, preview=False, registry=
                 message = str(exc)
 
 
-def network_picker(labels, ink, *, initial=None):
+def network_picker(labels, ink, *, initial=None, noun='network', limit=16):
     """Return selected zero-based indices, 'advanced' or None (cancel)."""
     if not labels:
         raise ValueError('No eligible networks found')
@@ -509,7 +509,7 @@ def network_picker(labels, ink, *, initial=None):
             size = max(1, height - (13 if roomy else 10))
             start = max(0, min(focus,len(labels)) - 1) // size * size
             rows = [''] if roomy else []
-            title = 'All networks' if initial is None else 'All configured networks'
+            title = 'All networks' if initial is None else ('All configured networks' if noun=='network' else 'All listed '+noun+'s')
             for i in [0, *range(start + 1, min(start + size, len(labels)) + 1)]:
                 active = chosen == all_ids if i == 0 else i - 1 in chosen
                 mark = '[x]' if active else '[-]' if i == 0 and chosen else '[ ]'
@@ -531,7 +531,7 @@ def network_picker(labels, ink, *, initial=None):
             if previous and previous == (width, height) and count + 1 < height:
                 print(f'\r\033[{count}A\033[J',end='')
             print('\n'.join(rows))
-            prompt = ink('  Networks > ','accent')
+            prompt = ink('  '+noun.title()+'s > ','accent')
             if fd is None:
                 command = input(prompt).strip().lower()
             else:
@@ -564,13 +564,13 @@ def network_picker(labels, ink, *, initial=None):
             elif command:
                 parts = [s.strip() for s in command.split(',')]
                 if len(set(parts)) != len(parts) or not set(parts) <= {str(i+1) for i in all_ids}:
-                    message = 'Choose network numbers without duplicates.'
+                    message = f'Choose {noun} numbers without duplicates.'
                     continue
                 chosen = {int(s)-1 for s in parts}
             if fd is not None and command:
                 focus=proceed
                 continue
-            if 1 <= len(chosen) <= 16:
+            if 1 <= len(chosen) <= limit:
                 if fd is not None:print()
                 return sorted(chosen)
-            message = 'Select at least one network.' if not chosen else 'Select up to 16 networks.'
+            message = f'Select at least one {noun}.' if not chosen else f'Select up to {limit} {noun}s.'

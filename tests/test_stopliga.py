@@ -1,0 +1,732 @@
+"""StopLiga gateway tests. No real API key, account, network or privileges."""
+from contextlib import redirect_stdout
+import copy
+import datetime as dt
+import getpass
+import io
+import itertools
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, Mock
+
+from gateway import stopliga as sl, updates
+import ucg
+import wizard
+
+NOW = 1776000000
+KEY = 'local-test-credential'
+PIN = 'a' * 64
+SETUP = dict(vpn='vpn1', site='default', pin=PIN, clients=[], isp='', existing=None)
+HOSTS = ['1.1.1.1','2606:4700:4700::1111']
+MAC = '02:00:00:00:01:02'
+V2, LEGACY = [path.format('default') for path in sl.COLLECTIONS]
+
+
+def stamp(t):
+    return dt.datetime.fromtimestamp(t,dt.timezone.utc).isoformat().replace('+00:00','Z')
+
+
+def row(host='1.1.1.1',name='DIGI',active=True,when=NOW):
+    return dict(ip=host,isp=name,description='Cloudflare',
+                stateChanges=[{'state':active,'timestamp':stamp(when)}])
+
+
+def feed(rows, **kwargs):
+    data = {'lastUpdate':stamp(NOW),'data':rows}
+    return io.BytesIO(json.dumps(dict(data,**kwargs)).encode())
+
+
+class Feed(unittest.TestCase):
+    def test_reference_threshold_and_isp_scope(self):
+        rows=[row('1.1.1.'+str(i),isp) for i in range(1,12) for isp in ('ISP 1','ISP 2','DIGI')]
+        self.assertFalse(sl.parse_feed(feed(rows[:-1]+[row('1.1.1.11',' isp 2 ')]),NOW)['blocked'])
+        data=sl.parse_feed(feed(rows+[row('8.8.8.8','ISP 1')]),NOW,' digi ')
+        self.assertTrue(data['blocked'])
+        self.assertEqual(len(data['hosts']),11)
+        self.assertNotIn('8.8.8.8',data['hosts'])
+        self.assertFalse(sl.parse_feed(feed(rows,blocked=False),NOW)['hosts'])
+
+    def test_sentinels_and_active_window(self):
+        data=[row(a) for a in sl.SENTINELS]+[row(HOSTS[1]),row(when=NOW-86401),row('8.8.8.8',active=False)]
+        self.assertEqual(set(sl.parse_feed(feed(data),NOW)['hosts']),sl.SENTINELS | {HOSTS[1]})
+        self.assertEqual(sl.parse_feed(feed([row()],state=True),NOW)['hosts'],HOSTS[:1])
+        with self.assertRaises(ValueError):sl.parse_feed(feed(data),NOW,'Other')
+
+    def test_out_of_order_and_live_provider_menu(self):
+        item = row(name='New ISP')
+        item['stateChanges'].append(dict(state=False,timestamp=stamp(NOW-1)))
+        rows = [item, item, row(HOSTS[1]), row('8.8.8.8', 'Previous', False)]
+        got = sl.parse_feed(feed(rows, blocked=True),NOW,preview=True)
+        self.assertEqual(got['hosts'],HOSTS)
+        self.assertEqual(got['providers'],{'New ISP':1,'DIGI':1,'Previous':0})
+        self.assertEqual(sl.parse_feed(feed(rows,blocked=True),NOW,'new isp')['hosts'],HOSTS[:1])
+        self.assertNotIn('providers',sl.parse_feed(feed(rows),NOW))
+
+    def test_expired_evidence_cannot_activate_a_fresh_unrelated_destination(self):
+        stale = [row(host,when=NOW-86401) for host in sl.SENTINELS]
+        stale += [row('1.1.1.'+str(i),isp,when=NOW-86401) for i in range(1,12) for isp in ('A','B','C')]
+        result=sl.parse_feed(feed(stale+[row('8.8.8.8')]),NOW,preview=True)
+        self.assertFalse(result['blocked'])
+        self.assertEqual(result['hosts'],[])
+        self.assertFalse(any(result['providers'].values()))
+
+    def test_latest_state_per_provider_wins_in_any_order(self):
+        rows=[row(when=NOW-.8),row(active=False,when=NOW-.1),row(name='Other')]
+        for order in itertools.permutations(rows):
+            got=sl.parse_feed(feed(order,blocked=True),NOW,preview=True)
+            self.assertEqual(got['hosts'],HOSTS[:1])
+            self.assertEqual(got['providers'],{'DIGI':0,'Other':1})
+            self.assertFalse(sl.parse_feed(feed(order,blocked=True),NOW,'DIGI')['hosts'])
+        for order in itertools.permutations([row(),row(active=False)]):
+            single=dict(row(),stateChanges=[v['stateChanges'][0] for v in order])
+            for records in ([single],list(order)):
+                with self.assertRaisesRegex(sl.Problem,'Contradictory'):
+                    sl.parse_feed(feed(records,blocked=True),NOW)
+                latest=row(when=NOW+.2)
+                for resolved in (records+[latest],[latest]+records):
+                    self.assertEqual(sl.parse_feed(feed(resolved,blocked=True),NOW)['hosts'],HOSTS[:1])
+            single['stateChanges'].append(row(when=NOW+.2)['stateChanges'][0])
+            self.assertEqual(sl.parse_feed(feed([single],blocked=True),NOW)['hosts'],HOSTS[:1])
+
+    def test_metadata_after_history_and_duplicate_confirmations(self):
+        rows=[row(a) for a in sl.SENTINELS]+[row()]*4
+        data=io.BytesIO(json.dumps(dict(data=rows,lastUpdate=stamp(NOW))).encode())
+        got=sl.parse_feed(data,NOW,preview=True)
+        self.assertTrue(got['blocked'])
+        self.assertEqual(got['providers'],{'DIGI':3})
+
+    def test_untrusted_or_empty_input(self):
+        for bad in [feed([]),feed([row()],lastUpdate=stamp(NOW-sl.MAX_AGE-1)),
+                    feed([row()],lastUpdate=stamp(NOW+301)),feed([row()],blocked=True,isBlocked=False),
+                    feed([row(when=NOW+301)]),feed([row(active='false')]),io.BytesIO(b'{}'),
+                    io.BytesIO(feed([row()]).getvalue()[:-2]),io.BytesIO(feed([row()]).getvalue()+b'{}')]:
+            with self.assertRaises((ValueError,TypeError)):sl.parse_feed(bad,NOW)
+        for ip in ('0.0.0.0/0','::/0','192.168.3.8','127.0.0.1','100.64.0.1','224.0.0.1',
+                   '169.254.169.254','fd00::1','fe80::1%lo','::ffff:8.8.8.8','::','\n'):
+            with self.subTest(ip=ip),self.assertRaises(ValueError):sl.parse_feed(feed([row(ip)]),NOW)
+
+    def test_streaming_and_bounds(self):
+        class Small(io.BytesIO):
+            def read(self,n):
+                assert n<=65536
+                return super().read(min(n,17))
+        payload=feed([row()]*1000,blocked=True).getvalue()
+        self.assertEqual(sl.parse_feed(Small(payload),NOW)['hosts'],['1.1.1.1'])
+        with patch.object(sl,'MAX_BYTES',1000), self.assertRaises(ValueError):
+            sl.parse_feed(io.BytesIO(payload),NOW)
+        with patch.object(sl,'MAX_HOSTS',1), self.assertRaises(ValueError):
+            sl.parse_feed(feed([row(h) for h in HOSTS]),NOW)
+
+    def test_tls_pin_verified_before_key_and_redirect_denied(self):
+        with patch.object(sl.http.client,'HTTPSConnection') as conn:
+            c=conn.return_value
+            c.sock.getpeercert.return_value=b'certificate'
+            with self.assertRaisesRegex(sl.Problem,'certificate changed'):
+                sl.Controller(KEY,PIN).request('GET','/api/self/sites')
+            c.request.assert_not_called()
+            c.getresponse.return_value.status=302
+            with self.assertRaisesRegex(sl.Problem,'302'):
+                sl.Controller(KEY).request('GET','/api/self/sites')
+            self.assertEqual(conn.call_args.args[0],'127.0.0.1')
+            self.assertEqual(c.request.call_count,1)
+            self.assertEqual(c.request.call_args.args[3]['X-API-Key'],KEY)
+
+    def test_fiber_legacy_collection_invalid_object_after_empty_v2(self):
+        retired={'meta':{'rc':'error','msg':'api.err.InvalidObject'},'data':[]}
+        def response(status,data):
+            return Mock(status=status,length=0,read=Mock(return_value=json.dumps(data).encode()))
+        with patch.object(sl.http.client,'HTTPSConnection') as conn:
+            c=conn.return_value
+            c.sock.getpeercert.return_value=b'certificate'
+            api=sl.Controller(KEY)
+            c.getresponse.side_effect=[response(200,[]),response(400,retired)]
+            self.assertEqual(sl.find_route(api,'default'),(V2,None))
+            c.getresponse.side_effect=[response(404,{}),response(400,retired)]
+            with self.assertRaisesRegex(sl.Problem,'No supported'):sl.find_route(api,'default')
+            for method,path,data in [('GET',V2,retired),('PUT',LEGACY,retired),('DELETE',LEGACY,retired),
+                    ('GET',LEGACY,dict(retired,data=[{}])),('GET',LEGACY,{'meta':{'msg':'unknown'}})]:
+                c.getresponse.side_effect=[response(400,data)]
+                with self.assertRaisesRegex(sl.Problem,'400'):api.request(method,path)
+
+    def test_partial_api_responses_cannot_authorize_creation(self):
+        api=sl.Controller(KEY)
+        for obj in ({'data':[],'totalCount':1},{'meta':{'hasMore':True},'data':[]},{'data':[1]}, {},
+                    {'data':[], 'total':False}, {'data':[], 'meta':None}, {'data':[], 'nextPageToken':'more'},
+                    {'data':[], 'pagination':{'total':2}}, {'data':[], 'meta':{'has_more':True}}):
+            with patch.object(api,'request',return_value=obj), self.assertRaises(ValueError):
+                api.records(V2)
+
+    def test_explicit_vpn_disconnection_overrides_the_admin_flag(self):
+        api=Mock()
+        for extra in ({'enabled':0}, {'enabled':'FALSE'}, {'connected':None}, {'connected':'0'},
+                      {'state':'Down'}, {'status':' DISCONNECTED '}, {'status':'reconnecting'},
+                      {'is_connected':False}, {'is_connected':'false'}, {'connected':True,'status':'offline'}):
+            with self.subTest(extra=extra):
+                api.records.return_value=[dict(dict(_id='vpn1',purpose='vpn-client',enabled=True),**extra)]
+                self.assertFalse(sl.vpn_clients(api,'default')['vpn1']['available'])
+        for extra in ({'enabled':1},{'enabled':True}, {'connected':'true','is_connected':1,'status':'Connected'}):
+            api.records.return_value=[dict(_id='vpn1',purpose='vpn-client',**extra)]
+            self.assertTrue(sl.vpn_clients(api,'default')['vpn1']['available'])
+
+    def test_denial_is_distinct_from_an_ambiguous_controller_error(self):
+        with patch.object(sl.http.client,'HTTPSConnection') as conn:
+            c=conn.return_value
+            c.sock.getpeercert.return_value=b'certificate'
+            for code in (401,403,500,502):
+                c.getresponse.return_value.status=code
+                with self.assertRaises(sl.Problem) as failure:
+                    sl.Controller(KEY).request('POST',V2,{})
+                self.assertEqual(isinstance(failure.exception,sl.Denied),code in (401,403))
+                self.assertNotIn(KEY,str(failure.exception))
+
+    def test_etag_does_not_extend_expiry_or_send_the_controller_key(self):
+        old={'etag':'"test"','updated':NOW}
+        with patch.object(sl.http.client,'HTTPSConnection') as conn,patch.object(sl.time,'time',return_value=NOW):
+            c=conn.return_value
+            c.getresponse.return_value.status=304
+            self.assertIs(sl.download('',old),old)
+            self.assertEqual(conn.call_args.args[0],'hayahora.futbol')
+            headers=c.request.call_args.kwargs['headers']
+            self.assertEqual(headers['If-None-Match'],old['etag'])
+            self.assertNotIn('X-API-Key',headers)
+            with self.assertRaises(ValueError):sl.download('',dict(old,updated=NOW-2000))
+
+
+class MockNetwork:
+    """A local policy table simulator. No HTTP traffic."""
+    def __init__(self):
+        self.pin=PIN
+        self.rows=[]
+        self.v2=True
+        self.legacy=False
+        self.connected=True
+        self.writes=[]
+        self.fail=''
+        self.reads=[]
+
+    def records(self,path):
+        self.reads.append(path)
+        if path.endswith('/self/sites'):return [{'name':'default'}]
+        if path.endswith('/networkconf'):
+            return [dict(_id='vpn1',name='Test',purpose='vpn-client',enabled=self.connected),
+                    dict(_id='lan',name='main',purpose='corporate')]
+        if path.endswith('/stat/sta'):return [dict(mac=MAC,name='Laptop')]
+        if path not in (V2,LEGACY):raise AssertionError(path)
+        if (path==V2 and not self.v2) or (path==LEGACY and not self.legacy):
+            raise sl.Unsupported
+        return copy.deepcopy(self.rows)
+
+    def request(self,method,path,body=None):
+        self.writes.append((method,path,copy.deepcopy(body)))
+        if method=='POST':
+            assert not self.rows and not body['enabled']
+            self.rows.append(dict(body,_id='id1'))
+            if self.fail=='post':raise OSError('lost response')
+            return {'data':copy.deepcopy(self.rows)}
+        assert path.endswith('/id1') and len(self.rows)==1
+        if method=='DELETE':
+            self.rows=[]
+        elif method=='PUT':
+            self.rows[0]=dict(body,_id='id1')
+            if self.fail=='put':raise OSError('lost reply')
+            if self.fail=='alter':self.rows[0]['network_id']='foreign'
+        else:raise AssertionError(method)
+
+
+class Policy(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base=Path(tmp.name)
+        for key,p in [('ROOT',base),('RUN',base/'run'),('WORK',base/'work'),('CONFIG',base/'config.json')]:
+            stub=patch.object(sl,key,p)
+            stub.start()
+            self.addCleanup(stub.stop)
+        sl.RUN.mkdir()
+        sl.WORK.mkdir()
+        sl.atomic(sl.CONFIG,None)
+        self.api=MockNetwork()
+        for key,kw in [('Controller',dict(return_value=self.api)),
+                       ('download',dict(side_effect=lambda *a:self.payload))]:
+            stub=patch.object(sl,key,**kw)
+            stub.start()
+            self.addCleanup(stub.stop)
+        self.payload=dict(hosts=HOSTS,updated=int(sl.time.time()),blocked=True)
+
+    def enable(self,**changes):
+        settings=dict(SETUP,**changes)
+        sl.configure(dict(new=settings,revision=sl.revision(),key=KEY))
+        self.assertEqual(sl.CONFIG.stat().st_mode & 0o777,0o600)
+        self.assertNotIn(KEY,json.dumps(sl.snapshot()))
+
+    def test_first_block_only_and_repeated_checks(self):
+        self.enable()
+        self.payload.update(blocked=False,hosts=[])
+        sl.sync(True)
+        self.assertFalse(self.api.writes)
+        self.payload.update(blocked=True,hosts=HOSTS)
+        self.assertIn('2 destinations',sl.sync(True))
+        self.assertEqual([w[0] for w in self.api.writes],['POST','PUT'])
+        self.assertEqual(sl.binding()['id'],'id1')
+        self.assertEqual(self.api.rows[0]['target_devices'],[{'type':'ALL_CLIENTS'}])
+        self.assertFalse(self.api.rows[0]['kill_switch_enabled'])
+        sl.sync(True)
+        self.assertEqual(len(self.api.writes),2)
+        self.payload.update(hosts=HOSTS[:1])
+        sl.sync(True)
+        self.assertEqual(len(self.api.rows[0]['ip_addresses']),1)
+        self.payload.update(hosts=[],blocked=False)
+        sl.sync(True)
+        self.assertFalse(self.api.rows[0]['enabled'])
+        sl.sync(True)
+        self.assertEqual(len(self.api.writes),4)
+        sl.clear()
+        self.assertEqual(self.api.writes[-1][0],'DELETE')
+        self.assertIsNone(sl.saved())
+        self.assertFalse(sl.binding())
+
+    def test_manual_check_does_not_skip_the_next_scheduled_check(self):
+        self.enable()
+        start = int(sl.time.time())
+        with patch.object(sl.time, 'time', return_value=start) as clock:
+            sl.sync(True)
+            self.assertTrue(self.api.rows[0]['enabled'])
+            self.payload.update(blocked=False, hosts=[])
+            clock.return_value = start + 1
+            sl.sync()
+            self.assertEqual(sl.download.call_count, 1)
+            clock.return_value = start + 90
+            sl.sync()
+            self.assertEqual(sl.download.call_count, 2)
+            self.assertFalse(self.api.rows[0]['enabled'])
+
+    def test_unreadable_runtime_cache_is_rebuilt_from_the_source(self):
+        self.enable()
+        sl.sync(True)
+        path=sl.RUN/'feed.json'
+        original=sl.read(path)
+        for blob in ('{', '[1]', 'null', '[]', '{}', '[[['*800,
+                     json.dumps(dict(original,hosts=['192.168.1.1'])),
+                     json.dumps(dict(original,blocked=False)),
+                     json.dumps(dict(original,checked='yesterday')),
+                     json.dumps(dict(original,updated=original['updated']+10000)),
+                     json.dumps(dict(original,etag='bad\nheader'))):
+            with self.subTest(blob=blob[:20]):
+                path.write_text(blob)
+                self.assertIn('policy active',sl.sync())
+                self.assertIsNone(sl.download.call_args.args[1])
+                self.assertEqual(sl.read(path)['hosts'],HOSTS)
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_broken_status_does_not_lock_out_the_menu(self):
+        self.enable()
+        for bad in (b'{',b'false',b'[]',b'{"checked":null}',b'{"checked":1e300}',b'\xff'):
+            (sl.RUN/'status.json').write_bytes(bad)
+            self.assertNotIn('active',sl.summary())
+            self.assertEqual(sl.snapshot()['settings'],SETUP)
+        now=int(sl.time.time())
+        for obj in (dict(checked=now),dict(checked=now,routed=-1,blocked=True),
+                    dict(checked=now,routed=1,blocked=False),dict(checked=now,warning='bad\nmessage')):
+            sl.atomic(sl.RUN/'status.json',obj)
+            self.assertIn('Sync now',sl.summary())
+        self.payload.update(hosts=HOSTS[:1])
+        self.assertIn('1 destination ·',sl.sync(True))
+
+    def test_bad_cache_with_unavailable_feed_disables_then_recovers(self):
+        self.enable()
+        sl.sync(True)
+        (sl.RUN/'feed.json').write_text('[')
+        with patch.object(sl,'download',side_effect=TimeoutError):
+            self.assertIn('Routing off',sl.sync(True))
+        self.assertFalse(self.api.rows[0]['enabled'])
+        self.assertIn('policy active',sl.sync(True))
+        self.assertEqual(sum(m=='POST' for m,_,_ in self.api.writes),1)
+
+    def test_vpn_inventory_error_disables_only_the_verified_policy(self):
+        self.enable()
+        sl.sync(True)
+        with patch.object(sl,'vpn_clients',side_effect=sl.Unsupported):
+            self.assertIn('Routing off',sl.sync(True))
+            self.assertFalse(self.api.rows[0]['enabled'])
+            self.assertIn('Cannot verify',sl.sync(True))
+        self.assertIn('policy active',sl.sync(True))
+        self.assertEqual([m for m,_,_ in self.api.writes],['POST','PUT','PUT','PUT'])
+        before=copy.deepcopy(self.api.rows)
+        with patch.object(self.api,'records',side_effect=TimeoutError):
+            self.assertIn('Routing unconfirmed',sl.sync(True))
+            self.assertEqual(self.api.rows,before)
+        self.assertIn('policy active',sl.sync(True))
+        self.assertEqual(len(self.api.writes),4)
+
+    def test_malformed_persistent_record_cannot_trigger_creation_or_deletion(self):
+        self.enable()
+        for broken in (None, {}, [], [1], {'site':'default'}, {'id':None,'site':'default','original':None,'verified':None}):
+            sl.atomic(sl.WORK/'route.json',broken)
+            self.assertIn('unconfirmed',sl.sync(True))
+            with self.assertRaises(sl.Problem):sl.clear()
+            self.assertTrue(sl.saved())
+            (sl.WORK/'removing').unlink(missing_ok=True)
+        self.assertFalse(self.api.writes)
+
+    def test_torn_import_record_never_turns_into_a_deletable_route(self):
+        original=dict(sl.make_route(SETUP,HOSTS,False),_id='id1')
+        self.api.rows=[original]
+        self.enable(existing=sl.discover(KEY)['existing'])
+        sl.sync(True)
+        saved=sl.binding()
+        active=copy.deepcopy(self.api.rows)
+        for extra in ({'original':None}, {'original':dict(saved['original'],network_id='other')},
+                      {'id':'other'},{'path':'/other'}):
+            sl.remember(dict(saved,**extra))
+            with self.assertRaises(sl.Problem):sl.clear()
+            self.assertEqual(self.api.rows,active)
+            self.assertTrue(sl.saved())
+        sl.remember(saved)
+        sl.clear()
+        self.assertEqual(self.api.rows,[original])
+        self.assertNotIn('DELETE',[m for m,_,_ in self.api.writes])
+
+    def test_conflicting_controller_identifiers_do_not_authorize_changes(self):
+        self.enable()
+        sl.sync(True)
+        self.api.rows[0]['id']='different'
+        self.payload.update(hosts=[])
+        self.assertIn('unconfirmed',sl.sync(True))
+        with self.assertRaises(sl.Problem):sl.clear()
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_lost_journal_cannot_silently_leave_a_live_policy_behind(self):
+        self.enable()
+        sl.sync(True)
+        backup=sl.binding()
+        sl.remember(None)
+        with self.assertRaisesRegex(sl.Problem,'without a saved ID'):sl.clear()
+        self.assertTrue(sl.saved())
+        self.assertIn('Removal pending',sl.sync(True))
+        self.assertTrue(self.api.rows[0]['enabled'])
+        self.assertEqual(len(self.api.writes),2)
+        sl.remember(backup)
+        sl.clear()
+        self.assertFalse(self.api.rows)
+
+    def test_malformed_route_is_never_imported(self):
+        for key in ('family','duplicates','clients'):
+            route=dict(sl.make_route(dict(SETUP,clients=[MAC]),HOSTS,False),_id='id1')
+            if key=='family':route['ip_addresses'][0]['ip_version']='v6'
+            elif key=='duplicates':route['ip_addresses']*=2
+            else:route['target_devices']*=2
+            self.api.rows=[route]
+            with self.assertRaises(sl.Problem):sl.discover(KEY)
+        self.assertFalse(self.api.writes)
+
+    def test_permission_denied_at_creation_allows_key_recovery(self):
+        self.enable()
+        with patch.object(self.api,'request',side_effect=sl.Denied('Key denied')):
+            self.assertIn('Key denied',sl.sync(True))
+        self.assertIsNone(sl.binding())
+        self.assertFalse(self.api.rows)
+        sl.configure(dict(new=SETUP,revision=sl.revision(),key='replacement-test-key',reconnect=True))
+        self.assertIn('policy active',sl.sync(True))
+        self.assertEqual([m for m,_,_ in self.api.writes],['POST','PUT'])
+
+    def test_lost_delete_confirmation_retries_without_another_delete(self):
+        self.enable()
+        sl.sync(True)
+        original=self.api.request
+        def lose(method,*args):
+            result=original(method,*args)
+            if method=='DELETE':raise TimeoutError()
+            return result
+        with patch.object(self.api,'request',side_effect=lose),self.assertRaises(TimeoutError):sl.clear()
+        self.assertIn('Removal pending',sl.sync(True))
+        self.assertFalse(self.api.rows)
+        sl.clear()
+        self.assertFalse(sl.saved())
+        self.assertEqual(sum(m=='DELETE' for m,_,_ in self.api.writes),1)
+
+    def test_legacy_reboot_and_backend_switch(self):
+        self.api.v2=False
+        self.api.legacy=True
+        self.enable(clients=[MAC])
+        sl.sync(True)
+        self.assertEqual(self.api.writes[0][1],LEGACY)
+        self.assertEqual(self.api.rows[0]['target_devices'],[dict(type='CLIENT',client_mac=MAC)])
+        self.api.v2=True
+        self.api.legacy=False
+        for file in sl.RUN.iterdir():file.unlink()
+        sl.sync()
+        self.assertEqual(len(self.api.writes),2)
+        self.api.rows[0]['_id']='another'
+        self.assertIn('identity',sl.sync(True))
+        self.assertEqual(len(self.api.writes),2)
+        with self.assertRaises(ValueError):sl.clear()
+        self.assertTrue(sl.saved())
+
+    def test_no_takeover_and_no_duplicates(self):
+        self.api.rows=[dict(sl.make_route(SETUP,HOSTS,False),_id='id1')]
+        with self.assertRaises(ValueError):self.enable()
+        original=copy.deepcopy(self.api.rows)
+        offer=sl.discover(KEY)
+        self.api.rows*=2
+        with self.assertRaises(ValueError):self.enable(existing=offer['existing'])
+        self.api.rows=copy.deepcopy(original)
+        self.enable(existing=offer['existing'])
+        sl.sync(True)
+        self.assertTrue(self.api.rows[0]['enabled'])
+        sl.clear()
+        self.assertEqual(self.api.rows,original)
+        self.assertNotIn('DELETE',[w[0] for w in self.api.writes])
+
+    def test_no_unapproved_changes_to_an_existing_policy(self):
+        self.api.rows=[dict(sl.make_route(SETUP,HOSTS,True),_id='id1')]
+        with self.assertRaisesRegex(ValueError,'old sync'):sl.discover(KEY)
+        self.api.rows[0]['enabled']=False
+        before=sl.discover(KEY)['existing']
+        self.api.rows[0]['network_id']='other'
+        with self.assertRaisesRegex(ValueError,'changed'):self.enable(existing=before)
+        self.assertFalse(self.api.writes)
+        self.api.rows[0]['trafficMatchingListId']='external'
+        with self.assertRaises(ValueError):sl.discover(KEY)
+
+    def test_vpn_loss_stale_feed_and_recovery(self):
+        self.enable()
+        sl.sync(True)
+        self.api.connected=False
+        self.assertIn('Routing off',sl.sync(True))
+        self.assertFalse(self.api.rows[0]['enabled'])
+        self.api.connected=True
+        sl.sync(True)
+        with patch.object(sl,'download',side_effect=sl.Problem('Invalid feed')):
+            self.assertIn('Routing off',sl.sync(True))
+        self.assertFalse(self.api.rows[0]['enabled'])
+        self.assertIn('active',sl.sync(True))
+        self.assertEqual(sum(m=='POST' for m,_,_ in self.api.writes),1)
+
+    def test_readback_failure_does_not_authorize_overwrite(self):
+        self.enable()
+        self.api.fail='alter'
+        self.assertIn('unconfirmed',sl.sync(True))
+        self.api.fail=''
+        self.assertIn('outside',sl.sync(True))
+        with self.assertRaises(ValueError):sl.clear()
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_lost_create_reply_never_posts_twice(self):
+        self.enable()
+        self.api.fail='post'
+        sl.sync(True)
+        self.assertIn('Unconfirmed creation',sl.sync(True))
+        self.assertEqual(len(self.api.writes),1)
+        self.assertFalse(self.api.rows[0]['enabled'])
+
+    def test_lost_update_reply_is_reconciled_without_writing(self):
+        self.enable()
+        self.api.fail='put'
+        sl.sync(True)
+        self.assertIn('active',sl.sync(True))
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_manual_changes_and_missing_id_stop_writes(self):
+        self.enable()
+        sl.sync(True)
+        old=self.api.rows.pop()
+        self.assertIn('missing',sl.sync(True))
+        self.api.rows=[dict(old,description='Replacement')]
+        self.assertIn('identity',sl.sync(True))
+        self.assertEqual(len(self.api.writes),2)
+
+    def test_configuration_revision_and_rotation(self):
+        self.enable()
+        rev=sl.revision()
+        sl.configure(dict(new=dict(SETUP,clients=[MAC]),key='replacement-test-key',revision=rev))
+        with self.assertRaises(ValueError):sl.clear(dict(revision=rev))
+        self.assertEqual(sl.saved()['active']['clients'],[MAC])
+        with self.assertRaises(ValueError):sl.configure({'new':SETUP,'revision':rev})
+        self.assertEqual(sl.clients(self.api,'default'),{MAC:'Laptop'})
+
+    def test_rollback_if_credential_cannot_be_saved(self):
+        self.api.rows=[dict(sl.make_route(SETUP,HOSTS,False),_id='id1')]
+        offer=sl.discover(KEY)
+        original=sl.atomic
+        def fail(path,data):
+            if path==sl.CONFIG:raise OSError('disk full')
+            original(path,data)
+        with patch.object(sl,'atomic',side_effect=fail),self.assertRaises(OSError):
+            self.enable(existing=offer['existing'])
+        self.assertFalse(sl.binding())
+        self.assertFalse(self.api.writes)
+
+    def test_unconfirmed_post_requires_review_then_allows_cleanup(self):
+        self.enable()
+        self.api.fail='post'
+        sl.sync(True)
+        with self.assertRaisesRegex(sl.Problem,'Unconfirmed creation'):
+            sl.clear()
+        self.assertIn('Removal pending',sl.sync(True))
+        self.assertEqual(len(self.api.writes),1)
+        self.api.rows.clear()  # The operator reviewed and removed the disabled policy.
+        self.api.v2,self.api.legacy=False,True
+        with self.assertRaisesRegex(sl.Problem,'previous UniFi API'):sl.clear()
+        self.api.v2=True
+        sl.clear()
+        self.assertIsNone(sl.saved())
+        self.assertFalse(sl.binding())
+        self.assertEqual(len(self.api.writes),1)
+
+    def test_interrupted_removal_cannot_recreate_policy(self):
+        self.enable()
+        sl.sync(True)
+        original=sl.atomic
+        def fail(path,data):
+            if path==sl.CONFIG:raise OSError('disk full')
+            original(path,data)
+        with patch.object(sl,'atomic',side_effect=fail),self.assertRaises(OSError):
+            sl.clear()
+        self.assertFalse(self.api.rows)
+        self.assertTrue(sl.saved())
+        self.assertIn('Removal pending',sl.sync(True))
+        sl.clear()
+        self.assertFalse(sl.saved())
+        self.assertEqual(sum(m=='POST' for m,_,_ in self.api.writes),1)
+
+    def test_uncommitted_import_does_not_lock_out_the_wizard(self):
+        item=sl.make_route(SETUP,HOSTS,False)
+        self.api.rows=[dict(item,_id='id1')]
+        sl.remember(dict(site='default',original=[item],verified=sl.digest(item),id='id1'))
+        with self.assertRaisesRegex(sl.Problem,'Unresolved policy'):
+            sl.clear()
+        self.assertEqual(sl.binding()['original'],[item])
+        sl.remember(dict(site='default',original=item,verified=sl.digest(item),id='id1'))
+        self.enable(existing=sl.discover(KEY)['existing'])
+        self.assertEqual(self.api.writes,[])
+        sl.clear()
+        self.assertEqual(self.api.writes,[])
+
+    def test_renew_credential_for_cleanup_after_vpn_removal(self):
+        self.enable()
+        sl.sync(True)
+        self.api.connected=False
+        rev=sl.revision()
+        with self.assertRaisesRegex(sl.Problem,'Reconnecting'):
+            sl.configure(dict(revision=rev,new=dict(SETUP,vpn='vpn2'),key=KEY,reconnect=True))
+        sl.configure(dict(revision=rev,new=SETUP,key='another-test-key',reconnect=True))
+        self.assertEqual(sl.saved()['key'],'another-test-key')
+        sl.clear()
+        self.assertFalse(self.api.rows)
+
+    def test_missing_import_record_never_recreates_or_overwrites(self):
+        item=sl.make_route(SETUP,HOSTS,False)
+        self.api.rows=[dict(item,_id='id1')]
+        self.enable(existing=sl.discover(KEY)['existing'])
+        sl.remember(None)
+        self.api.rows.clear()
+        self.assertIn('Original policy record missing',sl.sync(True))
+        with self.assertRaises(ValueError):sl.clear()
+        self.api.rows=[dict(item,_id='id1')]
+        sl.clear()
+        self.assertFalse(self.api.writes)
+
+    def test_corrupt_gzip_disables_an_active_policy(self):
+        self.enable()
+        sl.sync(True)
+        with patch.object(sl,'download',side_effect=sl.zlib.error('invalid compressed data')):
+            self.assertIn('Routing off',sl.sync(True))
+        self.assertFalse(self.api.rows[0]['enabled'])
+
+    def test_suspending_keeps_credentials_and_stops_background_sync(self):
+        self.enable()
+        sl.sync(True)
+        (sl.ROOT/'enabled').touch()
+        sl.clear(keep=True)
+        self.assertFalse(self.api.rows[0]['enabled'])
+        self.assertTrue(sl.saved())
+        with patch('signal.alarm'):
+            sl.main(['tick'])
+            self.assertFalse(self.api.rows[0]['enabled'])
+            (sl.RUN/'suspended').unlink()
+            sl.main(['tick'])
+            self.assertTrue(self.api.rows[0]['enabled'])
+
+
+class Menu(unittest.TestCase):
+    def test_removed_settings_do_not_prompt_for_a_new_key(self):
+        with patch.object(wizard,'stopliga_call',return_value={'settings':None}) as remote, \
+                patch.object(wizard,'stopliga_key') as key, redirect_stdout(io.StringIO()) as out:
+            wizard.stopliga_menu('stopliga-key',[],None,None)
+            key.assert_not_called()
+            remote.assert_called_once_with([],'info')
+            self.assertIn('Reopen StopLiga',out.getvalue())
+
+    def test_gateway_model_check_does_not_relax_service_protection(self):
+        # The Fiber's ubnt-device-info refuses to run with read-only /etc.
+        for app in ('stopliga','movistar'):
+            lines=(ucg.ROOT/'gateway'/(app+'.service')).read_text().splitlines()
+            privileged=[s for s in lines if s.startswith('Exec') and '=+' in s]
+            self.assertEqual(privileged,['ExecCondition=+/data/ucg-fiber/current/manage startup local '+app])
+            self.assertIn('ProtectSystem=strict',lines)
+            self.assertIn('NoNewPrivileges=yes',lines)
+            self.assertFalse(any('/etc' in s for s in lines if s.startswith('ReadWritePaths=')))
+
+    def test_installer_offline_default_custom_and_cancel(self):
+        for inputs, expected in [(['1','1'],'All clients'),(['2','2','2','1','1'],'02:00:00:00:00:01'),
+                                 (['3'],'Installation canceled')]:
+            with self.subTest(inputs=inputs),patch('builtins.input',side_effect=['4',*inputs]), \
+                 patch.object(wizard,'stopliga_call') as remote,patch.object(wizard,'stopliga_key') as key, \
+                 redirect_stdout(io.StringIO()) as out:
+                wizard.main(['--demo-wizard'])
+                remote.assert_not_called()
+                key.assert_not_called()
+                for text in ('Jonatan Castro (@jcastro)',expected,'No changes were made'):
+                    self.assertIn(text,out.getvalue())
+                self.assertNotIn('Tailscale would ask',out.getvalue())
+
+    def test_no_visible_secret_input_fallback(self):
+        with patch('getpass.getpass',side_effect=getpass.GetPassWarning()),redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError,'hidden input'):wizard.stopliga_key()
+
+    def test_private_input_separated_from_logs_arguments_and_archive(self):
+        step=wizard.StopLigaStep(SETUP,'VPN',0,KEY)
+        plan=wizard.Setup('stopliga',wizard.REGISTRY,{'stopliga':step})
+        self.assertNotIn(KEY,str((plan,plan.options)))
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp).resolve()
+            ucg.package(ucg.LocalPayload(directory),apps='stopliga',settings={'stopliga':SETUP})
+            self.assertIsNone(json.loads((directory/'init-stopliga.json').read_text()))
+            self.assertFalse(any(KEY.encode() in p.read_bytes() for p in directory.rglob('*') if p.is_file()))
+        with patch.object(wizard.sp,'run',return_value=Mock(returncode=0,stdout=b'ok')) as call, \
+             redirect_stdout(io.StringIO()) as output:
+            step.apply([],PIN)
+            self.assertEqual(json.loads(call.call_args.kwargs['input'])['key'],KEY)
+            self.assertNotIn(KEY,str(call.call_args.args))
+            self.assertNotIn(KEY,output.getvalue())
+            self.assertFalse(step.key)
+
+    def test_add_and_remove_from_every_other_selection(self):
+        # Use the real store manifest and controller code. Stand in only for
+        # downloaded vendor executables so this also runs without a network.
+        others=['adguard','tailscale','movistar']
+        for n in range(1,4):
+            for selected in itertools.combinations(others,n):
+                profile=wizard.REGISTRY.encode(selected)
+                with self.subTest(profile=profile),tempfile.TemporaryDirectory() as base, \
+                     patch.object(ucg,'fetch'),patch.object(ucg,'selected_sources',return_value={}):
+                    before,incoming,target,after=[Path(base).resolve()/name for name in ('old','new','full','back')]
+                    for p in (before,incoming,target,after):p.mkdir()
+                    ucg.package(ucg.LocalPayload(before),apps=profile,update=True)
+                    files=updates.inventory(before)
+                    for key in selected:
+                        for item in updates.NAMES.get(key,()):
+                            (before/item).write_text('test fixture')
+                            files.append(item)
+                    updates.refresh_manifest(before,files)
+                    original=updates.verified_entries(before)
+                    ucg.package(ucg.LocalPayload(incoming),apps='stopliga',existing=profile,
+                                settings={'stopliga':SETUP})
+                    combined=updates.extend(before,incoming,target)
+                    self.assertEqual(set(wizard.REGISTRY.members(combined)),set(selected)|{'stopliga'})
+                    self.assertNotIn('init-stopliga.json',updates.inventory(target))
+                    self.assertTrue((target/'local/stopliga.service').is_file())
+                    updates.without_app(target,'stopliga',after)
+                    self.assertEqual(updates.verified_entries(after),original)

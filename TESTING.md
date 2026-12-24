@@ -6,6 +6,8 @@ Check [compatibility](COMPATIBILITY.md), back up UniFi and keep local access to 
 
 - **AdGuard Home** — Type **a**, press **Enter** and choose **Test on this computer only**. Limit dashboard access to that device. Open the HTTPS dashboard and [run both DNS checks](https://github.com/jcastro/unifi-app-store/blob/main/docs/installation.md#check-dns-before-changing-dhcp) from that computer. Expect `0.0.0.0` for `dns-healthcheck.test` and a normal address for `example.org`. Leave DHCP unchanged.
 - **Tailscale** — Leave subnets and the exit node off. Sign in, choose **Check connection** and [check the device in Machines](https://github.com/jcastro/unifi-app-store/blob/main/docs/tailscale.md#check-approvals).
+- **Movistar Triple VLAN** — On a spare line, verify the VLAN 6 port before choosing TV or phone. [Check real service and removal](docs/movistar.md).
+- **StopLiga** — Select one test device and an existing VPN. Use **Sync now** and compare the reported state with the UniFi policy table. With no active blocks, a new installation should have no route.
 
 Confirm that [Site Manager](https://unifi.ui.com/) shows the gateway online. If you already have a restart planned, repeat the checks afterward. See [Recovery](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md#restore-an-installation) if an app stays offline.
 
@@ -36,9 +38,13 @@ On December 23, 2026, one UCG Fiber running UniFi OS 6.0.19 and Network 11.1.61 
 
 This run covered one reboot on the same firmware. A physical firmware upgrade, long-term stability and IPv6 exit traffic remain unverified. If a firmware upgrade removes every startup entry, [run Repair locally](https://github.com/jcastro/unifi-app-store/blob/main/docs/recovery.md#after-a-restart-or-firmware-upgrade).
 
+On Network 11.1.65, a local build running StopLiga 0.1.1 completed a live feed sync with AdGuard and Tailscale installed. An earlier controlled test sent traffic from one client to one reported address through a real UniFi VPN. A second address kept its original route. Removing the policy restored normal routing. A real mass blocking event remains untested.
+
 ## Movistar Triple VLAN
 
 [Lab coverage](docs/movistar.md#lab-coverage) includes TV, phone, combined setup, reconfiguration, removal and recovery. Real Movistar service and gateway firmware changes still need field validation.
+
+[Heriberto tested detection on a UCG Fiber](https://github.com/jcastro/unifi-app-store/issues/3) using PPPoE on a switch port. Offline tests cover direct and switch ports, multiple candidates, inactive VLANs, bridges and bonds.
 
 ## Local checks
 
@@ -48,7 +54,7 @@ Use Python 3.9 or later. Before tagging a release, run the Mac tests locally.
 bash ci/check-mac.sh
 ```
 
-This tests a temporary copy of the last commit. Uncommitted edits are excluded. To check a published version, pass its tag, for example `bash ci/check-mac.sh v1.6.1`. The command does not push code or contact a gateway.
+This tests a temporary copy of the last commit. Uncommitted edits are excluded. To check a published version, pass its tag, for example `bash ci/check-mac.sh v1.7.0`. The command does not push code or contact a gateway.
 
 For the full set of packaging checks, use a clean checkout.
 

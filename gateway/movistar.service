@@ -11,7 +11,8 @@ UMask=0077
 RuntimeDirectory=ucgf-movistar
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-ExecCondition=/data/ucg-fiber/current/manage startup local movistar
+# ubnt-device-info checks /etc writability. Only the manager preflight needs it.
+ExecCondition=+/data/ucg-fiber/current/manage startup local movistar
 ExecStart=/usr/bin/python3 -IB /data/ucg-fiber/current/local/movistar.py serve
 ExecStopPost=/usr/bin/python3 -IB /data/ucg-fiber/current/local/movistar.py down
 NoNewPrivileges=yes

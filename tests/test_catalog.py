@@ -56,7 +56,7 @@ class Catalog(unittest.TestCase):
         self.assertEqual(self.use(['1','2','1',''])[0],'tailscale')
 
     def test_rejects_bad_and_unsupported_combinations(self):
-        for keys in ('4,2','3,','1,adguard','9,9','1,1','1; exit','0','-1','a b','1 + 2','both'):
+        for keys in (str(len(APPLICATIONS)+1)+',2','3,','1,adguard','9,9','1,1','1; exit','0','-1','a b','1 + 2','both'):
             with self.subTest(keys=keys):
                 val,screen,prompts=self.use(['2',keys,''])
                 self.assertEqual((val,len(prompts)),('tailscale',3))

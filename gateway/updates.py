@@ -279,8 +279,15 @@ def menu_only(installed,target):
     a,b=(re.match(prefix,v) for v in (before,after))
     if not a or not b:return False
     previous,candidate=version(a[1]),version(b[1])
-    if previous[:2] not in ((1,4),(1,5),(1,6)) or candidate[:2]!=previous[:2] or candidate<previous:return False
-    if old!=new or new & RETIRED_FILES:return False
+    if candidate < previous or previous[:2] not in ((1,4),(1,5),(1,6),(1,7)):return False
+    # 1.7 adds a catalog entry without changing the running vendor services.
+    # Keep other cross-series upgrades on the full verification path.
+    if previous[:2]!=candidate[:2] and (previous[:2],candidate[:2])!=((1,6),(1,7)):return False
+    # Templates inside ui/ are inert until an app is installed. Adding a
+    # catalog entry must not interrupt running vendor services. No removals,
+    # changes to live units, or deployments with local services qualify.
+    templates={'ui/gateway/'+name for group in APP_TEMPLATES.values() for name in group}
+    if old-new or (new-old)-templates or new & RETIRED_FILES:return False
     management={'open','abrir','manage','updates.py','ts_options.py','versions','ui/gateway/manage','ui/install.sh',
                 'ui/ucg.py','ui/wizard.py','ui/selector.py','ui/router.py','ui/profile_import.py','ui/compat.py'}
     required={'architecture','components','manage','versions','updates.service','on-boot','open'}
@@ -289,7 +296,7 @@ def menu_only(installed,target):
         required.update({'ucg-helper','adguard.service','dns.service','panel.socket','panel.service','lan.py'}
                         if app=='adguard' else {'tailscale.service','ts_options.py'})
     if not required.issubset(old):return False
-    return all(prior[p]==incoming[p] for p in old-management)
+    return all(prior[p]==incoming[p] for p in old-management-templates)
 
 def drop_retired_files(target):
     """Old updaters stage every filename from the previous manifest, including two obsolete files."""
@@ -571,7 +578,7 @@ def manager(action,expected=None):
 def next_delay():
     flags=[('autoupdate','last-update.json')]
     components=D/'current/components'
-    if not components.is_file() or 'movistar' not in components.read_text().strip().split('+'):
+    if not components.is_file() or not {'movistar','stopliga'}.intersection(components.read_text().strip().split('+')):
         flags.append(('manager-auto',MANAGER_LOG))
     delays=[remaining(time.time(),last(name)) for flag,name in flags if (D/flag).is_file()]
     return min([900,*delays]) or 60

@@ -27,6 +27,8 @@ Select an **Installed** app to open its settings. Use **Back** to return to the 
 | Pause filtering and keep the dashboard | **AdGuard Home → Remove DNS rules from port 53** |
 | Resume filtering | **AdGuard Home → Enable DNS for configured networks** |
 | Check routes | [Tailscale](screenshots/tailscale-menu.png) → **View status and advertised routes** |
+| Check TV and phone setup | [Movistar Triple VLAN](movistar.md) → **Check network setup** |
+| Check the VPN policy | [StopLiga](stopliga.md) → **View policy and status** or **Sync now** |
 | Update one app | **AdGuard Home** or **Tailscale** → **Check for updates** → **Update** |
 | Update apps or change the daily schedule | **Updates → Update apps and choose frequency** |
 
@@ -48,9 +50,11 @@ Keep a management device on the list. Reserve its IP and test from both allowed 
 
 ## Update the manager
 
-Open **Updates** to see the current schedule for apps and the manager. New installations default to stable updates every 24 hours. Manager updates pause while Movistar is installed. Upgrading, adding an app or running Repair preserves your choices.
+Open **Updates** to see the current schedule. New installations default to stable updates every 24 hours. Upgrading, adding an app or running Repair preserves your choices.
 
-Choose **Manager updates** to change the store schedule.
+**Movistar or StopLiga installed?** Run the [Quick start command](../README.md#quick-start) again and choose **Updates → Update and keep selected apps and data**. These apps pause automatic manager updates. AdGuard Home and Tailscale keep their own update schedule.
+
+Otherwise, choose **Manager updates** to change the store schedule.
 
 - **Check for stable updates** — Choose **Update** to install or **Cancel** to keep your version.
 - **Switch to manual updates → Disable** — Turn off automatic manager updates. To resume, choose **Automatically install stable updates every 24 hours → Enable**.

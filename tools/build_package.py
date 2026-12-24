@@ -19,6 +19,7 @@ FILES = """
 .gitignore README.md COMPATIBILITY.md ADVANCED.md DISTRIBUTION.md TESTING.md
 Install.command Copy-Command.command command.py install.sh setup.sh wizard.py selector.py install-gateway.sh router.py gateway/open gateway/updates.py gateway/updates.service UCG-Fiber.command compat.py ucg.py profile_import.py panel_access.py
 gateway/movistar.py gateway/movistar.service docs/movistar.md tests/test_movistar.py
+gateway/stopliga.py gateway/stopliga.service docs/stopliga.md tests/test_stopliga.py
 gateway/local.service examples/summary.py gateway/__init__.py gateway/manage gateway/adguard.service gateway/dns.service gateway/tailscale.service gateway/panel.service gateway/panel.socket gateway/on-boot gateway/exercise gateway/lan.py gateway/ts_options.py
 helper/main.go helper/LICENSE-Go helper/ucg-amd64 helper/ucg-arm helper/ucg-arm64
 tools/build_package.py

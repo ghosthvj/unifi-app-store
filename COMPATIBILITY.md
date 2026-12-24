@@ -1,13 +1,16 @@
-# Gateway compatibility · 1.6.1
+# Gateway compatibility · 1.7.0
 
 The installer checks each gateway’s capabilities before making changes.
 
 | Gateway | UniFi OS | Network | Hardware tests |
 | --- | --- | --- | --- |
 | [UCG Fiber](TESTING.md#ucg-fiber-results) | 6.0.19 | 11.1.61 | AdGuard Home and Tailscale running after reboot |
+| [UCG Fiber](TESTING.md#ucg-fiber-results) | 6.0.19 | 11.1.65 | StopLiga sync with AdGuard Home and Tailscale installed |
 | [UniFi Express 7 (UX7)](TESTING.md#unifi-express-7-results) | 5.2.17 | 10.6.111 | AdGuard Home and Tailscale passed isolated tests, separately and together. Tailscale remained signed out. |
 
 [Movistar Triple VLAN](docs/movistar.md) is experimental. The lab tests used virtual interfaces on ARM64 Linux. The table above does not certify TV or phone service on a Movistar line.
+
+[StopLiga](docs/stopliga.md) requires an existing UniFi VPN client and a local Network API key. The integration uses internal policy endpoints that may change with Network updates.
 
 The installer displays the following results.
 

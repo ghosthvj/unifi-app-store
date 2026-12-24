@@ -1,0 +1,1016 @@
+#!/usr/bin/python3
+"""Independent UniFi App Store implementation of StopLiga by Jonatan Castro.
+Reference: https://github.com/jcastro/stopliga. Python 3.9+, standard library only.
+"""
+from __future__ import annotations
+
+import codecs
+import datetime as dt
+import fcntl
+import gzip
+import hashlib
+import http.client
+import ipaddress as ip
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import sys
+import time
+import zlib
+from contextlib import contextmanager
+
+ROOT = Path('/data/ucg-fiber')
+CONFIG = ROOT / 'apps/stopliga.json'
+RUN = Path('/run/ucgf-stopliga')
+WORK = ROOT / 'stopliga'
+HOST = 'hayahora.futbol'
+FEED = '/estado/data.json'
+MAX_BYTES = 16 * 1024 * 1024
+MAX_HOSTS = 16384
+MAX_AGE = 20 * 60
+SENTINELS = {'188.114.96.5', '188.114.97.5'}
+INTERVAL = 300
+STARTUP_GRACE = 15
+
+
+class Problem(ValueError):
+    """An error message safe to display. Never include remote text or credentials."""
+
+
+class Denied(Problem):
+    """UniFi explicitly rejected the request before applying a change."""
+
+
+def require(ok, message):
+    if not ok:
+        raise Problem(message)
+
+
+def timestamp(value, *, precise=False):
+    require(isinstance(value, str) and len(value) <= 40, 'Missing feed timestamp')
+    try:
+        moment = dt.datetime.fromisoformat(value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else ''))
+        require(moment.tzinfo is not None, 'Missing time zone')
+        result = moment.timestamp()
+        return result if precise else int(result)
+    except (ValueError, OverflowError, OSError):
+        raise Problem('Invalid feed timestamp') from None
+
+
+class Stream:
+    """Read one JSON value at a time without retaining the history array."""
+
+    def __init__(self, source):
+        self.source = source
+        self.decoder = json.JSONDecoder()
+        self.utf8 = codecs.getincrementaldecoder('utf-8')()
+        self.text = ''
+        self.pos = self.size = 0
+        self.done = False
+
+    def fill(self):
+        require(not self.done, 'Incomplete feed')
+        data = self.source.read(65536)
+        self.size += len(data)
+        require(self.size <= MAX_BYTES, 'Feed exceeds the size limit')
+        self.done = not data
+        self.text = self.text[self.pos:] + self.utf8.decode(data, final=self.done)
+        self.pos = 0
+
+    def peek(self):
+        while True:
+            while self.pos < len(self.text) and self.text[self.pos] in ' \r\n\t':
+                self.pos += 1
+            if self.pos < len(self.text):
+                return self.text[self.pos]
+            if self.done:
+                return ''
+            self.fill()
+
+    def take(self, char):
+        require(self.peek() == char, 'Unexpected feed format')
+        self.pos += 1
+
+    def value(self):
+        self.peek()
+        while True:
+            try:
+                result, self.pos = self.decoder.raw_decode(self.text, self.pos)
+                return result
+            except json.JSONDecodeError:
+                require(len(self.text) - self.pos <= 262144, 'Invalid or oversized feed record')
+                self.fill()
+            except RecursionError:
+                raise Problem('Feed record is nested too deeply') from None
+
+
+def public_host(text):
+    require(isinstance(text, str) and len(text) <= 45 and '%' not in text, 'Invalid destination')
+    try:
+        addr = ip.ip_address(text)
+    except ValueError:
+        raise Problem('Expected an individual IP address') from None
+    require(addr.is_global and not (addr.is_multicast or addr.is_reserved or addr.is_loopback
+            or addr.is_link_local or addr.is_unspecified)
+            and (addr.version == 4 or addr in GLOBAL6), 'Non-public destination in feed')
+    return str(addr)
+
+
+GLOBAL6 = ip.ip_network('2000::/3')
+
+
+def provider(value):
+    require(isinstance(value, str) and len(value) <= 60 and value.isprintable(), 'Invalid ISP')
+    return ' '.join(value.split()).casefold()
+
+
+def parse_feed(source, now, isp='', *, preview=False):
+    """Only keep candidates from the last day. All ISPs contribute to the global threshold."""
+    stream = Stream(source)
+    chosen = provider(isp)
+    meta, seen, providers, latest = {}, set(), {}, {}
+    names = {}
+    cutoff = now - 86400 - MAX_AGE
+    count = 0
+    stream.take('{')
+    while True:
+        key = stream.value()
+        require(isinstance(key, str) and key not in seen and len(seen) < 16, 'Invalid feed fields')
+        seen.add(key)
+        stream.take(':')
+        if key != 'data':
+            require(key in ('lastUpdate', 'isBlocked', 'blocked', 'state'), 'Unsupported feed fields')
+            meta[key] = stream.value()
+        else:
+            stream.take('[')
+            while stream.peek() != ']':
+                if count:
+                    stream.take(',')
+                row = stream.value()
+                count += 1
+                require(isinstance(row, dict) and count <= 100000, 'Invalid feed row')
+                value = row.get('isp', '')
+                name = provider(value)
+                name = names.setdefault(name, name)
+                require(len(names) <= 256, 'Too many providers')
+                if name and re.fullmatch(r'[\w .+-]{1,40}', value.strip()):
+                    providers.setdefault(name, value.strip())
+                changes = row.get('stateChanges')
+                require(isinstance(changes, list) and changes, 'Missing status history')
+                # A late-arriving report can be older than the preceding entry.
+                changed, active = -1, False
+                for item in changes:
+                    require(isinstance(item, dict) and type(item.get('state')) is bool, 'Invalid blocking status')
+                    stamp = timestamp(item.get('timestamp'), precise=True)
+                    require(stamp <= now + 300, 'Future status in feed')
+                    if stamp > changed:
+                        changed, active = stamp, item['state']
+                    elif stamp == changed and item['state'] != active:
+                        # Do not let array order decide whether to route traffic.
+                        # A strictly newer report can still resolve the conflict.
+                        active = None
+                # Status rows can repeat across pages or arrive out of order.
+                # Retain only the most recent report for each IP and ISP.
+                if changed < cutoff:
+                    continue
+                addr = public_host(row.get('ip'))
+                by_name = latest.setdefault(addr, {})
+                previous = by_name.get(name)
+                if previous is None or changed > previous[0]:
+                    by_name[name] = (changed, active, row.get('description') == 'Cloudflare')
+                elif changed == previous[0] and previous[1:] != (active, row.get('description') == 'Cloudflare'):
+                    by_name[name] = (changed, None, False)
+            stream.take(']')
+        if stream.peek() == '}':
+            break
+        stream.take(',')
+    stream.take('}')
+    require(not stream.peek() and count > 0, 'Empty or incomplete feed')
+    updated = timestamp(meta.get('lastUpdate'))
+    require(-300 <= now - updated <= MAX_AGE, 'Feed expired or gateway clock is incorrect')
+    require(not chosen or chosen in providers, 'Selected ISP is missing from the feed')
+    flags = [meta[k] for k in ('blocked', 'isBlocked', 'state') if k in meta]
+    require(all(type(f) is bool and f == flags[0] for f in flags), 'Inconsistent feed status')
+    counts = dict.fromkeys(providers.values(), 0) if preview else {}
+    hosts = []
+    sentinels = confirmed = 0
+    # lastUpdate may appear after the data array. Use the same window for
+    # block detection, the installer's counts and the policy destinations.
+    while latest:
+        addr, by_name = latest.popitem()
+        matches = sentinel = False
+        confirmations = 0
+        for name, (changed, active, cloudflare) in by_name.items():
+            if changed < updated - 86400:
+                continue
+            require(active is not None, 'Contradictory status reports in feed')
+            if not active:
+                continue
+            if cloudflare:
+                sentinel = addr in SENTINELS
+                if name:
+                    confirmations += 1
+            if not chosen or name == chosen:
+                matches = True
+            if preview and name in providers:
+                counts[providers[name]] += 1
+        if matches:
+            hosts.append(addr)
+            require(len(hosts) <= MAX_HOSTS, 'Too many destinations')
+        sentinels += sentinel
+        confirmed += confirmations >= 3
+    blocked = flags[0] if flags else (sentinels == len(SENTINELS) or confirmed >= 11)
+    selected = sorted(hosts) if blocked else []
+    result = {'updated': updated, 'blocked': blocked, 'hosts': selected, 'records': count}
+    if preview:
+        result['providers'] = counts if blocked else dict.fromkeys(counts, 0)
+    return result
+
+
+ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{1,160}"')
+
+
+def download(isp, cached=None, *, preview=False):
+    """Fixed HTTPS origin, verified TLS, no redirects, no proxy or controller credentials."""
+    headers = {'Accept-Encoding': 'gzip', 'User-Agent': 'UniFi-App-Store/StopLiga'}
+    if cached and cached.get('etag') and 0 <= time.time() - cached['updated'] < MAX_AGE:
+        headers['If-None-Match'] = cached['etag']
+    conn = http.client.HTTPSConnection(HOST, timeout=12)
+    try:
+        conn.request('GET', FEED, headers=headers)
+        response = conn.getresponse()
+        now = int(time.time())
+        if response.status == 304 and 'If-None-Match' in headers:
+            require(now - cached['updated'] <= MAX_AGE, 'Cached feed expired')
+            return cached
+        require(response.status == 200 and (response.length is None or response.length <= MAX_BYTES),
+                'Cannot retrieve the public feed')
+        encoding = response.getheader('Content-Encoding', 'identity').lower()
+        require(encoding in ('gzip', 'identity'), 'Unsupported feed encoding')
+        stream = gzip.GzipFile(fileobj=response) if encoding == 'gzip' else response
+        result = parse_feed(stream, now, isp, preview=preview)
+        require(response.length in (None, 0), 'Incomplete feed download')
+        etag = response.getheader('ETag', '')
+        if ETAG.fullmatch(etag):
+            result['etag'] = etag
+        return result
+    finally:
+        conn.close()
+
+
+def atomic(path, value):
+    tmp = path.with_suffix('.tmp')
+    # Credential and policy changes are rare. Persist the journal before a
+    # controller write. The frequently updated feed and status live in tmpfs.
+    durable = path.parent != RUN
+    try:
+        with tmp.open('w') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(value, stream, sort_keys=True, separators=(',', ':'))
+            stream.write('\n')
+            if durable:
+                stream.flush()
+                os.fsync(stream.fileno())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if durable:
+        sync_directory(path.parent)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def read(path, missing=None):
+    if not path.exists():
+        return missing
+    require(not path.is_symlink() and path.is_file(), 'Invalid file in StopLiga data')
+    return json.loads(path.read_bytes())
+
+
+def runtime_data(name):
+    """Only these two disposable files may be rebuilt after an interrupted write."""
+    path = RUN / name
+    try:
+        if not path.exists() or path.stat().st_size > (1024 * 1024 if name == 'feed.json' else 4096):
+            return None
+        data = read(path)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or type(data.get('checked')) is not int:
+        return None
+    return data
+
+
+def cached_feed(profile, now):
+    old = runtime_data('feed.json')
+    if not old or old.get('profile') != profile:
+        return None
+    hosts = old.get('hosts')
+    etag = old.get('etag')
+    if (type(old.get('updated')) is not int or old['updated'] > now + 300
+            or type(old.get('blocked')) is not bool
+            or not isinstance(hosts, list) or len(hosts) > MAX_HOSTS
+            or (hosts and not old['blocked'])
+            or (etag is not None and (not isinstance(etag, str) or not ETAG.fullmatch(etag)))):
+        return None
+    if hosts:
+        try:
+            if any(public_host(h) != h for h in hosts) or hosts != sorted(set(hosts)):
+                return None
+        except Problem:
+            return None
+    return old
+
+
+@contextmanager
+def locked():
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    require(not RUN.is_symlink() and RUN.is_dir(), 'Unsafe runtime directory')
+    with (RUN/'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+NAME = 'StopLiga'
+PREFIX = '/proxy/network'
+ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
+DIGEST = re.compile('[a-f0-9]{64}')
+MAC = re.compile(r'[0-9a-f]{2}(?::[0-9a-f]{2}){5}')
+COLLECTIONS = ('/v2/api/site/{}/trafficroutes', '/api/s/{}/rest/trafficroute')
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def key_value(text):
+    require(isinstance(text, str) and re.fullmatch('[!-~]{12,1024}', text), 'Enter a local UniFi API key')
+    return text
+
+
+def identifier(value):
+    require(isinstance(value, str) and ID.fullmatch(value), 'Unsupported UniFi identifier')
+    return value
+
+
+def validate(data):
+    require(isinstance(data, dict) and set(data) == {'site', 'vpn', 'clients', 'isp', 'pin', 'existing'},
+            'Incomplete StopLiga settings')
+    identifier(data['site'])
+    identifier(data['vpn'])
+    require(isinstance(data['pin'], str) and DIGEST.fullmatch(data['pin']), 'Invalid controller certificate')
+    require(isinstance(data['isp'], str) and re.fullmatch(r'[\w .+-]{0,40}', data['isp']), 'Invalid ISP')
+    addresses = data['clients']
+    require(isinstance(addresses, list) and len(addresses) <= 64
+            and all(isinstance(m, str) and MAC.fullmatch(m) and not int(m[:2], 16) & 1
+                    and m != '00:00:00:00:00:00' for m in addresses)
+            and len(addresses) == len(set(addresses)), 'Invalid or duplicate client MAC address')
+    existing = data['existing']
+    if existing is not None:
+        require(isinstance(existing, dict) and set(existing) == {'id', 'signature'}
+                and isinstance(existing['signature'], str) and DIGEST.fullmatch(existing['signature']),
+                'Invalid existing route details')
+        identifier(existing['id'])
+    return dict(data, clients=sorted(addresses), isp=data['isp'].strip())
+
+
+class Unsupported(Exception):
+    """Only these explicit HTTP responses permit trying another API."""
+
+
+class Controller:
+    """The API key can travel only to the loopback HTTPS connection we inspected."""
+
+    def __init__(self, key, pin=''):
+        self._key = key_value(key)
+        self.pin = pin
+        self.csrf = ''
+
+    def request(self, method, path, body=None):
+        require(path.startswith(('/api/', '/v2/api/')) and '..' not in path, 'Invalid UniFi endpoint')
+        # UniFi ships a self-signed certificate. Pin the certificate from loopback
+        # on initial setup, and compare before sending any secret on each connection.
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        conn = http.client.HTTPSConnection('127.0.0.1', context=context, timeout=8)
+        try:
+            conn.connect()
+            fingerprint = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
+            require(not self.pin or fingerprint == self.pin,
+                    'Local certificate changed. Verify the gateway and reconnect the API key')
+            self.pin = fingerprint
+            headers = {'Accept': 'application/json', 'X-API-Key': self._key, 'Authorization': 'Bearer ' + self._key}
+            if self.csrf:
+                headers['X-CSRF-Token'] = self.csrf
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+            conn.request(method, PREFIX + path, None if body is None else json.dumps(
+                body, separators=(',', ':')).encode(), headers)
+            response = conn.getresponse()
+            if response.status in (401, 403):
+                raise Denied('UniFi rejected the key or its permissions. Check the local integration')
+            # Network 11.1.65 returns this exact reply for the retired legacy
+            # collection. It is not evidence that the v2 inventory is empty.
+            if (response.status == 400 and method == 'GET'
+                    and re.fullmatch(r'/api/s/[A-Za-z0-9_-]{1,80}/rest/trafficroute', path)):
+                raw = response.read(1025)
+                if (len(raw) <= 1024 and response.length in (None, 0)
+                        and json.loads(raw) == {'meta': {'rc': 'error', 'msg': 'api.err.InvalidObject'}, 'data': []}):
+                    raise Unsupported
+            if method == 'GET' and response.status in (404, 405, 501):
+                raise Unsupported
+            require(response.status in (200, 201, 204), f'UniFi returned HTTP {response.status}')
+            self.csrf = response.getheader('X-CSRF-Token', self.csrf)
+            raw = response.read(8 * 1024 * 1024 + 1)
+            require(len(raw) <= 8 * 1024 * 1024 and response.length in (None, 0), 'Incomplete UniFi response')
+            if not raw and method != 'GET':
+                return None
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                meta = obj.get('meta', {})
+                require(isinstance(meta, dict) and meta.get('rc') in (None, 'ok'), 'UniFi rejected the request')
+            return obj
+        finally:
+            conn.close()
+
+    def records(self, path):
+        data = self.request('GET', path)
+        if isinstance(data, dict):
+            rows = data.get('data')
+            for source in (data, data.get('meta', {}), data.get('pagination', {})):
+                require(isinstance(source, dict), 'Invalid UniFi metadata')
+                for name in ('total', 'totalCount', 'total_count'):
+                    if name in source:
+                        require(isinstance(rows, list) and type(source[name]) is int
+                                and source[name] == len(rows), 'Partial UniFi inventory')
+                require(not any(source.get(k) for k in ('next', 'nextPage', 'nextPageToken', 'hasMore',
+                                                         'has_more', 'offset')),
+                        'Partial UniFi inventory')
+        else:
+            rows = data
+        require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), 'Invalid UniFi inventory')
+        return rows
+
+
+def record_id(row):
+    require(not row.get('_id') or not row.get('id') or row['_id'] == row['id'],
+            'Conflicting UniFi resource IDs. Check the policy table')
+    return identifier(row.get('_id') or row.get('id'))
+
+
+def named(row):
+    return any(isinstance(v, str) and v.strip().casefold() == NAME.casefold()
+               for v in (row.get('description'), row.get('name'), row.get('desc')))
+
+
+def find_route(api, site, expected=None, *, missing=False, absent_from=None):
+    """Never infer absence from an API error or lose a saved route identity."""
+    first = None
+    checked = set()
+    for template in COLLECTIONS:
+        path = template.format(identifier(site))
+        try:
+            rows = api.records(path)
+        except Unsupported:
+            continue
+        checked.add(path)
+        first = first or path
+        candidates = [r for r in rows if named(r) or (expected and expected in (r.get('_id'), r.get('id')))]
+        require(len(candidates) <= 1, 'Multiple StopLiga routes found. Check the UniFi policy table')
+        if candidates:
+            row = candidates[0]
+            require(named(row) and (not expected or record_id(row) == expected),
+                    'The StopLiga route changed identity. No route changes made')
+            return path, row
+    require(first, 'No supported UniFi policy route API found')
+    require(not absent_from or absent_from in checked, 'Cannot confirm removal on the previous UniFi API')
+    require(not expected or missing, 'Saved StopLiga route missing. Check the UniFi policy table')
+    return first, None
+
+
+def vpn_clients(api, site):
+    rows = api.records('/api/s/' + identifier(site) + '/rest/networkconf')
+    clients = {}
+    for row in rows:
+        if row.get('purpose') != 'vpn-client':
+            continue
+        uid = record_id(row)
+        require(uid not in clients, 'Duplicate VPN client ID')
+        # Some Network versions only return the administrative flag. Any
+        # explicit negative connection signal takes precedence over that flag.
+        available = all(str(row[k]).strip().lower() in ('true', '1', 'yes', 'on', 'enabled', 'connected', 'up')
+                        for k in ('enabled', 'connected', 'is_connected') if k in row)
+        unavailable = ('disconnected', 'disconnecting', 'connecting', 'reconnecting', 'disabled',
+                       'offline', 'down', 'failed', 'error', 'stopped', 'inactive', 'false', '0')
+        available = available and not any(str(row.get(k, '')).strip().lower() in unavailable
+                                          for k in ('status', 'state'))
+        clients[uid] = {'name': label(row.get('name'), uid), 'available': available}
+    return clients
+
+
+def label(value, fallback):
+    if not isinstance(value, str) or not value.isprintable() or not value.strip():
+        return fallback
+    return value.strip()[:58]
+
+
+def make_route(config, hosts, enabled):
+    require(0 < len(hosts) <= MAX_HOSTS, 'A policy route needs at least one valid destination')
+    return route_payload(config, [public_host(addr) for addr in hosts], enabled)
+
+
+def route_payload(config, canonical_hosts, enabled):
+    entries = [dict(ip_or_subnet=addr, ip_version='v6' if ':' in addr else 'v4',
+                    ports=[], port_ranges=[]) for addr in sorted(canonical_hosts)]
+    targets = [{'type': 'CLIENT', 'client_mac': mac} for mac in config['clients']]
+    return dict(description=NAME, enabled=enabled, network_id=config['vpn'], matching_target='IP',
+                ip_addresses=entries, target_devices=targets or [{'type': 'ALL_CLIENTS'}],
+                kill_switch_enabled=False, next_hop='', domains=[], ip_ranges=[], regions=[])
+
+
+def normalize(row):
+    """Only plain IP policies are eligible. Do not edit linked lists or custom rules."""
+    require(isinstance(row, dict) and row.get('description') == NAME and row.get('matching_target') == 'IP'
+            and all(row.get(k) in (None, '', NAME) for k in ('name', 'desc'))
+            and type(row.get('enabled')) is bool and not row.get('kill_switch_enabled')
+            and not any(row.get(k) for k in ('domains', 'ip_ranges', 'regions', 'next_hop', 'destination',
+                                              'destinations', 'schedule', 'ports', 'port_ranges'))
+            and not any('matchinglist' in k.lower().replace('_', '') and v for k, v in row.items()),
+            'Unsupported or customized StopLiga policy. Check UniFi first')
+    clients = []
+    targets = row.get('target_devices')
+    require(isinstance(targets, list) and 0 < len(targets) <= 64, 'Unsupported policy targets')
+    if not (len(targets) == 1 and isinstance(targets[0], dict) and targets[0].get('type') == 'ALL_CLIENTS'):
+        for target in targets:
+            require(isinstance(target, dict) and target.get('type') == 'CLIENT'
+                    and isinstance(target.get('client_mac'), str) and MAC.fullmatch(target['client_mac'].lower()),
+                    'Unsupported policy targets')
+            clients.append(target['client_mac'].lower())
+    entries = row.get('ip_addresses')
+    require(isinstance(entries, list) and 0 < len(entries) <= MAX_HOSTS, 'Unsupported route destinations')
+    hosts = []
+    for entry in entries:
+        require(isinstance(entry, dict) and not entry.get('ports') and not entry.get('port_ranges'),
+                'Port-specific policies cannot be managed')
+        addr = public_host(entry.get('ip_or_subnet'))
+        require(entry.get('ip_version') in (None, 'v6' if ':' in addr else 'v4'),
+                'Unexpected address family in StopLiga policy')
+        hosts.append(addr)
+    require(len(set(hosts)) == len(hosts) and len(set(clients)) == len(clients),
+            'Repeated clients or destinations in StopLiga policy')
+    return route_payload({'vpn': identifier(row.get('network_id')), 'clients': sorted(clients)}, hosts, row['enabled'])
+
+
+def clients(api, site):
+    result = {}
+    for device in api.records('/api/s/' + identifier(site) + '/stat/sta'):
+        mac = str(device.get('mac', '')).lower()
+        if MAC.fullmatch(mac):
+            result[mac] = label(device.get('name') or device.get('hostname'), 'Device')
+    return result
+
+
+def preview():
+    feed = download('', preview=True)
+    return {'blocked': feed['blocked'], 'count': len(feed['hosts']), 'providers': feed['providers']}
+
+
+def local_site(api):
+    sites = api.records('/api/self/sites')
+    require(len(sites) == 1, 'Expected one local UniFi console site')
+    return identifier(sites[0].get('name'))
+
+
+def discover(key, pin='', site='', *, managed=False):
+    api = Controller(key, pin)
+    if not site:
+        site = local_site(api)
+    vpns = vpn_clients(api, site)
+    require(any(v['available'] for v in vpns.values()), 'Connect a VPN client in UniFi Network before setup')
+    path, row = find_route(api, site)
+    existing = None
+    if row:
+        route = normalize(row)
+        require(managed or not route['enabled'], 'Stop your old sync and disable its StopLiga route in UniFi first')
+        existing = dict(id=record_id(row), signature=digest(route))
+    return {'pin': api.pin, 'site': site, 'vpns': vpns, 'existing': existing,
+            'api': 'v2' if path.startswith('/v2/') else 'legacy'}
+
+
+def settings(raw):
+    obj = json.loads(raw)
+    if obj is None:
+        return None
+    require(isinstance(obj, dict) and set(obj) == {'active', 'key'}, 'Invalid StopLiga configuration')
+    return {'active': validate(obj['active']), 'key': key_value(obj['key'])}
+
+
+def saved():
+    require(CONFIG.is_file() and not CONFIG.is_symlink() and CONFIG.stat().st_mode & 0o077 == 0,
+            'Missing or unsafe StopLiga configuration')
+    return settings(CONFIG.read_bytes())
+
+
+def binding():
+    path = WORK/'route.json'
+    if not path.exists() and not path.is_symlink():
+        return None
+    require(not path.is_symlink(), 'Unsafe policy record. Review StopLiga before continuing')
+    owner = read(path)
+    error = 'Incomplete policy record. Review StopLiga before continuing'
+    require(isinstance(owner, dict) and {'original', 'id', 'site', 'verified'} <= owner.keys(), error)
+    identifier(owner['site'])
+    if owner['verified'] is not None:
+        require(owner['id'] is not None and isinstance(owner['verified'], str)
+                and DIGEST.fullmatch(owner['verified']), error)
+    if 'pending' in owner:
+        require(isinstance(owner['pending'], str) and DIGEST.fullmatch(owner['pending']), error)
+    require(owner['verified'] or owner.get('pending'), error)
+    if owner['id'] is not None:
+        identifier(owner['id'])
+    return owner
+
+
+def remember(state):
+    if state is None:
+        (WORK/'route.json').unlink(missing_ok=True)
+        sync_directory(WORK)
+    else:
+        atomic(WORK/'route.json', state)
+
+
+def revision():
+    return hashlib.sha256(CONFIG.read_bytes()).hexdigest()
+
+
+def snapshot():
+    cfg = saved()
+    owner = binding()
+    return dict(revision=revision(), settings=cfg['active'] if cfg else None,
+                route=owner.get('id') if owner else None, adopted=bool(owner and owner.get('original')),
+                status=runtime_data('status.json') or {})
+
+
+def current(api, config, *, removing=False):
+    """Match both ID and last verified contents before any policy write."""
+    owner = binding()
+    if owner:
+        require(owner.get('site') == config['site'], 'The configured site changed')
+        require(owner.get('path') in tuple(template.format(config['site']) for template in COLLECTIONS),
+                'Invalid saved policy endpoint. Review StopLiga before continuing')
+        # A partial journal must never turn an imported policy into a route
+        # that the application is allowed to delete.
+        prior = config.get('existing')
+        original = owner['original']
+        if prior or original is not None:
+            require(prior and prior['id'] == owner['id'] and isinstance(original, dict)
+                    and original.get('enabled') is False and digest(original) == prior['signature'],
+                    'Original policy record does not match the reviewed import. No changes made')
+        require(owner.get('id') or removing, 'Unconfirmed creation. Inspect StopLiga in UniFi before retrying')
+    path, row = find_route(api, config['site'], owner['id'] if owner else None, missing=removing,
+                           absent_from=owner.get('path') if removing and owner else None)
+    if not owner:
+        require(not config.get('existing'), 'Original policy record missing. Check the UniFi policy table')
+        require(row is None, 'A StopLiga route already exists. Review it in the wizard')
+        return path, None, None
+    if row is None:
+        require(not owner.get('original'), 'Original route is missing. Check UniFi first')
+        return path, None, owner
+    require(owner.get('id'), 'Unconfirmed creation. Review the disabled policy in UniFi before removing it')
+    route = normalize(row)
+    signature = digest(route)
+    require(signature in (owner['verified'], owner.get('pending')),
+            'Policy changed outside StopLiga. Review it in UniFi before continuing')
+    if 'pending' in owner or owner.get('path') != path:
+        owner.pop('pending', None)
+        owner.update(verified=signature, path=path)
+        remember(owner)
+    return path, route, owner
+
+
+def verify_write(api, config, owner):
+    path, observed = find_route(api, config['site'], owner['id'])
+    signature = digest(normalize(observed))
+    require(signature == owner['pending'], 'Policy readback differs. Check the StopLiga route in UniFi')
+    owner.update(verified=owner.pop('pending'), path=path)
+    remember(owner)
+
+
+def put(api, config, path, owner, desired):
+    # Save both valid hashes around the PUT. A lost reply can be reconciled
+    # without replaying writes blindly or trusting a different controller.
+    owner['pending'] = digest(desired)
+    remember(owner)
+    api.request('PUT', path + '/' + identifier(owner['id']), desired)
+    verify_write(api, config, owner)
+
+
+def create(api, config, path, desired):
+    # Never POST an enabled policy. Verify the new ID and full policy first.
+    initial = dict(desired, enabled=False)
+    owner = dict(site=config['site'], path=path, id=None, original=None, verified=None, pending=digest(initial))
+    remember(owner)
+    try:
+        response = api.request('POST', path, initial)
+    except Denied:
+        # A 401/403 is a definitive refusal. A timeout or lost reply still
+        # leaves the pending record in place to prevent a duplicate POST.
+        remember(None)
+        raise
+    if isinstance(response, dict) and 'data' in response:
+        response = response['data']
+    if isinstance(response, list) and len(response) == 1:
+        response = response[0]
+    require(isinstance(response, dict), 'Creation not confirmed. Inspect UniFi before retrying')
+    owner['id'] = record_id(response)
+    del response
+    remember(owner)
+    verify_write(api, config, owner)
+    return owner
+
+
+def reconcile(api, config, hosts):
+    path, row, owner = current(api, config)
+    if hosts:
+        desired = make_route(config, hosts, True)
+        if not owner:
+            owner = create(api, config, path, desired)
+    elif row and row['enabled']:
+        desired = dict(row, enabled=False)
+    else:
+        return False
+    if desired == row:
+        return False
+    del row
+    put(api, config, path, owner, desired)
+    return True
+
+
+def relinquish(api, config):
+    """Restore a reviewed import. Delete only a route created by this installation."""
+    if not binding():
+        # If cleanup stopped after restoring an import, accept only an exact
+        # match for the original disabled policy. Never guess its prior state.
+        prior = config.get('existing')
+        if prior:
+            _, row = find_route(api, config['site'], prior['id'])
+            require(digest(normalize(row)) == prior['signature'], 'Cannot confirm the original policy in UniFi')
+        else:
+            # Do not silently leave a live policy behind if its file vanished.
+            _, row = find_route(api, config['site'])
+            require(row is None, 'StopLiga policy without a saved ID. Review it in UniFi before removing the app')
+        return
+    path, row, owner = current(api, config, removing=True)
+    if row and owner['original']:
+        original = normalize(owner['original'])
+        if row != original:
+            put(api, config, path, owner, original)
+    elif row:
+        if row['enabled']:
+            put(api, config, path, owner, dict(row, enabled=False))
+        api.request('DELETE', path + '/' + identifier(owner['id']))
+        _, after = find_route(api, config['site'], owner['id'], missing=True, absent_from=path)
+        require(after is None, 'UniFi did not confirm removal. Retry before uninstalling')
+    remember(None)
+
+
+def client(obj):
+    return Controller(obj['key'], obj['active']['pin'])
+
+
+def discard_uncommitted_import():
+    # An interrupted first setup may have saved the disabled original before
+    # committing a credential. No controller writes are possible at this point.
+    owner = binding()
+    if owner:
+        original = owner.get('original')
+        require(isinstance(original, dict) and original.get('enabled') is False and 'pending' not in owner
+                and owner.get('verified') == digest(original), 'Unresolved policy. Review the saved state first')
+        remember(None)
+
+
+def configure(request):
+    """The installer sends the key via stdin after confirmation, never in the payload archive."""
+    require(isinstance(request, dict) and request.get('revision') == revision(),
+            'Settings changed. Reopen StopLiga')
+    old = saved()
+    new = validate(request['new'])
+    key = key_value(request.get('key') or (old or {}).get('key'))
+    obj = dict(active=new, key=key)
+    api = client(obj)
+    if request.get('reconnect') is True:
+        # Keep cleanup possible even when the previous VPN has been removed.
+        require(old and new == dict(old['active'], pin=new['pin']) and local_site(api) == new['site'],
+                'Reconnecting cannot change the site or policy')
+        atomic(CONFIG, obj)
+        return
+    if not old and not binding():
+        (WORK/'removing').unlink(missing_ok=True)
+    require(not (WORK/'removing').exists(), 'Finish removing the previous configuration first')
+    vpns = vpn_clients(api, new['site'])
+    require(vpns.get(new['vpn'], {}).get('available'), 'Your selected UniFi VPN is unavailable')
+    if old:
+        require(new['site'] == old['active']['site'] and new['existing'] == old['active']['existing'],
+                'Changing the managed route requires clearing the previous configuration')
+        current(api, new)
+    else:
+        discard_uncommitted_import()
+        path, row = find_route(api, new['site'])
+        prior = new['existing']
+        if prior:
+            require(row and record_id(row) == prior['id'], 'The selected policy changed. Reopen StopLiga')
+            original = normalize(row)
+            require(not original['enabled'] and digest(original) == prior['signature'],
+                    'Existing policy is active or changed. Review it first')
+            remember(dict(site=new['site'], path=path, id=prior['id'], original=original, verified=digest(original)))
+        else:
+            require(row is None, 'A StopLiga policy appeared. Reopen setup to review it')
+    try:
+        atomic(CONFIG, obj)
+    except Exception:
+        if not old and not saved():
+            remember(None)
+        raise
+    (RUN/'feed.json').unlink(missing_ok=True)
+    (RUN/'status.json').unlink(missing_ok=True)
+
+
+def clear(request=None, *, keep=False):
+    if request is not None:
+        require(request.get('revision') == revision(), 'Settings changed. Reopen StopLiga')
+    obj = saved()
+    if obj:
+        api = client(obj)
+        if keep:
+            if binding():
+                reconcile(api, obj['active'], [])
+            (RUN/'suspended').touch(mode=0o600)
+        else:
+            # A power loss after DELETE must not make the worker recreate the policy.
+            marker = WORK/'removing'
+            atomic(marker, True)
+            relinquish(api, obj['active'])
+            atomic(CONFIG, None)
+    else:
+        discard_uncommitted_import()
+    if not keep:
+        (WORK/'removing').unlink(missing_ok=True)
+        sync_directory(WORK)
+    for item in ('feed.json', 'status.json'):
+        (RUN/item).unlink(missing_ok=True)
+
+
+def message(exc):
+    if isinstance(exc, Problem):
+        return str(exc)
+    if isinstance(exc, Unsupported):
+        return 'Local Network API not available on this gateway'
+    return 'Connection or response error. Check Network and the local API key'
+
+
+ERRORS = (OSError, EOFError, zlib.error, http.client.HTTPException, ValueError, TypeError, KeyError, Unsupported,
+          OverflowError, RecursionError)
+
+
+def sync(force=False):
+    if (WORK/'removing').exists():
+        return 'Removal pending. Check the policy and retry Remove configuration'
+    obj = saved()
+    if not obj:
+        return 'Not configured'
+    config = obj['active']
+    now = int(time.time())
+    status = dict(checked=now, routed=None)
+    try:
+        api = client(obj)
+        try:
+            path = RUN/'feed.json'
+            profile = digest(config)
+            old = cached_feed(profile, now)
+            # The worker already sleeps between checks. Only merge back-to-back
+            # startup requests so a manual sync cannot skip the next full cycle.
+            if not force and old and 0 <= now - old['checked'] < STARTUP_GRACE:
+                return summary()
+            feed = download(config['isp'], old)
+            require(not old or feed['updated'] >= old['updated'], 'Feed timestamp moved backwards')
+            atomic(path, dict(feed, profile=profile, checked=now))
+            hosts = feed['hosts']
+            status.update(blocked=feed['blocked'], updated=feed['updated'])
+        except ERRORS:
+            hosts = []
+            status['warning'] = 'Feed unavailable, invalid or stale'
+        if hosts:
+            try:
+                vpns = vpn_clients(api, config['site'])
+            except ERRORS:
+                # Network can deny access to the VPN inventory while still
+                # allowing the app to turn off its own verified route.
+                hosts = []
+                status['warning'] = 'Cannot verify the VPN client. Check Network and the key'
+            else:
+                if not vpns.get(config['vpn'], {}).get('available'):
+                    hosts = []
+                    status['warning'] = 'VPN client disabled, missing or offline'
+        if hosts or config.get('existing') or binding():
+            status['changed'] = reconcile(api, config, hosts)
+        status['routed'] = len(hosts)
+    except ERRORS as exc:
+        status['warning'] = message(exc)
+    atomic(RUN/'status.json', status)
+    return summary()
+
+
+def summary():
+    if (WORK/'removing').exists():
+        return 'Removal pending. Check the policy and retry Remove configuration'
+    status = runtime_data('status.json')
+    if not status:
+        return 'Waiting for first check' if saved() else 'Not configured'
+    if not 0 <= int(time.time()) - status['checked'] <= INTERVAL + 120:
+        return 'Last check out of date. Review the StopLiga service'
+    when = time.strftime('%H:%M:%S', time.localtime(status['checked']))
+    routed = status.get('routed')
+    invalid = 'Incomplete last check. Run Sync now'
+    if 'warning' in status:
+        if not isinstance(status['warning'], str) or not status['warning'].isprintable():
+            return invalid
+        action = 'Routing off' if type(routed) is int and routed == 0 else 'Routing unconfirmed'
+        return f"{action} · {status['warning']} · {when}"
+    if (type(routed) is not int or not 0 <= routed <= MAX_HOSTS or type(status.get('blocked')) is not bool
+            or (routed and not status['blocked'])):
+        return invalid
+    noun = 'destination' if routed == 1 else 'destinations'
+    return (f'{routed} {noun} · VPN policy active' if routed
+            else 'No matching destinations · policy off' if status['blocked'] else 'No active blocks · policy off'
+            ) + ' · ' + when
+
+
+def main(args):
+    import signal
+    signal.alarm(105)
+    if args == ['inspect']:
+        params = json.loads(sys.stdin.buffer.read(8192))
+        key = key_value(params['key'])
+        if params.get('reconnect') is True:
+            api = Controller(key)
+            print(json.dumps({'site': local_site(api), 'pin': api.pin}))
+        else:
+            print(json.dumps(discover(key)))
+    elif args == ['devices']:
+        params = json.loads(sys.stdin.buffer.read(8192))
+        if params.get('key'):
+            api = Controller(params['key'], params['pin'])
+            site = params['site']
+        else:
+            obj = saved()
+            api, site = client(obj), obj['active']['site']
+        print(json.dumps(clients(api, site)))
+    elif args == ['preview']:
+        print(json.dumps(preview()))
+    elif len(args) == 2 and args[0] == '--check':
+        settings(Path(args[1]).read_bytes())
+    elif args == ['status']:
+        print('StopLiga · ' + summary())
+    else:
+        with locked():
+            if args == ['info']:
+                print(json.dumps(snapshot()))
+            elif args == ['options']:
+                obj = saved()
+                require(obj, 'Configure StopLiga first')
+                print(json.dumps(discover(obj['key'], obj['active']['pin'], obj['active']['site'], managed=True)))
+            elif args == ['edit']:
+                configure(json.loads(sys.stdin.buffer.read(16384)))
+                print('StopLiga · ' + sync(True))
+            elif args == ['clear']:
+                clear(json.loads(sys.stdin.buffer.read(1024)))
+            elif args in (['remove'], ['suspend']):
+                clear(keep=args == ['suspend'])
+            elif args in (['sync'], ['tick']):
+                if args == ['tick'] and ((ROOT/'pending').exists() or (RUN/'suspended').exists()
+                                         or not (ROOT/'enabled').is_file()):
+                    return
+                result = sync(args == ['sync'])
+                if args == ['sync']:
+                    print('StopLiga · ' + result)
+            else:
+                raise Problem('Unknown StopLiga action')
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except ERRORS as exc:
+        sys.exit('StopLiga · ' + message(exc))

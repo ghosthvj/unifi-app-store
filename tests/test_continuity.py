@@ -48,6 +48,40 @@ class SafeRelease(unittest.TestCase):
     def test_vendor_version_change(self):
         self.replace('versions',(self.new/'versions').read_text().replace('1.106.6','1.106.8'))
         self.assertFalse(up.menu_only(self.old,self.new))
+    def test_catalog_upgrade_keeps_unchanged_vendor_services_running(self):
+        for before, after, expected in (('1.6.1','1.7.0',True), ('1.7.0','1.7.1',True),
+                                        ('1.5.4','1.7.0',False), ('1.7.0','1.8.0',False),
+                                        ('1.7.0','1.6.1',False)):
+            for root, number in ((self.old,before),(self.new,after)):
+                (root/'components').write_text('both\n')
+                (root/'versions').write_text(f'UniFi Gateway {number} · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6\n')
+                up.refresh_manifest(root,self.names)
+            self.assertEqual(up.menu_only(self.old,self.new),expected,(before,after))
+            self.replace('dns.service','new DNS unit')
+            self.assertFalse(up.menu_only(self.old,self.new))
+            self.replace('dns.service','dns.service')
+    def test_active_network_apps_require_full_upgrade(self):
+        for root,number in ((self.old,'1.6.1'),(self.new,'1.7.0')):
+            (root/'components').write_text('adguard+stopliga+tailscale\n')
+            (root/'versions').write_text(f'UniFi Gateway {number} · arm64 · AdGuard Home v1.0.3 · Tailscale 1.106.6 · Local stopliga 0.1.1\n')
+            up.refresh_manifest(root,self.names)
+        self.assertFalse(up.menu_only(self.old,self.new))
+    def test_passive_app_templates_only(self):
+        extra=['ui/gateway/stopliga.py','ui/gateway/stopliga.service']
+        (self.new/'ui/gateway').mkdir()
+        for name in extra:(self.new/name).write_text('new template')
+        up.refresh_manifest(self.new,self.names+extra)
+        self.assertTrue(up.menu_only(self.old,self.new))
+        (self.old/'ui/gateway').mkdir()
+        for name in extra:(self.old/name).write_text('previous template')
+        up.refresh_manifest(self.old,self.names+extra)
+        self.assertTrue(up.menu_only(self.old,self.new))
+        up.refresh_manifest(self.new,self.names)
+        self.assertFalse(up.menu_only(self.old,self.new))
+        (self.new/'local').mkdir()
+        (self.new/'local/stopliga.py').write_text('live')
+        up.refresh_manifest(self.new,self.names+extra+['local/stopliga.py'])
+        self.assertFalse(up.menu_only(self.old,self.new))
     def test_prevent_manager_downgrade(self):
         self.assertFalse(up.menu_only(self.new,self.old))
         with self.assertRaisesRegex(ValueError,'older'):up.retain_newer(self.new,self.old)

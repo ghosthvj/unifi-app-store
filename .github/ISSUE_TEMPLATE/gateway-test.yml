@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for testing! Give your result a short title.
-        **This report is public.** Leave out passwords, sign-in links, addresses, device and site names, screenshots and raw logs.
+        **This report is public.** Leave out passwords, API keys, sign-in links, addresses, device and site names, screenshots and raw logs.
         [Review what the installer changes on the gateway](https://github.com/jcastro/unifi-app-store/blob/main/docs/security.md).
   - type: input
     id: model
@@ -31,6 +31,7 @@ body:
         - AdGuard Home
         - Tailscale
         - Movistar Triple VLAN (experimental)
+        - StopLiga
         - Multiple apps
         - Setup stopped before app selection
     validations:
@@ -51,5 +52,5 @@ body:
     id: observations
     attributes:
       label: What did you check?
-      description: Mention any DNS, dashboard, Tailscale or Site Manager checks. For Movistar, specify TV, phone or both, and whether you saved a plan or ran the timed test. If something failed, describe the last step and what happened. Include reboot or firmware details only if you tested them.
+      description: Describe the last step and what happened. For Movistar, mention port detection, TV or phone. For StopLiga, mention synchronization and whether the policy matched its status. Include reboot or firmware details only if you tested them.
       placeholder: I tested AdGuard on one device. The dashboard opened and both DNS checks passed.

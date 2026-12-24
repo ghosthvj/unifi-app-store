@@ -43,9 +43,9 @@ parse_apps() {
         previous=$key
         case "$key" in
             adguard|tailscale) ;;
-            movistar)
+            movistar|stopliga)
                 EXTRAS+=("$key")
-                EXTRA_UNITS+=("ucgf-app-movistar.service") ;;
+                EXTRA_UNITS+=("ucgf-app-$key.service") ;;
             *)
                 [[ " ${LOCAL_KEYS[*]} " == *" $key "* ]] || die 'App missing from the manager'
                 EXTRAS+=("$key")
@@ -63,11 +63,11 @@ load_apps() {
     parse_apps
 }
 # When an operation is scoped to one app, the watcher still follows the
-# full installation. A standalone Movistar plan has nothing to download.
+# full installation. Standalone network apps have no vendor binaries to update.
 updates_needed() {
     local APPS=$APPS
     if [[ -s $C/components ]]; then APPS=$(<"$C/components"); fi
-    if [[ -f $D/manager-auto && "+$APPS+" != *+movistar+* ]]; then return 0; fi
+    if [[ -f $D/manager-auto && "+$APPS+" != *+movistar+* && "+$APPS+" != *+stopliga+* ]]; then return 0; fi
     [[ -f $D/autoupdate ]] && { has_ag || has_ts; }
 }
 selected_units() {
@@ -262,6 +262,13 @@ doctor() {
     SSH_CONNECTION=${SSH_CONNECTION:-}
     if [[ $exists == 1 ]]; then preflight installed; else preflight; fi
     printf 'UCG_APPS=%s\n' "$APPS"
+    if [[ $exists == 1 && "+$APPS+" == *+stopliga+* ]]; then
+        if [[ -f $D/apps/stopliga.json && ! -L $D/apps/stopliga.json && $(<"$D/apps/stopliga.json") == null ]]; then
+            echo UCG_STOPLIGA=empty
+        else
+            echo UCG_STOPLIGA=active
+        fi
+    fi
     if [[ $exists == 1 && "+$APPS+" == *+movistar+* ]]; then
         local mode=legacy
         if grep -q '^    movistar-info|movistar-edit|movistar-check|movistar-clear)' "$C/manage"; then
@@ -476,10 +483,14 @@ show() {
     if [[ "+$APPS+" == *+movistar+* ]]; then
         log "Movistar · $(python3 -IB "$C/local/movistar.py" mode) · manager updates paused"
         python3 -IB "$C/local/movistar.py" check || log 'Check Movistar settings and network status.'
-    elif [[ -f $D/manager-auto ]]; then
+    elif [[ "+$APPS+" != *+stopliga+* && -f $D/manager-auto ]]; then
         log "Manager updates every 24 hours · $(systemctl is-active "$UPD" || true)"
         python3 -IB "$C/updates.py" manager-status || true
     else log 'Manual manager updates'; fi
+    if [[ "+$APPS+" == *+stopliga+* ]]; then
+        verify_files local/stopliga.py
+        python3 -IB "$C/local/stopliga.py" status || log 'Check StopLiga settings'
+    fi
     connectivity
 }
 # The LAN option never captures requests addressed to other DNS servers.
@@ -1056,6 +1067,10 @@ restore_previous() {
         python3 -IB "$D/$prev/local/movistar.py" --check "$D/apps/movistar.json" >/dev/null 2>&1 ||
             die 'The previous manager does not support these Movistar settings. Current version kept.'
     fi
+    if [[ "+$APPS+" == *+stopliga+* ]]; then
+        python3 -IB "$D/$prev/local/stopliga.py" --check "$D/apps/stopliga.json" >/dev/null 2>&1 ||
+            die 'The previous manager does not support these StopLiga settings. Current version kept.'
+    fi
     if has_ag && [[ -f $D/panel.conf && ! -f $D/$prev/ui/panel_access.py ]] && grep -q '@' "$D/panel.conf"; then
         die 'Previous release allows only one source. Select one management IP or network in Dashboard access before rolling back.'
     fi
@@ -1124,6 +1139,11 @@ check_local() {
         settings=$PWD/init-$key.json
         if [[ $1 == update ]]; then settings=$D/apps/$key.json; fi
         [[ -s $settings && -f $settings && ! -L $settings && -f local/$key.py && -f local/$key.service ]] || die 'Missing local component'
+        if [[ $key == stopliga ]]; then
+            python3 -IB local/stopliga.py --check "$settings"
+            log 'StopLiga settings checked. No policy changes.'
+            continue
+        fi
         if [[ $key == movistar ]]; then
             if [[ $1 == update ]]; then
                 python3 -IB local/movistar.py --check "$settings"
@@ -1150,6 +1170,9 @@ addition_paths() {
         adguard)
             NEW_FILES=(agh ports.conf extra-lans allowed-dns lan-paused.json address panel.conf tls adguard.service adguard-memory.sha256 filter-recovery)
             NEW_UNITS=("$WEB.socket" "$WEB.service" "$LAN" "$AG") ;;
+        stopliga)
+            NEW_FILES=(apps/stopliga.json stopliga)
+            NEW_UNITS=(ucgf-app-stopliga.service) ;;
         movistar)
             NEW_FILES=(apps/movistar.json)
             NEW_UNITS=(ucgf-app-movistar.service) ;;
@@ -1243,6 +1266,7 @@ add_application() {
     else
         mkdir -p "$D/apps"
         mv "init-$app.json" "$D/apps/$app.json"
+        if [[ $app == stopliga ]]; then mkdir -m 700 "$D/stopliga"; fi
     fi
     link_release "${rel##*/}"
     if has_ag; then "$C/AdGuardHome" --check-config -c "$D/agh/AdGuardHome.yaml" -w "$D/agh"; fi
@@ -1354,16 +1378,19 @@ deploy() {
         check_local install
         mkdir -m 700 "$D"
         echo "$SIG" > "$D/owner"
-        trap 'if [[ $? != 0 ]] && marked; then uninstall purge; echo "Rolled back new installation" >&2; fi' EXIT
+        trap 'if [[ $? != 0 ]] && marked; then uninstall purge initial; echo "Rolled back new installation" >&2; fi' EXIT
         if (( ${#EXTRAS[@]} )); then
             mkdir -m 700 "$D/apps"
-            for key in "${EXTRAS[@]}"; do mv "init-$key.json" "$D/apps/$key.json"; done
+            for key in "${EXTRAS[@]}"; do
+                mv "init-$key.json" "$D/apps/$key.json"
+                if [[ $key == stopliga ]]; then mkdir -m 700 "$D/stopliga"; fi
+            done
         fi
         if has_ts; then mkdir "$D/ts"; fi
         if has_ag; then initialize_adguard; fi
         # Set the schedule only in a new data directory. Both channels share one service.
-        if [[ $TEST = 0 ]] && { has_ag || has_ts || [[ $APPS == movistar ]]; }; then
-            # The first vendor app inherits the default even when Movistar was installed first.
+        if [[ $TEST = 0 ]] && { has_ag || has_ts || [[ $APPS == movistar || $APPS == stopliga ]]; }; then
+            # The first vendor app inherits the default even when a network app was installed first.
             touch "$D/autoupdate"
             # Public manager releases cannot replace a custom build with local apps.
             if (( ${#EXTRAS[@]} == 0 )); then touch "$D/manager-auto"; fi
@@ -1578,12 +1605,28 @@ remove_app() {
     readlink "$C" > "$snapshot/original"
     echo "${rel##*/}" > "$snapshot/candidate"
     echo "$app" > "$snapshot/removal"
+    # Resolve the controller policy before committing removal. On failure,
+    # keep the key and a usable menu for a retry.
+    if [[ $app == stopliga ]]; then release_stopliga remove; fi
     mv -T "$snapshot" "$D/pending"
     finish_removal
 }
 
+release_stopliga() {
+    [[ -s $D/apps/stopliga.json && ! -L $D/apps/stopliga.json ]] || die 'Check StopLiga settings before removal'
+    if [[ $(<"$D/apps/stopliga.json") == null && ! -e $D/stopliga/route.json ]]; then return 0; fi
+    verify_files local/stopliga.py
+    python3 -IB "$C/local/stopliga.py" "$1"
+}
+
 uninstall() {
     marked || die 'No managed installation found'
+    # No key or controller operation is possible until the first install
+    # commits. Rollback may run before even the empty settings file exists.
+    if [[ "+$APPS+" == *+stopliga+* && ${2:-} != initial ]]; then
+        if [[ $1 == purge ]]; then release_stopliga remove
+        else release_stopliga suspend; fi
+    fi
     rm -f "$D/enabled"
     if has_ag; then
         if [[ -f $D/scope ]]; then read_ports "$D/ports.conf"; fi
@@ -1642,6 +1685,12 @@ case "${1:-}" in
         fi ;;
 esac
 case "${1:-}" in
+    stopliga-info|stopliga-edit|stopliga-sync|stopliga-clear|stopliga-options|stopliga-status)
+        lock
+        startup_check local stopliga >/dev/null
+        check_unit_files ucgf-app-stopliga.service
+        cmp -s "$UNITS/ucgf-app-stopliga.service" "$C/local/stopliga.service" || die 'Repair StopLiga first'
+        /usr/bin/python3 -IB "$C/local/stopliga.py" "${1#stopliga-}" ;;
     movistar-info|movistar-edit|movistar-check|movistar-clear)
         lock
         startup_check local movistar >/dev/null
@@ -1717,6 +1766,10 @@ case "${1:-}" in
     add) lock; add_application ;;
     install|update) lock; deploy "$1" "${2:-}" "${3:-}" "${4:-}" ;;
     manager-check|manager-apply|manager-preview|manager-daily|updates-check|updates-apply|updates-daily)
+        if [[ $1 == manager-* && "+$APPS+" == *+stopliga+* ]]; then
+            if [[ $1 == manager-daily ]]; then exit 0; fi
+            die 'Use a reviewed installer for manager updates while StopLiga is installed'
+        fi
         if [[ $1 == manager-* && "+$APPS+" == *+movistar+* ]]; then
             if [[ $1 == manager-daily ]]; then exit 0; fi
             die 'Manager updates are paused while Movistar is installed'
