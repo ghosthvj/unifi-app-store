@@ -35,6 +35,7 @@ PRIVATE = tuple(map(ip.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0
 PROXIES = ('improxy', 'igmpproxy')
 MARK = 'ucgf-movistar-'
 IPT = ['iptables', '-w', '3']
+NET = Path('/sys/class/net')
 
 
 def require(condition, message):
@@ -114,6 +115,15 @@ def routes():
     return json.loads(read('ip', '-j', '-4', 'route', 'show', 'table', 'all'))
 
 
+def physical(name):
+    """Real port: a NIC device or a switch port (DSA), never a bridge member."""
+    port = NET / name
+    if (port / 'master').exists():
+        return False
+    return (port / 'device').exists() or any(
+        (lower / 'device').exists() for lower in port.glob('lower_*'))
+
+
 def inventory():
     """Only invoked after selecting this app. Never run other installers."""
     rows = links()
@@ -123,8 +133,7 @@ def inventory():
     active = {r['ifname'] for r in rows if 'UP' in r.get('flags', ())}
     vlans = [(r.get('link'), r['linkinfo']['info_data']['id']) for r in rows
              if r.get('linkinfo', {}).get('info_kind') == 'vlan']
-    parents = sorted({p for p, tag in vlans if p in active and tag == 6 and
-                      (Path('/sys/class/net') / p / 'device').exists()})
+    parents = sorted({p for p, tag in vlans if p in active and tag == 6 and physical(p)})
     default = {r.get('dev') for r in table if r.get('dst') == 'default'}
     addresses = {r['ifname']: [f"{a['local']}/{a['prefixlen']}" for a in r.get('addr_info', ())
                                if a.get('scope') == 'global'] for r in addrs}
@@ -366,7 +375,7 @@ def save(state):
 
 
 def alias(dev):
-    return (Path('/sys/class/net') / dev / 'ifalias').read_text().strip()
+    return (NET / dev / 'ifalias').read_text().strip()
 
 
 def owner(dev, record, *, created=False):

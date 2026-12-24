@@ -387,3 +387,64 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(updates.next_delay(),900)
             (self.folder/'autoupdate').touch()
             self.assertEqual(updates.next_delay(),60)
+
+
+class Ports(unittest.TestCase):
+    def test_switch_port_is_physical_and_bridge_member_is_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            net = Path(tmp)
+            (net/'eth4'/'lower_switch0'/'device').mkdir(parents=True)
+            (net/'eth5'/'device').mkdir(parents=True)
+            (net/'eth6'/'device').mkdir(parents=True)
+            (net/'eth6'/'master').mkdir(parents=True)
+            (net/'br0').mkdir(parents=True)
+            with patch.object(ms, 'NET', net):
+                self.assertTrue(ms.physical('eth4'))   # UCG-Fiber switch port (DSA)
+                self.assertTrue(ms.physical('eth5'))   # direct NIC device
+                self.assertFalse(ms.physical('eth6'))  # bridge member
+                self.assertFalse(ms.physical('br0'))   # virtual bridge
+                self.assertFalse(ms.physical('eth9'))  # missing device
+
+    def test_inventory_offers_switch_wan_and_skips_bridged_vlan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            net = Path(tmp)
+            (net/'eth4'/'lower_switch0'/'device').mkdir(parents=True)
+            (net/'eth5'/'device').mkdir(parents=True)
+            (net/'eth5'/'master').mkdir(parents=True)
+
+            def dsa(name, tag):
+                return dict(ifname=name, link='switch0', flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
+                            linkinfo=dict(info_kind='vlan', info_data=dict(protocol='802.1ad', id=tag)))
+
+            def vlan(name, parent, tag):
+                return dict(ifname=name, link=parent, flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
+                            linkinfo=dict(info_kind='vlan', info_data=dict(protocol='802.1Q', id=tag)))
+
+            data = {
+                ('ip', '-j', '-d', 'link', 'show'): [
+                    dict(ifname='switch0', flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP']),
+                    dsa('eth4', 4090),
+                    vlan('eth4.6', 'eth4', 6),
+                    dsa('eth5', 4091),
+                    vlan('eth5.6', 'eth5', 6),
+                    dict(ifname='br0', flags=['BROADCAST', 'MULTICAST', 'UP', 'LOWER_UP'],
+                         linkinfo=dict(info_kind='bridge')),
+                ],
+                ('ip', '-j', '-4', 'addr', 'show'): [
+                    dict(ifname='br0', addr_info=[dict(local='10.73.0.1', prefixlen='24', scope='global')]),
+                ],
+                ('ip', '-j', '-4', 'route', 'show', 'table', 'all'): [
+                    dict(dst='default', dev='ppp0'),
+                    dict(dst='10.73.0.0/24', dev='br0'),
+                ],
+                ('ip', '-j', '-4', 'rule', 'show'): [],
+            }
+
+            def fake_read(*args):
+                return json.dumps(data.get(args, ''))
+
+            with patch.object(ms, 'NET', net), patch.object(ms, 'read', side_effect=fake_read), \
+                    patch.object(ms.shutil, 'which', return_value=None):
+                state = ms.inventory()
+            self.assertEqual(state['parents'], ['eth4'])
+            self.assertEqual(state['lans'], {'br0': '10.73.0.1/24'})
